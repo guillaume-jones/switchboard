@@ -24,7 +24,7 @@ import {
   type Hit,
   variable,
 } from './keymap'
-import { cancel, enableNotifications, useRemoteStatus } from './remote'
+import { enableNotifications, useRemoteStatus } from './remote'
 
 const SHELL_COMMANDS = ['palette.open', 'keymap.context', 'card.focus_next', 'card.focus_prev'] as const
 type ShellCommand = (typeof SHELL_COMMANDS)[number]
@@ -109,7 +109,6 @@ function LoadedShell({ config }: { config: Config }) {
       )}
       {overlay?.kind === 'context' && <KeyContext bindingsByKey={bindingsByKey} stack={overlay.stack} close={close} />}
       {notice && <div className="notice">{notice}</div>}
-      {isRemote && <RemoteStatus />}
       {isRemote && <PushPrompt />}
     </>
   )
@@ -136,35 +135,6 @@ function PushPrompt() {
         <button onClick={() => enableNotifications().catch((e: Error) => setError(e.message))}>Enable</button>
       </div>
     </div>
-  )
-}
-
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-
-/** On another device: the writes and runs waiting to be sent. Cards show the connection through `useConnection`. */
-function RemoteStatus() {
-  const { outbox } = useRemoteStatus()
-  const [open, setOpen] = useState(false)
-  if (outbox.length === 0) return null
-  return (
-    <>
-      <div className="status">
-        <button onClick={() => setOpen(true)}>{outbox.length} pending</button>
-      </div>
-      {open && outbox.length > 0 && (
-        <Overlay close={() => setOpen(false)}>
-          {outbox.map(item => (
-            <div key={item.id} className="row">
-              <span>
-                {item.name} <span className="muted">{clock(item.at)}</span>
-                {item.error && <span className="error"> {item.error}</span>}
-              </span>
-              <button onClick={() => cancel(item.id)}>{item.error ? 'Dismiss' : 'Cancel'}</button>
-            </div>
-          ))}
-        </Overlay>
-      )}
-    </>
   )
 }
 

@@ -88,20 +88,6 @@ body {
   color: #fff;
   z-index: 11;
 }
-.status {
-  position: fixed;
-  left: 50%;
-  top: calc(8px + var(--top-edge, 0px));
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--panel, Canvas);
-  border: 1px solid var(--border, GrayText);
-  z-index: 9;
-}
 .toast {
   position: fixed;
   left: 50%;

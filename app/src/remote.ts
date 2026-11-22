@@ -5,13 +5,13 @@
 import { useSyncExternalStore } from 'react'
 import type { Backend, CardModules, Commands, Config, Events, Params, PtyHandle, PtyHandlers, Row } from './bridge'
 
-export type Queued = {
+type Queued = {
   id: string
   command: 'mutate' | 'run'
   name: string
   params: Params
   at: number
-  /** Why it was not sent: kept until dismissed. */
+  /** Only on items stored by 0.3.0 and earlier, which must not be sent again. */
   error?: string
 }
 export type Status = {
@@ -19,7 +19,6 @@ export type Status = {
   connection: 'online' | 'reconnecting' | 'offline'
   /** The desktop's last contact. */
   asOf: number | undefined
-  outbox: Queued[]
   /** `off` until the user enables notifications; push is only offered by home-screen apps. */
   push: 'unavailable' | 'off' | 'on'
 }
@@ -47,7 +46,6 @@ const KEEP_MS = 1000
 let status: Status = {
   connection: 'online',
   asOf: Number(localStorage.getItem(AS_OF_KEY)) || undefined,
-  outbox: [],
   push: 'unavailable',
 }
 const statusListeners = new Set<() => void>()
@@ -144,11 +142,6 @@ function writeKept() {
   const batch = [...unkept]
   unkept.clear()
   if (batch.length) store('cache', s => batch.map(([key, value]) => s.put(value, key)).at(-1)!).catch(() => {})
-}
-
-async function loadOutbox() {
-  const items = await store<Queued[]>('outbox', s => s.getAll())
-  setStatus({ outbox: items.sort((a, b) => a.at - b.at) })
 }
 
 /** The digests of the cached config and cards and the hashes of the cached code, which a resync sends so that the desktop skips them. */
@@ -312,7 +305,6 @@ async function queue(command: Queued['command'], name: string, params: Params) {
   if (command === 'run' && (await expirySeconds(name)) === 0) throw new Error(`${name} cannot be queued while offline`)
   const item: Queued = { id: crypto.randomUUID(), command, name, params, at: Date.now() }
   await store('outbox', s => s.put(item))
-  await loadOutbox()
   return item
 }
 
@@ -329,20 +321,23 @@ let flushing: Promise<void> | undefined
 /** Sends the outbox in order, until the desktop stops answering. Writes never expire; runs do. */
 function flush() {
   flushing ??= (async () => {
-    for (const item of status.outbox.filter(item => !item.error)) {
-      let error: string | undefined
-      if (item.command === 'run' && Date.now() - item.at > (await expirySeconds(item.name)) * 1000) error = 'expired'
-      else {
-        try {
-          await send(item)
-        } catch (thrown) {
-          if (thrown instanceof Offline) break
-          error = thrown instanceof Error ? thrown.message : String(thrown)
-        }
+    const items = await store<Queued[]>('outbox', s => s.getAll()).catch(() => [])
+    for (const item of items.sort((a, b) => a.at - b.at)) {
+      try {
+        if (item.error) throw new Error(item.error)
+        if (item.command === 'run' && Date.now() - item.at > (await expirySeconds(item.name)) * 1000)
+          throw new Error('expired before it could be sent')
+        await send(item)
+      } catch (thrown) {
+        if (thrown instanceof Offline) break
+        const report = { card: item.name, message: `queued ${item.command} not sent: ${thrown}`, stack: '' }
+        const reported = await post('report_error', report).then(
+          () => true,
+          () => false,
+        )
+        if (!reported) break
       }
-      if (error) await store('outbox', s => s.put({ ...item, error }))
-      else await store('outbox', s => s.delete(item.id))
-      await loadOutbox()
+      await store('outbox', s => s.delete(item.id))
     }
   })().finally(() => (flushing = undefined))
   return flushing
@@ -392,11 +387,6 @@ export async function enableNotifications() {
   const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
   await post('push_subscribe', subscription.toJSON())
   setStatus({ push: 'on' })
-}
-
-export const cancel = async (id: string) => {
-  await store('outbox', s => s.delete(id))
-  await loadOutbox()
 }
 
 const listeners = new Map<keyof Events, Set<(payload: any) => unknown>>()
@@ -731,7 +721,6 @@ function pty(run: string, on: PtyHandlers): PtyHandle {
 
 export function connect(): Backend {
   setConnection('reconnecting')
-  loadOutbox()
   navigator.serviceWorker?.register('/sw.js')
   navigator.storage?.persist?.()
   dismissAttention()

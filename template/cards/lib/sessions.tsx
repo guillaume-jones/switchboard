@@ -184,13 +184,13 @@ function Peek({ chip }: { chip: HTMLElement }) {
   const { local, staged } = chip.dataset
   const { src, name, error } = useImage(staged ? unsentPath(staged) : local!)
   const rect = chip.getBoundingClientRect()
-  const below = rect.top < innerHeight / 2
+  const below = rect.top < window.innerHeight / 2
   const style = {
-    ...(below ? { top: rect.bottom + 6 } : { bottom: innerHeight - rect.top + 6 }),
-    ...(rect.left < innerWidth / 2
+    ...(below ? { top: rect.bottom + 6 } : { bottom: window.innerHeight - rect.top + 6 }),
+    ...(rect.left < window.innerWidth / 2
       ? { left: Math.max(8, rect.left) }
-      : { right: Math.max(8, innerWidth - rect.right) }),
-    ['--room' as string]: `${(below ? innerHeight - rect.bottom : rect.top) - 16}px`,
+      : { right: Math.max(8, window.innerWidth - rect.right) }),
+    ['--room' as string]: `${(below ? window.innerHeight - rect.bottom : rect.top) - 16}px`,
   } as CSSProperties
   return (
     <div className="image-peek" style={style}>
@@ -337,7 +337,7 @@ function save(key: string) {
     () => undefined,
   )
 }
-addEventListener('pagehide', () => edits.forEach((edit, key) => edit.timer && save(key)))
+window.addEventListener('pagehide', () => edits.forEach((edit, key) => edit.timer && save(key)))
 
 export function setDraft(key: string, next: string | ((current: string) => string)) {
   const text = typeof next === 'function' ? next(readDraft(key)) : next

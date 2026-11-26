@@ -307,9 +307,9 @@ fn unused_items_warn() {
         ("sources/prs/queries/lost.sql", "SELECT id FROM prs.items WHERE id = :id"),
         (
             "cards/Root.tsx",
-            "useQuery(\"prs_used\", {}); useQuery(\"prs_items\", {}); mutate('prs.upsert', {}); prs_stale_old; prs.lost_old",
+            "import { useQuery, mutate } from 'switchboard'; declare const prs_stale_old: unknown, prs: any; useQuery(\"prs_used\", {}); useQuery(\"prs_items\", {}); mutate('prs.upsert', {}); prs_stale_old; prs.lost_old",
         ),
-        ("cards/lib/find.ts", "useQuery(`prs.find`, {})"),
+        ("cards/lib/find.ts", "import { useQuery } from 'switchboard'; useQuery(`prs.find`, {})"),
     ]);
     let h = home(&files);
     let l = ok(h.path(), Mode::Check);
@@ -500,6 +500,21 @@ fn card_syntax_errors_have_line_and_column() {
 }
 
 #[test]
+fn cards_cannot_use_undeclared_names() {
+    let h = home(&[(
+        "cards/Root.tsx",
+        "export default function Root({ title }: { title: string; modes: Mode[] }) {\n  document.title = title\n  return <div title={name}>{modes.length}{window.name}</div>\n}\n",
+    )]);
+    assert_eq!(
+        errors(h.path()),
+        "cards/Root.tsx:3:22: error: name is not declared\ncards/Root.tsx:3:29: error: modes is not declared"
+    );
+    let l = load(h.path(), Mode::Apply).unwrap();
+    assert!(l.warnings.iter().any(|w| w.to_string() == "cards/Root.tsx:3:29: warning: modes is not declared"));
+    assert!(!l.card_code[&l.cards["Root"]["Root.tsx"]].starts_with("throw"));
+}
+
+#[test]
 fn applying_ships_a_broken_card_module_that_throws_its_errors() {
     let h = home(&[
         ("cards/Root.tsx", "import { x } from \"./lib/bad\"\nexport default () => x\n"),
@@ -601,7 +616,7 @@ fn only_unused_views_and_queries_warn() {
     files.extend([
         ("sources/prs/queries/lonely.sql", "SELECT id FROM prs.items WHERE id = :id"),
         ("sources/prs/commands/idle", "#!/bin/sh\n"),
-        ("cards/Root.tsx", "useQuery(\"prs_items\", {}); export default () => null"),
+        ("cards/Root.tsx", "import { useQuery } from 'switchboard'; useQuery(\"prs_items\", {}); export default () => null"),
         ("cards/Orphan.tsx", "export default () => null"),
     ]);
     let h = home(&files);

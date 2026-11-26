@@ -37,7 +37,7 @@ export function useQuoteShortcut(root: RefObject<HTMLElement | null>) {
       e.preventDefault()
       if (sendQuote(selected.from, selected.text)) getSelection()?.removeAllRanges()
     }
-    addEventListener('keydown', key, true)
-    return () => removeEventListener('keydown', key, true)
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
   }, [])
 }

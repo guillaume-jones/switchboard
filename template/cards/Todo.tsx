@@ -347,7 +347,9 @@ function useSortable(ids: number[], onMove: (id: number, to: number) => void) {
     navigator.vibrate?.(8)
     const tick = () => {
       const box =
-        d.scroller === document.scrollingElement ? { top: 0, bottom: innerHeight } : d.scroller.getBoundingClientRect()
+        d.scroller === document.scrollingElement
+          ? { top: 0, bottom: window.innerHeight }
+          : d.scroller.getBoundingClientRect()
       const edge = 48
       const speed = d.y < box.top + edge ? d.y - box.top - edge : d.y > box.bottom - edge ? d.y - box.bottom + edge : 0
       if (speed) d.scroller.scrollTop += Math.max(-20, Math.min(20, speed / 3))
@@ -606,7 +608,7 @@ function Row({
                 aria-label="Delete"
                 onClick={async e => {
                   e.stopPropagation()
-                  if (await confirm(`Delete “${todo.title}”?`))
+                  if (await window.confirm(`Delete “${todo.title}”?`))
                     leave(() => mutate('workstreams.delete', { id: todo.id }))
                 }}
               >

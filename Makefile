@@ -8,7 +8,7 @@ APPLE_SIGNING_IDENTITY ?= $(LOCAL_IDENTITY)
 export APPLE_SIGNING_IDENTITY
 endif
 
-.PHONY: dev build install test bench check fmt sidecar
+.PHONY: dev build install test bench check fmt sidecar globals
 
 dev: sidecar | app/node_modules
 	cd app && npx tauri dev
@@ -49,6 +49,19 @@ sidecar:
 	mkdir -p app/src-tauri/binaries
 	cp target/release/swb app/src-tauri/binaries/swb-$(TRIPLE)
 	cp target/release/swb-hold app/src-tauri/binaries/swb-hold-$(TRIPLE)
+
+# Values cards may use undeclared: TypeScript's ES2023 and DOM globals, minus the window properties a missing prop or
+# variable would be mistaken for (create-react-app's confusing-browser-globals).
+CONFUSING_GLOBALS := addEventListener blur close closed confirm defaultStatus defaultstatus event external find focus \
+	frameElement frames history innerHeight innerWidth length location locationbar menubar moveBy moveTo name onblur \
+	onerror onfocus onload onresize onunload open opener opera outerHeight outerWidth pageXOffset pageYOffset parent \
+	print removeEventListener resizeBy resizeTo screen screenLeft screenTop screenX screenY scroll scrollbars scrollBy \
+	scrollTo scrollX scrollY self status statusbar stop toolbar top
+globals: | app/node_modules
+	{ printf 'arguments\nglobalThis\nundefined\n'; \
+	  find app/node_modules/@typescript -path '*/lib/lib.*.d.ts' | grep -E '/lib\.(es5|es20(1[5-9]|2[0-3])|dom)[.a-z]*\.d\.ts$$' \
+	  | xargs sed -nE 's/^declare (var|function|const|let|namespace) ([A-Za-z_$$][A-Za-z0-9_$$]*).*/\2/p'; } \
+	  | grep -vxF $(addprefix -e ,$(CONFUSING_GLOBALS)) | LC_ALL=C sort -u > core/src/loader/globals.txt
 
 app/node_modules:
 	cd app && npm ci

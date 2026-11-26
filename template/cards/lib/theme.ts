@@ -29,11 +29,11 @@ export function useFindKey(area: RefObject<HTMLElement | null>, onFind: () => vo
       e.preventDefault()
       find.current()
     }
-    addEventListener('pointerdown', onPointer, true)
-    addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onPointer, true)
+    window.addEventListener('keydown', onKey)
     return () => {
-      removeEventListener('pointerdown', onPointer, true)
-      removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onPointer, true)
+      window.removeEventListener('keydown', onKey)
     }
   }, [])
 }

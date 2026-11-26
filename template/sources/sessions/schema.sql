@@ -175,3 +175,35 @@ CREATE TABLE streams (
   text TEXT NOT NULL,
   started_at TEXT NOT NULL
 );
+
+-- What the chats index (indexes/chats.json) searches, from every transcript line (sessions-search-lines) and sessions.search-backfill:
+-- each prompt and reply's text, without tool calls, tool results or thinking. Text is last, so counts and dates skip it.
+CREATE TABLE search_texts (
+  uuid TEXT PRIMARY KEY NOT NULL,
+  session TEXT NOT NULL,
+  at TEXT NOT NULL,
+  role TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX search_texts_session ON search_texts (session, at);
+
+-- Files a session or its subagents wrote, edited, moved, deleted or formatted, as they were first touched: from Write, Edit,
+-- MultiEdit and NotebookEdit calls (search_add), and from Bash calls once sessions.search-bash parsed them (tool `Bash`).
+CREATE TABLE search_files (
+  session TEXT NOT NULL,
+  path TEXT NOT NULL,
+  tool TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (session, path)
+);
+
+-- Bash calls of every session and its subagents, for sessions.search-bash to find the files they touched; parsed_at once it has.
+CREATE TABLE search_commands (
+  id TEXT PRIMARY KEY NOT NULL,
+  session TEXT NOT NULL,
+  at TEXT NOT NULL,
+  cwd TEXT,
+  parsed_at INTEGER,
+  command TEXT NOT NULL
+);
+CREATE INDEX search_commands_pending ON search_commands (at) WHERE parsed_at IS NULL;

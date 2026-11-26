@@ -1,0 +1,7 @@
+{
+  "id": "sessions-search-bash",
+  "when": { "view": "sessions_search_bash_due", "schedule": "* * * * *" },
+  "key": "{minute}",
+  "run": "sessions.search-bash",
+  "max_per_hour": 70
+}

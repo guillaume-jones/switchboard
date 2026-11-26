@@ -1,0 +1,7 @@
+{
+  "id": "sessions-search-subagent-lines",
+  "when": { "files": "~/.claude/projects/*/*/subagents/*.jsonl", "line_contains": "\"sessionId\"" },
+  "into": "sessions.search_add",
+  "args": { "payload": "[{line}]" },
+  "log": false
+}

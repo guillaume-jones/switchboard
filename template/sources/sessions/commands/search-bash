@@ -1,0 +1,438 @@
+#!/usr/bin/env -S python3 -I
+"""sessions.search-bash: finds the files each pending Bash call (sessions.search_commands) wrote, moved, deleted or
+formatted, adds them to search_files, and marks the calls parsed. Run by sessions-search-bash at most once a minute
+while calls are pending, until none are left.
+
+Best effort, preferring a wrong hit to a miss: shell redirects, tee, sed/perl -i, cp/mv/install/ln/rsync, rm, touch,
+truncate, chmod, dd of=, curl -o, sort -o, git mv/rm/checkout/restore/apply, patch, formatters given files, nested
+`sh -c`, and Python or Node scripts (heredocs, -c, -e) that open files for writing, write_text, copy, move or delete,
+with their targets resolved through literals and simple variables, else every path-like literal of a script that
+writes. Paths are made absolute from the call's folder and any `cd`, `git -C` or variable; scratch paths are skipped."""
+import json, os, re, shlex, subprocess, sys
+
+SWB = os.environ.get("SWB", "swb")
+HOME = os.path.expanduser("~")
+SCRATCH = re.compile(r"^(/private)?/tmp(/|$)|^/var/folders/|^/private/var/folders/|^/dev/|/\.claude/jobs/")
+HEREDOC = re.compile(r"^([^\n]*?)<<(-?)\s*(['\"]?)(\w+)\3([^\n]*)\n(.*?)\n[ \t]*\4[ \t]*(?=\n|$)", re.M | re.S)
+WRAPPERS = {"sudo", "env", "time", "nohup", "command", "exec", "nice", "caffeinate", "timeout", "gtimeout"}
+RUNNERS = {("npx",), ("pnpm", "exec"), ("pnpm", "dlx"), ("yarn",), ("uv", "run"), ("poetry", "run"), ("bunx",)}
+SHELLS = {"sh", "bash", "zsh", "dash"}
+SCRIPTS = {"python", "python3", "node", "bun", "deno"}
+FORMATTERS = {
+    "oxfmt": None, "prettier": {"--write", "-w"}, "black": None, "isort": None, "autopep8": {"-i", "--in-place"},
+    "rustfmt": None, "gofmt": {"-w"}, "goimports": {"-w"}, "eslint": {"--fix"}, "clang-format": {"-i"},
+    "shfmt": {"-w"}, "stylua": None, "biome": {"--write", "--apply"}, "dprint": None, "oxlint": {"--fix"},
+}
+OUTPUT_FLAGS = {"curl": {"-o", "--output"}, "wget": {"-O", "--output-document"}, "sort": {"-o", "--output"}}
+PATHLIKE = re.compile(r"^(?!-)(?!\w+://)[^\s'\"<>|;&*?{}$`]*(/[^\s'\"<>|;&?{}$`]*|\.[A-Za-z0-9]{1,8})$")
+
+
+def expand(word, env):
+    word = re.sub(r"\$\{(\w+)\}|\$(\w+)", lambda m: env.get(m[1] or m[2], m[0]), word)
+    return HOME + word[1:] if word == "~" or word.startswith("~/") else word
+
+
+def absolute(path, cwd):
+    if not path or "$" in path or "`" in path or path.startswith("-") or re.match(r"^[\w.-]+:[^/]", path):
+        return None
+    if not os.path.isabs(path):
+        if not cwd:
+            return None
+        path = os.path.join(cwd, path)
+    path = os.path.normpath(path)
+    return None if SCRATCH.search(path) or path in ("/", HOME) else path
+
+
+class Calls:
+    def __init__(self, cwd):
+        self.cwd, self.env, self.paths = cwd, {"HOME": HOME}, []
+        self.heredocs = []
+
+    def add(self, path):
+        resolved = absolute(expand(path, self.env), self.cwd)
+        if resolved and resolved not in self.paths:
+            self.paths.append(resolved)
+
+    def shell(self, text):
+        text = text.replace("\\\n", " ")
+
+        def stash(m):
+            self.heredocs.append(m[6])
+            return f"{m[1]} << HEREDOC{len(self.heredocs) - 1} {m[5]}"
+
+        text = HEREDOC.sub(stash, text)
+        try:
+            lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
+            lexer.whitespace = " \t\r"
+            lexer.wordchars += "+@%,:^!#[]{}$=~"
+            lexer.commenters = ""
+            tokens = list(lexer)
+        except ValueError:
+            for m in re.finditer(r"(?:^|[^>&0-9=-])>>?\s*(?!&)([^\s;&|)<>='\"][^\s;&|)<>'\"]*)", text):
+                self.add(m[1])
+            return
+        command = []
+        for token in tokens + [";"]:
+            if re.fullmatch(r"[;&|()\n]+", token):
+                if command:
+                    self.simple(command)
+                command = []
+            else:
+                command.append(token)
+
+    def simple(self, words):
+        stdin, args, i = None, [], 0
+        while i < len(words):
+            word = words[i]
+            following = words[i + 1] if i + 1 < len(words) else None
+            if word in (">", ">>", ">|", "&>", "&>>", ">>|") and following is not None:
+                if not following.startswith("&"):
+                    self.add(following)
+                i += 2
+            elif word == ">&" and following is not None:
+                if not following.isdigit() and following != "-":
+                    self.add(following)
+                i += 2
+            elif word == "<<" and following and following.startswith("HEREDOC"):
+                stdin = self.heredocs[int(following[7:])]
+                i += 2
+            elif word in ("<", "<<<") and following is not None:
+                i += 2
+            elif word.isdigit() and following in (">", ">>", ">&"):
+                i += 1
+            else:
+                args.append(word)
+                i += 1
+        while args and re.fullmatch(r"\w+=.*", args[0]):
+            name, value = args.pop(0).split("=", 1)
+            self.env[name] = expand(value, self.env)
+        while args and args[0] in WRAPPERS:
+            args.pop(0)
+            while args and (args[0].startswith("-") or re.fullmatch(r"\w+=.*|\d+[smh]?", args[0])):
+                args.pop(0)
+        for runner in RUNNERS:
+            if tuple(args[: len(runner)]) == runner:
+                args = args[len(runner):]
+                while args and args[0].startswith("-"):
+                    args.pop(0)
+        if not args:
+            return
+        name, rest = os.path.basename(args[0]), [expand(a, self.env) for a in args[1:]]
+        files = [a for a in rest if not a.startswith("-")]
+        handler = getattr(self, "cmd_" + name.replace("-", "_").replace(".", "_"), None)
+        self.command = name
+        if name == "cd":
+            target = files[0] if files else HOME
+            if target != "-":
+                self.cwd = absolute(target, self.cwd) or (target if os.path.isabs(target) else self.cwd)
+        elif name in ("export", "local", "declare", "typeset", "readonly"):
+            for a in files:
+                if "=" in a:
+                    key, value = a.split("=", 1)
+                    self.env[key] = value
+        elif name in SHELLS:
+            if "-c" in rest[:3] or any(re.fullmatch(r"-\w*c", a) for a in rest[:2]):
+                script = next((a for a in rest if not a.startswith("-")), None)
+                if script:
+                    self.shell(script)
+            elif stdin:
+                self.shell(stdin)
+        elif name in SCRIPTS or re.fullmatch(r"python3(\.\d+)?", name):
+            code = next((rest[j + 1] for j, a in enumerate(rest[:-1]) if a in ("-c", "-e", "--eval")), None)
+            if code is None and stdin is not None and (not files or files[0] == "-"):
+                code = stdin
+            if code:
+                for path in script_writes(code):
+                    self.add(path)
+        elif name in FORMATTERS:
+            flags = FORMATTERS[name]
+            if flags is None or any(a.split("=")[0] in flags for a in rest):
+                for a in files:
+                    if PATHLIKE.match(a) or os.path.isabs(a):
+                        self.add(a)
+        elif name == "ruff":
+            if files[:1] == ["format"] or (files[:1] == ["check"] and "--fix" in rest):
+                for a in files[1:]:
+                    self.add(a)
+        elif handler:
+            handler(rest, files, stdin)
+
+    @staticmethod
+    def options_with_values(rest, takes):
+        files, skip = [], False
+        for a in rest:
+            if skip:
+                skip = False
+            elif a in takes:
+                skip = True
+            elif not a.startswith("-") or a == "-":
+                files.append(a)
+        return files
+
+    def cmd_tee(self, rest, files, stdin):
+        for a in files:
+            self.add(a)
+
+    def cmd_sed(self, rest, files, stdin):
+        if not any(a.startswith("--in-place") or re.fullmatch(r"-[a-zA-Z]*i\S*", a) for a in rest):
+            return
+        scripted = any(a in ("-e", "-f", "--expression", "--file") for a in rest)
+        operands = self.options_with_values(rest, {"-e", "-f", "--expression", "--file"})
+        operands = [a for a in operands if a != ""]
+        for a in operands if scripted else operands[1:]:
+            self.add(a)
+
+    def cmd_perl(self, rest, files, stdin):
+        if not any(re.fullmatch(r"-\w*i\S*", a) for a in rest):
+            return
+        operands = self.options_with_values(rest, {"-e", "-E"})
+        scripted = any(a in ("-e", "-E") or re.fullmatch(r"-\w*[eE]", a) for a in rest)
+        if any(re.fullmatch(r"-\w+[eE]", a) for a in rest):
+            operands = operands[1:]
+        for a in operands if scripted else operands[1:]:
+            self.add(a)
+
+    def copy_like(self, rest, files, moved):
+        target = next((rest[j + 1] for j, a in enumerate(rest[:-1]) if a in ("-t", "--target-directory")), None)
+        files = self.options_with_values(rest, {"-t", "--target-directory", "-S", "--suffix", "-m", "--mode", "-o", "-g", "-e"})
+        if target:
+            sources, dest, into = files, target, True
+        elif len(files) >= 2:
+            sources, dest = files[:-1], files[-1]
+            into = len(sources) > 1 or dest.endswith("/") or os.path.isdir(absolute(expand(dest, self.env), self.cwd) or "")
+        else:
+            return
+        for source in sources:
+            self.add(os.path.join(dest, os.path.basename(source.rstrip("/"))) if into else dest)
+            if moved:
+                self.add(source)
+
+    def cmd_cp(self, rest, files, stdin):
+        self.copy_like(rest, files, False)
+
+    cmd_install = cmd_rsync = cmd_ditto = cmd_cp
+
+    def cmd_mv(self, rest, files, stdin):
+        self.copy_like(rest, files, True)
+
+    def cmd_ln(self, rest, files, stdin):
+        if len(files) == 1:
+            self.add(os.path.basename(files[0]))
+        elif files:
+            self.copy_like(rest, files, False)
+
+    def cmd_rm(self, rest, files, stdin):
+        for a in files:
+            self.add(a)
+
+    cmd_unlink = cmd_touch = cmd_shred = cmd_rm
+
+    def cmd_truncate(self, rest, files, stdin):
+        for a in self.options_with_values(rest, {"-s", "--size", "-r", "--reference"}):
+            self.add(a)
+
+    def cmd_chmod(self, rest, files, stdin):
+        for a in files[1:]:
+            self.add(a)
+
+    cmd_chown = cmd_chgrp = cmd_chmod
+
+    def cmd_dd(self, rest, files, stdin):
+        for a in rest:
+            if a.startswith("of="):
+                self.add(a[3:])
+
+    def cmd_curl(self, rest, files, stdin):
+        output = OUTPUT_FLAGS[self.command]
+        for j, a in enumerate(rest[:-1]):
+            if a in output or (self.command == "curl" and re.fullmatch(r"-[a-zA-Z]*o", a)):
+                self.add(rest[j + 1])
+
+    cmd_wget = cmd_sort = cmd_curl
+
+    def cmd_patch(self, rest, files, stdin):
+        patch = stdin
+        for j, a in enumerate(rest[:-1]):
+            if a in ("-i", "--input"):
+                patch = read(absolute(rest[j + 1], self.cwd))
+        if len(files) == 1 and patch is None:
+            self.add(files[0])
+        for path in patch_paths(patch or ""):
+            self.add(path)
+
+    def cmd_git(self, rest, files, stdin):
+        cwd = self.cwd
+        while rest and rest[0].startswith("-"):
+            if rest[0] == "-C" and len(rest) > 1:
+                cwd = absolute(rest[1], cwd) or cwd
+                rest = rest[2:]
+            elif rest[0] == "-c" and len(rest) > 1:
+                rest = rest[2:]
+            else:
+                rest = rest[1:]
+        if not rest:
+            return
+        sub, args = rest[0], rest[1:]
+        operands = [a for a in args if not a.startswith("-")]
+        saved, self.cwd = self.cwd, cwd
+        if sub == "mv":
+            self.copy_like(args, operands, True)
+        elif sub in ("rm", "restore"):
+            for a in operands:
+                self.add(a)
+        elif sub == "checkout" and "--" in args:
+            for a in args[args.index("--") + 1:]:
+                self.add(a)
+        elif sub in ("apply", "am"):
+            for a in operands:
+                for path in patch_paths(read(absolute(a, cwd)) or ""):
+                    self.add(path)
+            for path in patch_paths(stdin or ""):
+                self.add(path)
+        self.cwd = saved
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(2_000_000)
+    except (OSError, TypeError):
+        return None
+
+
+def patch_paths(patch):
+    return [m[1] for m in re.finditer(r"^\+\+\+ (?:[ab]/)?([^\t\n]+)", patch, re.M) if m[1] != "/dev/null"] + [
+        m[1] for m in re.finditer(r"^--- (?:a/)?([^\t\n]+)\n\+\+\+ /dev/null", patch, re.M)
+    ]
+
+
+STRING = r"""(?:[rRbBuU]{0,2})(?:'''(?:.|\n)*?'''|\"\"\"(?:.|\n)*?\"\"\"|'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`[^`]*`)"""
+WRITE_MODE = re.compile(r"['\"][rbt]*[wax][+bt]*['\"]|mode\s*=\s*['\"][rbt]*[wax]")
+PY_CALLS = [
+    (re.compile(r"\bopen\(\s*([^,()]+(?:\([^()]*\))?)\s*,\s*(" + STRING + r"|mode\s*=\s*" + STRING + ")"), 1, True),
+    (re.compile(r"(?:\(\s*([^()]+?)\s*\)|((?:Path\([^()]*\)|[\w.]+(?:\s*/\s*" + STRING + r")*)))\.(?:write_text|write_bytes|touch|unlink|rmdir|open\(\s*['\"][rbt]*[wax])"), (1, 2), False),
+    (re.compile(r"\bshutil\.(?:copy2?|copyfile|copytree)\(\s*[^,]+,\s*([^,()]+(?:\([^()]*\))?)"), 1, False),
+    (re.compile(r"\bshutil\.move\(\s*([^,]+),\s*([^,()]+(?:\([^()]*\))?)"), (1, 2), False),
+    (re.compile(r"\bos\.(?:rename|replace)\(\s*([^,]+),\s*([^,()]+(?:\([^()]*\))?)"), (1, 2), False),
+    (re.compile(r"\b(?:os\.(?:remove|unlink)|shutil\.rmtree)\(\s*([^,()]+(?:\([^()]*\))?)"), 1, False),
+    (re.compile(r"\b(?:writeFileSync|appendFileSync|writeFile|appendFile|rmSync|unlinkSync|createWriteStream)\(\s*([^,()]+(?:\([^()]*\))?)"), 1, False),
+    (re.compile(r"\b(?:renameSync|copyFileSync|cpSync)\(\s*([^,]+),\s*([^,()]+(?:\([^()]*\))?)"), (1, 2), False),
+]
+
+
+def literal(text):
+    m = re.fullmatch(r"\s*[fFrRbBuU]{0,2}(?:'''([\s\S]*)'''|\"\"\"([\s\S]*)\"\"\"|'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"|`([^`]*)`)\s*", text)
+    if not m:
+        return None
+    value = next(g for g in m.groups() if g is not None)
+    if text.strip()[:1] in "fF`" and ("{" in value or "${" in value):
+        return None
+    return value
+
+
+def script_writes(code):
+    variables = {}
+    for m in re.finditer(r"^[ \t]*(?:const |let |var )?(\w+)\s*=\s*(.+)$", code, re.M):
+        values = resolve(m[2], variables)
+        if values:
+            variables[m[1]] = values
+    for m in re.finditer(r"^[ \t]*for\s+(\w+)(?:\s*,\s*\w+)*\s+in\s+[\[(]([\s\S]*?)[\])]\s*:", code, re.M):
+        items = re.findall(r"\(\s*([^,()]+)", m[2]) or re.findall(r"(?:^|,)\s*([^,]+)", m[2])
+        values = [v for item in items for v in resolve(item, variables) or []]
+        if values:
+            variables[m[1]] = values
+    paths, unresolved = [], False
+    for pattern, groups, needs_mode in PY_CALLS:
+        for m in pattern.finditer(code):
+            if needs_mode and not WRITE_MODE.search(m[2]):
+                continue
+            for g in groups if isinstance(groups, tuple) else (groups,):
+                if m[g] is None:
+                    continue
+                values = resolve(m[g], variables)
+                if values:
+                    paths += values
+                else:
+                    unresolved = True
+    if unresolved:
+        paths += [v for v in (literal(s) for s in re.findall(STRING, code)) if v and plausible(v)]
+        for m in re.finditer(r"\b\w+\s*\+\s*" + STRING, code):
+            paths += resolve(m[0], variables) or []
+    return paths
+
+
+def plausible(path):
+    return len(path) < 300 and "\\" not in path and re.search(r"[A-Za-z0-9]", path) and PATHLIKE.match(path)
+
+
+def resolve(expr, variables):
+    expr = expr.strip().rstrip(",")
+    value = literal(expr)
+    if value is not None:
+        return [value] if plausible(value) else None
+    parts = [p.strip() for p in expr.split("+")]
+    if len(parts) > 1:
+        pieces = [literal(p) if literal(p) is not None else (variables.get(p) or [None])[0] for p in parts]
+        joined = "".join(pieces) if None not in pieces else None
+        return [joined] if joined and plausible(joined) else None
+    if expr in variables:
+        return variables[expr]
+    m = re.fullmatch(r"(?:pathlib\.)?Path\((.*)\)(?:\.(?:expanduser|resolve|absolute)\(\))*", expr) or re.fullmatch(
+        r"os\.path\.(?:expanduser|abspath|realpath)\((.*)\)", expr
+    )
+    if m:
+        return resolve(m[1], variables)
+    if re.fullmatch(r"(?:pathlib\.)?Path\.home\(\)", expr):
+        return [HOME]
+    m = re.fullmatch(r"os\.path\.join\((.*)\)", expr)
+    if m:
+        parts = [resolve(p, variables) for p in m[1].split(",")]
+        return [os.path.join(*[p[0] for p in parts])] if parts and all(p and len(p) == 1 for p in parts) else None
+    parts = re.split(r"\s*/\s*(?=[\w'\"(]|Path)", expr)
+    if len(parts) > 1:
+        resolved = [resolve(p, variables) for p in parts]
+        if all(r and len(r) == 1 for r in resolved):
+            return [os.path.join(*[r[0] for r in resolved])]
+    return None
+
+
+def writes(command, cwd):
+    calls = Calls(cwd)
+    calls.shell(command)
+    return calls.paths
+
+
+def main():
+    total_calls = total_files = 0
+    while True:
+        out = subprocess.run([SWB, "query", "sessions.search_bash_pending", "limit=500"], capture_output=True, text=True)
+        if out.returncode != 0:
+            print(json.dumps({"outcome": "failure", "summary": out.stderr.strip()[:300]}))
+            sys.exit(1)
+        rows = json.loads(out.stdout)
+        if not rows:
+            break
+        files = []
+        for row in rows:
+            try:
+                paths = writes(row["command"] or "", row["cwd"])
+            except Exception as e:
+                print(f"{row['id']}: {e!r}", file=sys.stderr)
+                paths = []
+            files += [{"session": row["session"], "path": p, "at": row["at"]} for p in paths]
+        payload = json.dumps({"parsed": [row["id"] for row in rows], "files": files})
+        done = subprocess.run([SWB, "write", "sessions.search_bash_parsed"], input=payload, capture_output=True, text=True)
+        if done.returncode != 0:
+            print(json.dumps({"outcome": "failure", "summary": done.stderr.strip()[:300]}))
+            sys.exit(1)
+        total_calls, total_files = total_calls + len(rows), total_files + len(files)
+    print(json.dumps({"outcome": "success", "summary": f"{total_calls} Bash calls, {total_files} files"}))
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--test"]:
+        for line in sys.stdin:
+            case = json.loads(line)
+            print(json.dumps({"command": case["command"][:120], "paths": writes(case["command"], case.get("cwd"))}))
+    else:
+        main()

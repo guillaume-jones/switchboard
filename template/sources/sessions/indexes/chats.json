@@ -1,0 +1,16 @@
+{
+  "view": "sessions_search_chats",
+  "key": "{session}",
+  "version": "{turns}:{last_at}:{file_count}:{links}:{title}:{folder}",
+  "ref": "sessions:{session}",
+  "fields": {
+    "title": { "type": "text", "boost": 3, "show": "full" },
+    "item_titles": { "type": "text", "boost": 2, "show": "full" },
+    "transcript": { "type": "text" },
+    "files": { "type": "path", "boost": 2, "show": "snippet" },
+    "folder": { "type": "path", "show": "full" },
+    "items": { "type": "keyword" },
+    "last_at": { "type": "date" }
+  },
+  "recency": { "field": "last_at", "half_life_days": 30 }
+}

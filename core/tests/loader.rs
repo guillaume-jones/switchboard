@@ -138,7 +138,7 @@ fn source_folders_allow_files_and_reject_unknown_entries() {
 
     write(h.path(), &[("sources/prs/view/open.sql", "SELECT id FROM prs.items"), ("sources/prs/README.md", "")]);
     let e = errors(h.path());
-    assert!(e.contains("sources/prs/view: error: unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, commands/, rules/ and files/"), "{e}");
+    assert!(e.contains("sources/prs/view: error: unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, indexes/, commands/, rules/ and files/"), "{e}");
     assert!(e.contains("sources/prs/README.md: error: unknown entry"), "{e}");
     assert_eq!(e.lines().count(), 2, "{e}");
 }

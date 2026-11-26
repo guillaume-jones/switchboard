@@ -45,6 +45,12 @@ pub struct Settings {
     pub sound: String,
     /// How long without keyboard or pointer input, and without an app keeping the display awake, before `idle`.
     pub idle_after: Duration,
+    /// Memory the search index writer may buffer before flushing a segment, in MB, shared by its threads.
+    pub index_memory: u32,
+    /// Threads search indexing and merging may use.
+    pub index_threads: u32,
+    /// How long a search index may lag behind writes that keep coming; otherwise it syncs once they pause for 1 s.
+    pub index_max_wait: Duration,
 }
 
 const PUSH_MODES: [&str; 4] = ["off", "locked", "idle", "always"];
@@ -83,6 +89,7 @@ impl Settings {
         };
         let (max_per_hour, max_depth, max_concurrency, depth_cap) =
             (count("max_per_hour", 20), count("max_depth", 5), count("max_concurrency", 4), count("depth_cap", 20));
+        let (index_memory, index_threads) = (count("index_memory", 50), count("index_threads", 1));
         let mut seconds = |key: &str, default: u64| match fields.get(key) {
             None => Duration::from_secs(default),
             Some(v) => Duration::from_secs(positive_integer(v).unwrap_or_else(|| {
@@ -104,6 +111,7 @@ impl Settings {
             seconds("connect_timeout", 3),
             seconds("idle_after", 120),
         );
+        let index_max_wait = seconds("index_max_wait", 30);
         let remote = fields.get("remote").and_then(|v| {
             let port = positive_integer(v).and_then(|n| u16::try_from(n).ok());
             if port.is_none() {
@@ -142,6 +150,9 @@ impl Settings {
             push: text("push", "idle"),
             sound: text("sound", ""),
             idle_after,
+            index_memory,
+            index_threads,
+            index_max_wait,
         };
         if !PUSH_MODES.contains(&settings.push.as_str()) {
             diags.error(SETTINGS, format!("push must be one of {}", PUSH_MODES.join(", ")));

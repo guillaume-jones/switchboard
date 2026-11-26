@@ -120,6 +120,7 @@ pub(super) fn check(sources: &[SourceFiles], schemas: &Schemas, diags: &mut Diag
             untyped_columns: file.columns.iter().filter(|c| c.untyped).map(|c| c.name.clone()).collect(),
             params: file.statements.into_iter().next().map(|s| s.params).unwrap_or_default(),
             tables: file.base_tables,
+            views: file.views_read.clone(),
             time_dependent: time_dependent.contains(&file.name) || !file.views_read.is_disjoint(&time_dependent),
         };
         let selects = if file.kind == Kind::View { &mut checked.views } else { &mut checked.queries };

@@ -1,6 +1,7 @@
 //! Active reads: views and queries subscribed by cards or watched by rules, re-run after the commits that touch
 //! their tables, and pushed only when their result changes.
 
+use super::search::index_table;
 use super::{Access, Event, EventKind, Message, Origin, Shared, connect};
 use crate::loader::Loaded;
 use anyhow::{Context, Result, anyhow, bail};
@@ -27,6 +28,8 @@ pub(super) type DirtyTables = BTreeMap<String, BTreeSet<String>>;
 /// A view or query with its parameters bound, and the tables whose writes invalidate its result.
 pub(super) struct ResolvedRead {
     sql: String,
+    /// The params of a search of the index of the read's name, instead of SQL.
+    search: Option<Value>,
     binds: Vec<SqlValue>,
     tables: BTreeSet<String>,
     /// Set once a slow run is reported, until a run is fast again.
@@ -108,7 +111,7 @@ pub(super) struct Refresh {
     force_rules: bool,
 }
 
-fn to_sql(value: &Value) -> SqlValue {
+pub(super) fn to_sql(value: &Value) -> SqlValue {
     match value {
         Value::Null => SqlValue::Null,
         Value::Bool(b) => SqlValue::Integer(i64::from(*b)),
@@ -175,16 +178,33 @@ fn resolve(loaded: &Loaded, name: &str, params: &Value) -> Result<ResolvedRead> 
             };
             let _ = write!(sql, " {} \"{column}\" {test}", if i == 0 { "WHERE" } else { "AND" });
         }
-        return Ok(ResolvedRead { sql, binds, tables: view.tables.clone(), reported_slow: AtomicBool::new(false) });
+        return Ok(ResolvedRead {
+            sql,
+            search: None,
+            binds,
+            tables: view.tables.clone(),
+            reported_slow: AtomicBool::new(false),
+        });
+    }
+    if let Some(index) = loaded.indexes.get(name) {
+        reject_unknown_params(name, params, &index.params())?;
+        return Ok(ResolvedRead {
+            sql: String::new(),
+            search: Some(params.clone()),
+            binds: Vec::new(),
+            tables: BTreeSet::from([index_table(name)]),
+            reported_slow: AtomicBool::new(false),
+        });
     }
     let Some(query) = loaded.queries.get(name) else {
         let hint = if loaded.writers.contains_key(name) { " (it is a writer; call write)" } else { "" };
-        bail!("no view or query named {name}{hint}");
+        bail!("no view, query or index named {name}{hint}");
     };
     reject_unknown_params(name, params, &query.params)?;
     let binds = bind(name, params, &query.params, &query.params, None)?;
     Ok(ResolvedRead {
         sql: query.sql.clone(),
+        search: None,
         binds,
         tables: query.tables.clone(),
         reported_slow: AtomicBool::new(false),
@@ -232,7 +252,7 @@ pub(super) fn query_rows(conn: &Connection, sql: &str, binds: &[SqlValue]) -> ru
 }
 
 impl Shared {
-    fn with_reader<T>(&self, f: impl FnOnce(&Connection) -> T) -> Result<T> {
+    pub(super) fn with_reader<T>(&self, f: impl FnOnce(&Connection) -> T) -> Result<T> {
         let (generation, idle) = {
             let mut pool = self.readers.lock().unwrap();
             (pool.generation, pool.idle.pop())
@@ -252,7 +272,15 @@ impl Shared {
     /// Runs the read, recording errors and slow reads as events.
     fn timed_read(&self, conn: &Connection, name: &str, read: &ResolvedRead) -> Result<ReadResult> {
         let start = Instant::now();
-        let result = query_rows(conn, &read.sql, &read.binds).with_context(|| name.to_string());
+        let result = match &read.search {
+            Some(params) => self.search(name, params).map(|rows| {
+                let mut hasher = DefaultHasher::new();
+                rows.to_string().hash(&mut hasher);
+                ReadResult { rows, hash: hasher.finish() }
+            }),
+            None => query_rows(conn, &read.sql, &read.binds).map_err(anyhow::Error::from),
+        }
+        .with_context(|| name.to_string());
         let elapsed = start.elapsed();
         // Once per slow streak: the event dirties core.events, which re-runs this read if it reads core.events.
         if elapsed <= SLOW_READ {

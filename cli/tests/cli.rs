@@ -330,3 +330,25 @@ fn init_replaces_only_an_untouched_folder_unless_forced() {
     let _engine = Engine::open(&folder, Quiet).unwrap();
     assert!(stderr(swb(&folder, &["init", "--force"], None)).contains("quit it first"));
 }
+
+#[test]
+fn search_takes_words_as_q_and_name_value_pairs_as_params() {
+    let index = r#"{"view": "prs_items", "key": "{id}", "fields": {"title": {"type": "text", "show": "full"}}}"#;
+    let h = home(&[("sources/prs/indexes/find.json", index)]);
+    let _engine = Engine::open(h.path(), Quiet).unwrap();
+    assert!(swb(h.path(), &["write", "prs.add", "id=1", "title=Fix CI for CLIN-4812"], None).status.success());
+    assert!(swb(h.path(), &["write", "prs.add", "id=2", "title=Fix the docs"], None).status.success());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let hits = loop {
+        let out = swb(h.path(), &["search", "prs.find", "fix", "4812", "limit=5"], None);
+        let hits: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        if hits.as_array().is_some_and(|h| !h.is_empty()) || Instant::now() > deadline {
+            break hits;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(hits.as_array().unwrap().len(), 1, "{hits}");
+    assert_eq!((&hits[0]["key"], &hits[0]["title"]), (&json!("1"), &json!("Fix CI for CLIN-4812")));
+    let bad = swb(h.path(), &["search", "prs.find", "fix", "limit=500"], None);
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("limit must be between 1 and 100"));
+}

@@ -16,6 +16,9 @@ const USAGE: &str = "usage:
       Call a writer. If the app is closed, the write is queued and applied on its next start.
   swb query <view | source.query> [name=value ...]
       Print the rows as a JSON array.
+  swb search <source.index> [words ...] [filter=value ...] [limit=n]
+      Search an index and print the best hits as a JSON array. All words must match unless joined by OR;
+      \"…\" for a phrase, field:value for one field, -word to exclude.
   swb run start <source.command> [name=value ...]
       Start a command by hand and print its run id. From a command, the new run is its child.
   swb run finish <run_id> --ok|--fail [summary]
@@ -97,6 +100,22 @@ fn main() -> ExitCode {
             Ok(p) => json!({ "op": "query", "name": name, "params": p }),
             Err(e) => return fail(e, 2),
         },
+        ["search", name, rest @ ..] => {
+            let is_param = |a: &&str| {
+                a.split_once('=')
+                    .is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+            };
+            let (pairs, words): (Vec<&str>, Vec<&str>) = rest.iter().copied().partition(is_param);
+            match params(&pairs) {
+                Ok(mut p) => {
+                    if !words.is_empty() {
+                        p["q"] = words.join(" ").into();
+                    }
+                    json!({ "op": "query", "name": name, "params": p })
+                }
+                Err(e) => return fail(e, 2),
+            }
+        }
         ["run", "finish", id, flag @ ("--ok" | "--fail"), summary @ ..] => {
             let summary = (!summary.is_empty()).then(|| summary.join(" "));
             json!({ "op": "finish", "run_id": id, "ok": *flag == "--ok", "summary": summary })

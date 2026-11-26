@@ -21,10 +21,11 @@ sources/<name>/
   views/*.sql            public, parameterless SELECTs
   queries/*.sql          parameterised SELECTs
   writes/*.sql           mutations of this source's tables
+  indexes/*.json         search indexes mirroring a view
   commands/*             executable scripts
   rules/*.json           rules
   files/                 anything else the commands need; not loaded
-data/                    git-ignored: <source>.db, runs/<run_id>/{out,err,exit}, snapshots/, trash/, spool/
+data/                    git-ignored: <source>.db, runs/<run_id>/{out,err,exit}, snapshots/, trash/, spool/, indexes/
 ```
 
 Any other entry in a source folder is an error. Runtime output goes to `data/` or a database, never `files/`.
@@ -36,6 +37,7 @@ Any other entry in a source folder is an error. Runtime output goes to `data/` o
 | `prs.items` | table in `sources/prs/schema.sql` | SQL inside `sources/prs/` only |
 | `prs_items` | view `sources/prs/views/items.sql` | any SQL, `useQuery`, rules, `swb query` |
 | `prs.search` / `prs.dismiss` / `prs.fix-ci` | query / writer / command (`commands/fix-ci[.sh]`) | cards, rules, key bindings, `swb` |
+| `prs.find` | index `sources/prs/indexes/find.json` | `useQuery`, `swb search`, `swb query` |
 
 Sources match `[a-z][a-z0-9]*` (`core`, `main`, `temp` reserved). SQL files are snake_case. Commands are `[a-z0-9_-]+` plus an optional ignored extension, and must be executable. A ref is `source:id`, e.g. `prs:4812`; `<Item>` renders it with the source's `item_card`.
 
@@ -85,6 +87,40 @@ Limits: past `max_depth` nested rule runs, or past `max_per_hour` runs started i
 - Long-running (`source.json` `long_running`): no timeout, not counted against `max_concurrency`, stdin stays open after the args line, and each `swb run input $RUN_ID <text>` arrives as one more line. It runs until it exits or `swb run stop`; for a session or a connection kept warm across inputs, it should exit by itself once idle. Report progress with `swb write`, which is spooled while the app is closed.
 - Terminal (`source.json` `pty`): like long-running, but on a pseudo-terminal (`TERM=xterm-256color`) instead of stdin and stdout, which cards attach to with `pty` from the desktop or another device. It is hung up (SIGHUP, run `stopped`) once nothing has been attached for 30 s.
 
+## Indexes
+
+An index is a full-text search index (Tantivy, in `data/indexes/`) mirroring a view's rows, for agents to find things with `swb search`. Shape the documents in the view; the index only says which columns are what.
+
+```json
+{
+  "view": "chats_docs",
+  "key": "{session}",
+  "version": "{turns}:{last_at}:{projects}",
+  "ref": "sessions:{session}",
+  "fields": {
+    "title": { "type": "text", "boost": 3, "show": "full" },
+    "transcript": { "type": "text" },
+    "files": { "type": "path" },
+    "project": { "type": "keyword" },
+    "last_at": { "type": "date" }
+  },
+  "recency": { "field": "last_at", "half_life_days": 30, "weight": 1 }
+}
+```
+
+| Field | |
+| --- | --- |
+| `view` | any view; one document per row |
+| `key` | required `{col}` template naming each row's document; must be unique across rows (duplicates are skipped and reported) |
+| `version` | optional `{col}` template that changes whenever any indexed value of the row does. With it, a sync reads only the key and version columns, then the changed rows: use it for large views, built from cheap columns (counts, latest timestamps, `group_concat` of link ids). A version that misses a change leaves the document stale. Without it, every sync reads and hashes every row |
+| `ref` | optional `{col}` template returned with each hit, e.g. for `<Item>` |
+| `fields` | view columns to index. `type`: `text` (words, lowercased and stemmed; split on anything not a letter or digit, so `4812` matches `CLIN-4812` and `api.clinical#4812`, while `AC000000123` matches only whole), `path` (split like text, not stemmed: `visits` matches `api.visits/src/x.py`), `keyword` (exact whole value, for `field:value` and filters), `date` (integer seconds or milliseconds since the epoch, or ISO 8601 text). A text column holding a JSON array (`json_group_array(path)`) indexes each element. `boost` (text and path): weight of a match in this field. `show`: what a hit returns: `full`, `snippet` (matched passages with matches in `**bold**`, omitted when the field did not match; the default for text) or `none` (not stored) |
+| `recency` | multiplies scores by `1 + weight × 2^(-age / half_life_days)` of a date field, so recent documents rank higher |
+
+The engine syncs an index once writes to the tables its view reads pause for 1 s, or `index_max_wait` after the first of them, and on every load. Changing the view's SQL (or a view it reads), the key, the ref, or a field's type or `show` rebuilds the index in the background; the previous one serves searches until then. A new index answers `still being built` until its first build completes.
+
+Searching: `swb search <index> [words ...] [field=value ...] [limit=n]`, or `useQuery(index, { q, limit, field })` (live: re-sent after each sync that changes the index). `q` uses Tantivy's syntax over text and path fields: every word must match unless joined by `OR`; `"exact phrase"`; `field:value` for one field; `-word` excludes. Other params filter keyword fields exactly. An empty `q` lists every document matching the filters, most recent first when the index has `recency`. `limit` is 1 to 100 (default 10). Hits are `{key, ref?, score, <fields shown>}`, best first.
+
 ## `source.json` and `settings.json`
 
 `source.json`: `item_card` (card for this source's refs, gets `ref` and `size`), `snapshot_interval`, `snapshot_retention` (seconds), `timeouts` (`{ "<command>": seconds }`), `queue_expiry` (`{ "<command>": seconds }`: how long a run queued offline on another device may wait; `0` refuses to queue it, for commands that only make sense right away), `long_running` (`["<command>"]`), `pty` (`["<command>"]`).
@@ -112,6 +148,9 @@ Limits: past `max_depth` nested rule runs, or past `max_per_hour` runs started i
 | `push` | `"idle"` | when `core.notify` is also pushed to other devices' installed apps: `"off"`, `"locked"` (screen locked), `"idle"` (locked or idle) or `"always"` |
 | `sound` | `""` | file name of the sound `core.notify` plays, from `~/Library/Sounds` or `/System/Library/Sounds` (e.g. `"Glass.aiff"`); `""` is the system default |
 | `idle_after` | `120` | no input for this long, with nothing keeping the display awake, is `idle` |
+| `index_memory` | `50` | MB the index writer may buffer before flushing, shared by its threads |
+| `index_threads` | `1` | threads indexing and merging may use |
+| `index_max_wait` | `30` | longest an index lags behind writes that keep coming |
 
 ## Cards
 
@@ -179,6 +218,7 @@ The same cards run on a phone, served by the desktop (see `remote`). `Root` sets
 swb check
 swb write <source.writer> [name=value ...] [< payload]   values parsing as JSON are JSON; spooled if the app is closed
 swb query <view | source.query> [name=value ...]
+swb search <source.index> [words ...] [field=value ...]  best hits first; "phrase", field:value, a OR b, -word
 swb run start <source.command> [name=value ...]          starts a command by hand, prints its run id
 swb run finish <run_id> --ok|--fail [summary]
 swb run input <run_id> [text]                             one line, or stdin, to a long-running run

@@ -34,10 +34,11 @@ sources/<name>/
   views/*.sql            parameterless SELECTs: public, joinable, watchable
   queries/*.sql          parameterised SELECTs: callable by name, not joinable
   writes/*.sql           mutations of this source's tables
+  indexes/*.json         search indexes mirroring a view
   commands/*             scripts that fetch or act
   rules/*.json           rules that belong to this source
   files/                 config and helpers for its commands; committed, not loaded
-data/                    <source>.db (WAL), runs/, snapshots/, trash/, spool/, swb.sock, engine.lock
+data/                    <source>.db (WAL), runs/, snapshots/, trash/, spool/, indexes/, swb.sock, engine.lock
 AGENTS.md                what agents need to maintain the folder
 ```
 
@@ -97,8 +98,18 @@ Source names are `[a-z][a-z0-9]*` (no `_`, since views are `<source>_<file>`). A
 - **Views** are one parameterless `SELECT`, registered as temp views on the engine's connections (so they exist only inside the app; `swb query` reads them from outside). They read their own source's tables and any views. Their columns are their contract. `now` is evaluated only when the view re-runs, which is after a dependent write or on a rule's schedule.
 - **Queries** are parameterised `SELECT`s for what a view plus equality filters cannot express. Not joinable, not watchable by rules.
 - **Writers** are one or more statements run in one savepoint, with named params, writing only their own source. Bulk input arrives as JSON in `:payload`; `:run_id` is bound to the calling run.
+- **Indexes** are full-text search indexes mirroring a view (below), searched by name like a query.
 - **Commands** are scripts that take IDs and look up the rest with `swb query`. They never open a database. A fetching command prints JSON and its rule's `into` writer stores it. They run with the folder as cwd, in their own process group, with the login-shell environment captured once at start, `RUN_ID`, `SWITCHBOARD_HOME`, `SOURCE_DIR`, `SWB` and `SWB_ARG_<NAME>` (args are also JSON on stdin), `swb`'s folder first on `PATH`, a timeout (setting, `source.json` or rule), and stdout and stderr in `data/runs/<run_id>/out` and `err`. Agent launches are ordinary commands: wait on `<agent> -p` and exit with its result, or detach, exit `open`, and finish later. A command listed in `source.json` `long_running` has no timeout, keeps its stdin open after the args line for `swb run input`, and does not count against `max_concurrency`: it runs until it exits or `swb run stop`, so it can hold a connection, such as an agent session, across many inputs. A command listed in `pty` runs the same way but on a pseudo-terminal, which cards attach to with `pty` (below).
 - **Portability:** a source is self-contained; copying its folder in and passing `swb check` installs it. Its files contain its own name, so it cannot be renamed without editing them. Rules start firing as soon as it loads.
+
+## Indexes
+
+`indexes/<name>.json` names a view, a `key` template, an optional `version` template, an optional `ref` template, typed fields (`text`, `path`, `keyword`, `date`, each with a `boost` and what hits `show`) and an optional `recency` boost. The view shapes the documents; the definition only says which columns are what, so any source can mirror any view.
+
+- **Storage:** Tantivy (pinned), one directory per index in `data/indexes/<source>.<name>`, memory-mapped and read through a manually reloaded reader, so an index costs no CPU and only reclaimable page cache at rest. Indexes are derived state: they are not snapshotted, and whatever they hold is reconciled with their view on every load, so a restore needs nothing extra.
+- **Sync:** one thread syncs every index. After a commit, the writer thread sends it the dirty tables; an index whose view reads one is synced once such writes pause for 1 s, or `index_max_wait` after the first, so a stream of writes never leaves it stale for long. A sync reads the key and version columns of every row (or, without `version`, every column, hashing each row), compares them with the key → version map read from the index's fast fields when it opened, reads the changed rows (by key, or in one pass past 200), deletes the keys gone from the view, and commits. A writer exists only during a sync, with `index_memory` and `index_threads`, and waits for its merges, so no indexing threads outlive it. Each commit dirties the pseudo-table `index:<name>`, which re-runs the searches subscribed to it.
+- **Rebuilds:** each index stores a fingerprint of its view's SQL (and of the views it reads), key, ref, field types and shown fields, and a format version for the tokenizers. A different fingerprint builds a new index in `<dir>.next`, which replaces the old one once complete; until then the old one serves searches, and a new index answers that it is still being built. An index whose definition is gone is deleted, unless only the core source loaded.
+- **Search:** a read whose name is an index takes `q`, `limit` (≤ 100) and equality filters on keyword fields. `q` is parsed leniently with every word required, over text and path fields with their boosts, filters are added as required terms, and scores are multiplied by the recency boost. Hits are `key`, `ref`, `score`, full fields and `**bold**` snippets. Tokenizers: text is split on anything not alphanumeric, lowercased, ASCII-folded and stemmed (English); paths are split and lowercased only; keywords are raw.
 
 ## Rules
 
@@ -187,7 +198,8 @@ One function takes the folder and returns a loaded configuration or diagnostics.
 Talks to the app over `data/swb.sock`.
 
 - `swb write <source.writer> [name=value ...] [< payload]`: spooled to `data/spool/` if the app is closed; at-least-once.
-- `swb query <view | source.query> [name=value ...]`
+- `swb query <view | source.query | source.index> [name=value ...]`
+- `swb search <source.index> [words ...] [field=value ...]`: the words are `q`.
 - `swb run start <source.command> [name=value ...]`: prints the run id; started from a command, the run is its child.
 - `swb run finish <run_id> --ok|--fail [summary]`
 - `swb run input <run_id> [text]`: one line, or stdin, to a long-running run.
@@ -202,7 +214,7 @@ The shell renders one root card. All layout is cards rendering cards.
 - **Shell owns:** `<CardSlot>`, the palette (cmd-shift-p: shell commands, commands and writers), keymap and context stack, focus, and an error boundary whose root instance offers "revert last commit".
 - **`<CardSlot component props size id>`** is the only way cards compose. Each slot has its own error boundary and context frame. Nesting is capped at `depth_cap`.
 - **`<Item ref>`** renders a ref with its source's `item_card`, or as text.
-- **Card API** (`switchboard` module, provided at runtime like React): `useQuery` on a view (with equality filters) or a query, `mutate`, `run`, `useExpose`, `useActions`, `Region`, `useCards` (card names from the config), `useConnection` (`online`, `reconnecting` or `offline` with the last contact's time; always `online` on the desktop). Identical subscriptions are shared. The app writes `cards/switchboard.d.ts` on start.
+- **Card API** (`switchboard` module, provided at runtime like React): `useQuery` on a view (with equality filters), a query or an index, `mutate`, `run`, `useExpose`, `useActions`, `Region`, `useCards` (card names from the config), `useConnection` (`online`, `reconnecting` or `offline` with the last contact's time; always `online` on the desktop). Identical subscriptions are shared. The app writes `cards/switchboard.d.ts` on start.
 - Cards are fetched over IPC as compiled module bundles and evaluated in the webview (with `//# sourceURL=cards/<module>` for stack traces); each card gets its own instance of the helpers it imports. The config is published once the root card has loaded; the other cards then load in the background.
 - **State:** navigation and layout are data in the view-less `ui` source; other per-slot state is in local storage keyed by the slot id.
 - **Undo:** `git revert` for the folder, `core.restore` for data.
@@ -246,5 +258,5 @@ When the folder is missing, the app creates it as `swb init` does without a URL:
 - Generated TypeScript types for views and queries; typechecking cards in the loader.
 - Dropping deprecated, unreferenced columns and tables.
 - `swb import <path | git url>` registering rules as disabled.
-- Full-text search (virtual tables are refused).
+- Vector search alongside indexes, with embeddings computed outside the app.
 - npm packages in cards.

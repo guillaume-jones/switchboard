@@ -2,6 +2,7 @@
 //! tables, and rules are evaluated on the writer thread from the results.
 
 mod reads;
+mod search;
 mod triggers;
 mod writes;
 
@@ -196,6 +197,9 @@ pub(crate) struct Shared {
     batches_committed: AtomicU64,
     /// Reads to re-run, for the refresh thread; `None` stops it.
     refresh_queue: Sender<Option<Vec<Refresh>>>,
+    indexes: search::Indexes,
+    /// Loads and dirty tables, for the index sync thread.
+    index_queue: Sender<search::SyncMessage>,
     /// Run id → what executes it.
     pub(crate) children: Mutex<HashMap<String, Child>>,
     pub(crate) login_env: OnceLock<Vec<(String, String)>>,
@@ -363,6 +367,7 @@ impl Shared {
         let refreshes = self.resolve_reads_again(&loaded);
         self.refresh(refreshes);
         self.sync_rules(&loaded);
+        let _ = self.index_queue.send(search::SyncMessage::Load);
         self.emitter.emit("config", Value::Null);
         for (name, bundle) in &loaded.cards {
             if previous.cards.get(name) != Some(bundle) {
@@ -423,6 +428,7 @@ impl Engine {
 
         let (tx, rx) = channel();
         let (refresh_queue, queued_refreshes) = channel();
+        let (index_queue, queued_syncs) = channel();
         let shared = Arc::new(Shared {
             home: home.clone(),
             emitter: Box::new(emitter),
@@ -436,6 +442,8 @@ impl Engine {
             subscriptions: Mutex::default(),
             batches_committed: AtomicU64::new(0),
             refresh_queue,
+            indexes: search::Indexes::default(),
+            index_queue,
             children: Mutex::default(),
             login_env: OnceLock::new(),
             stopping: AtomicBool::new(false),
@@ -452,6 +460,9 @@ impl Engine {
         threads.push(thread::spawn(move || writer.run(rx)));
         let s = shared.clone();
         threads.push(thread::spawn(move || s.refresh_loop(&queued_refreshes)));
+        let s = shared.clone();
+        threads.push(thread::spawn(move || s.index_loop(&queued_syncs)));
+        let _ = shared.index_queue.send(search::SyncMessage::Load);
         shared.sync_rules(&loaded);
         let s = shared.clone();
         thread::spawn(move || _ = s.login_env.get_or_init(|| crate::runner::login_env(&s)));
@@ -644,6 +655,7 @@ impl Drop for Engine {
     fn drop(&mut self) {
         self.shared.stopping.store(true, SeqCst);
         let _ = self.shared.tx.send(Message::Stop);
+        let _ = self.shared.index_queue.send(search::SyncMessage::Stop);
         self.stop_ticker.take();
         // Wakes the socket thread, blocked in accept, so it sees `stopping`. Running commands keep running under
         // their holders, for the next engine to adopt.

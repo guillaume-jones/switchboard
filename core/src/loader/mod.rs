@@ -4,12 +4,14 @@
 mod authorizer;
 mod cards;
 mod config;
+mod indexes;
 mod schema;
 mod sql_files;
 mod sql_text;
 
 pub use cards::{CardBundle, CardCode};
 pub use config::{Action, FileWatch, Rule, Settings, SourceConfig, SystemEvent, Trigger, Watch};
+pub use indexes::{FieldKind, Index, IndexField, Recency, Show};
 
 use config::RuleContext;
 use include_dir::{Dir, include_dir};
@@ -95,6 +97,8 @@ pub struct Loaded {
     /// By query name, `<source>.<file>`.
     pub queries: BTreeMap<String, Select>,
     pub writers: BTreeMap<String, Writer>,
+    /// By index name, `<source>.<file>`.
+    pub indexes: BTreeMap<String, Index>,
     /// Command name → executable.
     pub commands: BTreeMap<String, PathBuf>,
     pub cards: BTreeMap<String, CardBundle>,
@@ -143,6 +147,8 @@ pub struct Select {
     pub params: Vec<String>,
     /// `source.table` of every table read through any depth of views: a write to one invalidates the result.
     pub tables: BTreeSet<String>,
+    /// The views it reads.
+    pub views: BTreeSet<String>,
     /// Reads the current time, directly or through a view, so its result can change without a write.
     pub time_dependent: bool,
 }
@@ -248,6 +254,10 @@ fn load_scoped(
     let sql_files::Checked { views, queries, writers, nested_views } =
         sql_files::check(&source_files, &schemas, &mut diags);
 
+    let taken: BTreeSet<&str> =
+        queries.keys().chain(writers.keys()).chain(commands.keys()).map(String::as_str).collect();
+    let indexes = indexes::check(&source_files, &views, &taken, &mut diags);
+
     let settings_text = folder_file("settings.json");
     let settings_json = settings_text.as_deref().map_or(Value::Null, |t| diags.parse_json("settings.json", t));
     let settings = Settings::parse(&settings_json, &mut diags);
@@ -307,6 +317,7 @@ fn load_scoped(
             rel.starts_with("commands/")
                 || rel.starts_with("files/")
                 || (rel.starts_with("rules/") && rel.ends_with(".json"))
+                || rel.starts_with("indexes/")
                 || *rel == "source.json"
         })
         .map(|(_, text)| text.as_str())
@@ -344,6 +355,7 @@ fn load_scoped(
         views,
         queries,
         writers,
+        indexes,
         commands,
         cards,
         card_code,
@@ -356,8 +368,8 @@ fn load_scoped(
     })
 }
 
-const SOURCE_ENTRIES: [&str; 8] =
-    ["source.json", "schema.sql", "views", "queries", "writes", "commands", "rules", "files"];
+const SOURCE_ENTRIES: [&str; 9] =
+    ["source.json", "schema.sql", "views", "queries", "writes", "indexes", "commands", "rules", "files"];
 
 fn read_sources(home: &Path, scope: Scope, diags: &mut Diagnostics) -> Vec<SourceFiles> {
     let core_files = CORE_FILES
@@ -384,7 +396,7 @@ fn read_sources(home: &Path, scope: Scope, diags: &mut Diagnostics) -> Vec<Sourc
         for (entry, _) in
             crate::sorted_entries(&path).into_iter().filter(|(e, _)| !SOURCE_ENTRIES.contains(&e.as_str()))
         {
-            diags.error(format!("{dir}/{entry}"), "unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, commands/, rules/ and files/ (for anything else its commands need)");
+            diags.error(format!("{dir}/{entry}"), "unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, indexes/, commands/, rules/ and files/ (for anything else its commands need)");
         }
         let mut files = BTreeMap::new();
         for rel in ["schema.sql", "source.json"] {
@@ -393,7 +405,7 @@ fn read_sources(home: &Path, scope: Scope, diags: &mut Diagnostics) -> Vec<Sourc
                 files.insert(rel.to_string(), read_lossy(&file));
             }
         }
-        for sub in ["views", "queries", "writes", "rules", "commands", "files"] {
+        for sub in ["views", "queries", "writes", "indexes", "rules", "commands", "files"] {
             for (file, file_path) in crate::sorted_entries(&path.join(sub)).into_iter().filter(|(_, p)| p.is_file()) {
                 files.insert(format!("{sub}/{file}"), read_lossy(&file_path));
             }

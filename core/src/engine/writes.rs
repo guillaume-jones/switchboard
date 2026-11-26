@@ -121,6 +121,7 @@ impl WriteLoop {
             let dirty = if committed.is_ok() { settled.dirty } else { DirtyTables::new() };
             let refreshes = self.shared.refreshes_after(&dirty, &settled.enabled_rules);
             self.shared.refresh(refreshes);
+            self.shared.indexes_dirty(&dirty);
 
             let mut force_reload = false;
             for (id, args) in settled.restores {

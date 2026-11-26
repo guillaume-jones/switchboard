@@ -7,7 +7,10 @@ declare module 'switchboard' {
   export type Size = 'compact' | 'full'
   export type CardProps<P = {}> = P & { size: Size; slot?: string }
 
-  /** View (`prs_items`, params are equality filters) or query (`prs.search`). Live; undefined until loaded; throws on error. */
+  /**
+   * View (`prs_items`, params are equality filters), query (`prs.search`) or index (`prs.find`, params `q`, `limit` and
+   * keyword filters). Live; undefined until loaded; throws on error.
+   */
   export function useQuery<T extends Row = Row>(name: string, params?: Params): T[] | undefined
   /** Calls a writer (`prs.dismiss`); resolves to the number of changed rows, rejects with an Error. */
   export function mutate(name: string, params?: Params): Promise<number>

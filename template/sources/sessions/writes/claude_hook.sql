@@ -18,7 +18,7 @@ SELECT
     'tool_input', json(:payload -> '$.tool_input'),
     'at', CAST(unixepoch('subsec') * 1000 AS INTEGER)
   ), NULL),
-  coalesce(:payload ->> '$.origin', iif(:host IS 'switchboard', NULL, iif(:entrypoint = 'sdk-cli', 'automation', 'me')))
+  coalesce(:payload ->> '$.origin', iif(:host IS 'switchboard', NULL, iif(:entrypoint = 'sdk-cli', 'agent', 'me')))
 WHERE :payload ->> '$.hook_event_name' NOT IN ('SessionStart', 'SessionEnd')
   OR :host IS 'switchboard'
   OR EXISTS (SELECT 1 FROM sessions.items WHERE id = :payload ->> '$.session_id')
@@ -27,7 +27,7 @@ ON CONFLICT (id) DO UPDATE SET
   cwd = excluded.cwd,
   run_id = coalesce(excluded.run_id, run_id),
   raw = excluded.raw,
-  updated_at = excluded.updated_at,
+  updated_at = iif(:payload ->> '$.hook_event_name' = 'SessionEnd', updated_at, excluded.updated_at),
   host = coalesce(excluded.host, host),
   entrypoint = coalesce(entrypoint, excluded.entrypoint),
   origin = coalesce(origin, excluded.origin),
@@ -61,13 +61,17 @@ FROM (
 ) AS new
 WHERE id = :payload ->> '$.session_id' AND new.status IS NOT NULL;
 
-UPDATE sessions.sending SET acked = 1
-WHERE session = :payload ->> '$.session_id' AND :payload ->> '$.hook_event_name' = 'UserPromptSubmit';
+INSERT INTO sessions.unmatched (session, prompt, in_flight, at)
+SELECT :payload ->> '$.session_id', coalesce(:payload ->> '$.prompt', ''), json_group_array(f.prompt), CAST(unixepoch('subsec') * 1000 AS INTEGER)
+FROM sessions.in_flight AS f
+WHERE f.session = :payload ->> '$.session_id' AND :payload ->> '$.hook_event_name' = 'UserPromptSubmit' AND f.prompt IS NOT NULL
+HAVING count(*) > 0 AND NOT max(coalesce(instr(:payload ->> '$.prompt', f.prompt), 0) > 0);
 
-DELETE FROM sessions.sending
-WHERE session = :payload ->> '$.session_id' AND :payload ->> '$.hook_event_name' IN ('Stop', 'StopFailure', 'SessionEnd')
-  AND (acked OR sent_at IS NOT NULL)
-;
+DELETE FROM sessions.in_flight
+WHERE session = :payload ->> '$.session_id' AND (
+  (:payload ->> '$.hook_event_name' = 'UserPromptSubmit' AND instr(:payload ->> '$.prompt', prompt) > 0)
+  OR (:payload ->> '$.hook_event_name' IN ('Stop', 'StopFailure', 'SessionEnd') AND sent_at IS NOT NULL)
+);
 
 DELETE FROM sessions.folders
 WHERE session = :payload ->> '$.session_id' AND cwd = :payload ->> '$.cwd';

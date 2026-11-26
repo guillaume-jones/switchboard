@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { pty, run, useQuery } from 'switchboard'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { microphone, pty, run, useQuery } from 'switchboard'
 import { useMobile } from './theme'
 import { Icon } from './icons'
 
@@ -9,6 +9,8 @@ const QUIET_DB = -50
 const LOUD_DB = -8
 /** How far the ring may dim per 10 ms. It brightens at once, and falling slower keeps it from flickering. */
 const FALL = 0.04
+/** The mean square below which the microphone is still warming up: any real microphone hisses louder than -90 dB. */
+const SILENCE = 1e-9
 /**
  * Posts 16-bit samples about every 0.1 s, and what is left, then null, when asked to flush. Also posts their mean
  * square as a number every 10 ms, for the level ring.
@@ -43,23 +45,51 @@ const WORKLET = `registerProcessor('pcm', class extends AudioWorkletProcessor {
   }
 })`
 
-type Phase = 'idle' | 'recording' | 'transcribing'
+type Phase = 'idle' | 'starting' | 'recording' | 'transcribing'
 type Run = { state: string; summary: string | null }
 /** Inserts dictated text, returning what takes it back out. */
 type Insert = (text: string) => () => void
 
 /**
- * The message box ⌥Space is for: the one recording, else the one being typed in, else the one in the focused card, else
- * the only one on screen. None while typing in some other field.
+ * The message box ⌥Space is for: the one recording, else the one being typed in, else the one in the card holding
+ * focus, else the one in the focused card, else the only one on screen.
  */
 function hotkeyTarget(target: EventTarget | null) {
   const buttons = [...document.querySelectorAll<HTMLElement>('.dictation')].filter(b => b.getClientRects().length)
-  const recording = buttons.find(b => b.dataset.phase === 'recording')
+  const recording = buttons.find(b => ['starting', 'recording'].includes(b.dataset.phase!))
   if (recording) return recording
-  const field = target instanceof Element ? target.closest('input, textarea, select, [contenteditable]') : null
-  if (field) return field.closest('.composer')?.querySelector('.dictation')
-  return buttons.find(b => b.closest('.slot.focused')) ?? (buttons.length === 1 ? buttons[0] : undefined)
+  const focus = target instanceof Element ? target : null
+  return (
+    focus?.closest('.composer')?.querySelector('.dictation') ??
+    buttons.find(b => b.closest('.slot')?.contains(focus)) ??
+    buttons.find(b => b.closest('.slot.focused')) ??
+    (buttons.length === 1 ? buttons[0] : undefined)
+  )
 }
+
+const toggles = new WeakMap<Element, () => void>()
+/** The `dictate` action: toggles dictation in the message box ⌥Space is for (see `hotkeyTarget`), ignoring key repeats. */
+export const dictateHotkey = (_: unknown, event?: KeyboardEvent | MouseEvent) => {
+  if (event instanceof KeyboardEvent && event.repeat) return
+  const target = hotkeyTarget(document.activeElement)
+  if (target) toggles.get(target)?.()
+}
+
+let cancelActive: (() => void) | undefined
+const cancelListeners = new Set<() => void>()
+const setCancelActive = (cancel: (() => void) | undefined) => {
+  cancelActive = cancel
+  cancelListeners.forEach(listener => listener())
+}
+/** Cancels the dictation under way in this card, discarding it like its Cancel button; undefined while there is none. */
+export const useCancelDictation = () =>
+  useSyncExternalStore(
+    listener => {
+      cancelListeners.add(listener)
+      return () => void cancelListeners.delete(listener)
+    },
+    () => cancelActive,
+  )
 
 /** How loud a mean square is, from 0 to 1. */
 function loudness(power: number) {
@@ -82,22 +112,29 @@ const animationsStarted = () =>
 
 /**
  * Streams the microphone to a `voice.listen` run, calling `insert` with each stretch of speech as it is transcribed,
- * `onLevel` as its loudness changes and `onEnd` once there is no more, after `onMissing` if it isn't installed.
+ * `onLevel` as its loudness changes, `onListening` once the microphone gives sound, `onStop` once recording stops and `onEnd` once there is no more, after `onMissing` if it isn't installed.
  * `cancel` takes back what was inserted. Must be called from a tap or key, or iOS keeps the audio context suspended.
  */
 function dictate(
   insert: Insert,
   onLevel: (level: number) => void,
+  onListening: () => void,
+  onStop: () => void,
   onMissing: () => void,
   onEnd: (error?: Error) => void,
 ) {
-  const context = new AudioContext({ sampleRate: RATE })
-  void context.resume()
+  // On the desktop the app captures the microphone itself, which starts at once.
+  const context = microphone ? undefined : new AudioContext({ sampleRate: RATE })
+  void context?.resume()
+  let native: { stop: () => void } | undefined
   let stream: MediaStream | undefined
   let node: AudioWorkletNode | undefined
   let terminal: ReturnType<typeof pty> | undefined
   let ready = false
+  let listening = false
   let stopping = false
+  let muted = false
+  let finished = false
   let ended = false
   let timeout = 0
   let level = 0
@@ -108,9 +145,26 @@ function dictate(
     if (ready) terminal?.write(`${line}\n`)
     else unsent.push(line)
   }
-  const release = () => {
+  const measure = (power: number) => {
+    if (!listening && !stopping && power > SILENCE) {
+      listening = true
+      onListening()
+    }
+    level = Math.max(loudness(power), level - FALL)
+    if (!stopping) onLevel(level)
+  }
+  const hear = (samples: Int16Array) => {
+    if (muted) return
+    send(btoa(String.fromCharCode(...new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength))))
+  }
+  const mute = () => {
+    muted = true
     onLevel(0)
-    if (node) node.port.onmessage = null
+  }
+  const release = () => {
+    mute()
+    native?.stop()
+    if (!context) return
     // Like starting it, stopping the microphone can freeze iOS for a moment, so the buttons start moving first.
     void animationsStarted().then(() => {
       stream?.getTracks().forEach(track => track.stop())
@@ -127,16 +181,21 @@ function dictate(
     onEnd(error)
   }
   const finish = () => {
+    if (finished || ended) return
+    finished = true
     clearTimeout(timeout)
-    release()
+    // The microphone is only stopped by `end`, as the freeze would stutter the spinner.
+    mute()
     send('.')
   }
   const stop = () => {
     if (stopping || ended) return
     stopping = true
-    if (!node) return end()
+    onStop()
+    if (!native && !node) return end()
     timeout = window.setTimeout(finish, 500)
-    node.port.postMessage('flush')
+    if (native) native.stop()
+    else node!.port.postMessage('flush')
   }
   const cancel = () => {
     if (ended) return
@@ -144,30 +203,7 @@ function dictate(
     undos.reverse().forEach(undo => undo())
   }
 
-  const start = async () => {
-    if (!navigator.mediaDevices) throw new Error('This app has no microphone access')
-    await animationsStarted()
-    if (ended) return
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
-    if (ended) return release()
-    const module = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
-    await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module))
-    if (ended) return release()
-    node = new AudioWorkletNode(context, 'pcm')
-    node.port.onmessage = ({ data }: MessageEvent<Int16Array | number | null>) => {
-      if (ended) return
-      if (data === null) return finish()
-      if (typeof data === 'number') {
-        level = Math.max(loudness(data), level - FALL)
-        if (!stopping) onLevel(level)
-        return
-      }
-      send(btoa(String.fromCharCode(...new Uint8Array(data.buffer))))
-    }
-    context.createMediaStreamSource(stream).connect(node).connect(context.destination)
-    stream.getTracks().forEach(track => track.addEventListener('ended', stop))
-
-    const id = await run('voice.listen')
+  const attach = (id: string) => {
     const decoder = new TextDecoder()
     let output = ''
     terminal = pty(id, {
@@ -195,7 +231,45 @@ function dictate(
       close: error => end(error ?? new Error('Dictation stopped before it finished')),
     })
   }
-  start().catch(end)
+
+  const listenNatively = (open: NonNullable<typeof microphone>) => {
+    native = open({
+      data: samples => {
+        if (ended) return
+        for (let i = 0; i < samples.length; i += 160) {
+          const block = samples.subarray(i, i + 160)
+          measure(block.reduce((sum, x) => sum + (x / 32768) ** 2, 0) / block.length)
+        }
+        hear(samples)
+      },
+      close: error => (error ? end(error) : finish()),
+    })
+  }
+
+  const listenInPage = async (context: AudioContext) => {
+    if (!navigator.mediaDevices) throw new Error('This app has no microphone access')
+    await animationsStarted()
+    if (ended) return
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } })
+    if (ended) return release()
+    const module = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))
+    await context.audioWorklet.addModule(module).finally(() => URL.revokeObjectURL(module))
+    if (ended) return release()
+    node = new AudioWorkletNode(context, 'pcm')
+    node.port.onmessage = ({ data }: MessageEvent<Int16Array | number | null>) => {
+      if (ended) return
+      if (data === null) return finish()
+      if (typeof data === 'number') return measure(data)
+      hear(data)
+    }
+    context.createMediaStreamSource(stream).connect(node).connect(context.destination)
+    stream.getTracks().forEach(track => track.addEventListener('ended', stop))
+  }
+
+  // Whisper loads while the microphone opens; what is heard meanwhile waits in `unsent`.
+  run('voice.listen').then(attach, end)
+  if (context) listenInPage(context).catch(end)
+  else listenNatively(microphone!)
   return { stop, cancel }
 }
 
@@ -230,18 +304,21 @@ export function DictateButton({
     setInstallId('')
     onError(ownInstall.summary || 'Installing dictation failed')
   }, [installId, ownInstall?.state])
-  const stop = () => {
-    setPhase('transcribing')
-    session.current?.stop()
-  }
+  const stop = () => session.current?.stop()
   useEffect(() => () => session.current?.stop(), [])
   useEffect(() => {
-    if (phase !== 'recording' || !mobile) return
+    if (!['starting', 'recording'].includes(phase) || !mobile) return
     // iOS cuts the microphone in the background.
     const hidden = () => document.hidden && stop()
     document.addEventListener('visibilitychange', hidden)
     return () => document.removeEventListener('visibilitychange', hidden)
   }, [phase, mobile])
+  useEffect(() => {
+    if (phase === 'idle') return
+    const cancel = () => session.current?.cancel()
+    setCancelActive(cancel)
+    return () => void (cancelActive === cancel && setCancelActive(undefined))
+  }, [phase === 'idle'])
   const start = () => {
     setOffered(false)
     try {
@@ -255,6 +332,8 @@ export function DictateButton({
             if (ring.current) ring.current.style.opacity = meter.level.toFixed(2)
           })
         },
+        () => setPhase(current => (current === 'starting' ? 'recording' : current)),
+        () => setPhase('transcribing'),
         () => setOffered(true),
         error => {
           session.current = undefined
@@ -263,26 +342,21 @@ export function DictateButton({
           if (error) onError(error.message)
         },
       )
-      setPhase('recording')
+      setPhase('starting')
       onActive(true)
     } catch (error) {
       onError((error as Error).message)
     }
   }
   const shown = phase === 'idle' && installing ? 'installing' : phase
-  const toggle = shown === 'idle' ? start : shown === 'recording' ? stop : undefined
+  const toggle = shown === 'idle' ? start : ['starting', 'recording'].includes(shown) ? stop : undefined
   const latestToggle = useRef(toggle)
   latestToggle.current = toggle
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
-      if (!root.current || hotkeyTarget(e.target) !== root.current) return
-      // Also stops it typing a non-breaking space.
-      e.preventDefault()
-      if (!e.repeat) latestToggle.current?.()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    const element = root.current
+    if (!element) return
+    toggles.set(element, () => latestToggle.current?.())
+    return () => void toggles.delete(element)
   }, [])
   const install = () => {
     setOffered(false)
@@ -290,6 +364,7 @@ export function DictateButton({
   }
   const label = {
     idle: 'Dictate (⌥Space)',
+    starting: 'Starting the microphone (⌥Space)',
     recording: 'Stop dictating (⌥Space)',
     transcribing: 'Transcribing',
     installing: 'Installing dictation',
@@ -316,7 +391,7 @@ export function DictateButton({
       <button
         type="button"
         className="ghost icon round dictate-cancel"
-        title="Cancel dictation"
+        title="Cancel dictation (Esc)"
         aria-label="Cancel dictation"
         onClick={() => session.current?.cancel()}
       >
@@ -325,13 +400,13 @@ export function DictateButton({
       <button
         type="button"
         className="ghost icon round dictate"
-        disabled={!toggle}
+        aria-disabled={!toggle}
         title={label}
         aria-label={label}
         onClick={toggle}
       >
-        {shown === 'transcribing' || shown === 'installing' ? (
-          <span className="spinner" />
+        {['starting', 'transcribing', 'installing'].includes(shown) ? (
+          <span className="dictate-spinner" />
         ) : phase === 'recording' ? (
           <>
             <span ref={ring} className="dictate-ring" />

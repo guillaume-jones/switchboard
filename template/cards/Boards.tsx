@@ -8,10 +8,9 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { CardSlot, mutate, run, useExpose, useQuery, type CardProps } from 'switchboard'
-import { TONES, useArchive, type Session } from './lib/sessions'
+import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
+import { TONES, useArchive, useDraft, type Session } from './lib/sessions'
 import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from './lib/icons'
-import { useFindKey } from './lib/theme'
 
 type Board = { id: string; title: string; component: string; props: string; current: number }
 type ProjectItem = { id: number; title: string; done: number; folder: string | null; created_at: number }
@@ -44,6 +43,15 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
   drawerOpen.current = drawer
   const mobile = client === 'mobile'
   const notified = !!useQuery('sessions_notified')?.length
+  const [collapsedDraft, setCollapsedDraft] = useDraft('sidebar-collapsed')
+  const collapsed = !mobile && collapsedDraft === '1'
+  const toggleSidebar = () => setCollapsedDraft(collapsed ? '' : '1')
+  useActions({
+    ...(!mobile && { toggle_sidebar: toggleSidebar }),
+    ...(!collapsed && {
+      find: () => panel.current?.querySelector<HTMLInputElement>('.sidebar-top input')?.select(),
+    }),
+  })
 
   useEffect(() => {
     if (!mobile) return
@@ -107,13 +115,29 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
   )
   const chat = current?.component === 'Transcript' ? (props.session ?? '') : undefined
 
-  const sidebar = (
+  const sidebar = collapsed ? (
+    <nav className="sidebar collapsed">
+      <button
+        className="ghost icon"
+        title="Show sidebar"
+        aria-label="Show sidebar"
+        onClick={toggleSidebar}
+        style={{ position: 'relative' }}
+      >
+        <Icon name="sidebar-collapse" size={14} />
+        {notified && (
+          <span className="dot" style={{ position: 'absolute', top: 4, right: 4, background: 'var(--notify)' }} />
+        )}
+      </button>
+    </nav>
+  ) : (
     <Sidebar
       boards={boards.filter(board => !['Transcript', 'Terminal', 'Project'].includes(board.component))}
       current={chat === undefined ? current?.id : undefined}
       chat={chat}
       client={client}
       onPick={() => setDrawer(false)}
+      onCollapse={mobile ? undefined : toggleSidebar}
       panel={panel}
       style={drawerStyle}
     />
@@ -181,22 +205,27 @@ type SidebarProps = {
   chat?: string
   client: string
   onPick: () => void
+  onCollapse?: () => void
   panel: RefObject<HTMLElement | null>
   style?: CSSProperties
 }
 
-function Sidebar({ boards, current, chat, client, onPick, panel, style }: SidebarProps) {
+function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, style }: SidebarProps) {
   const [showArchived, setShowArchived] = useState(false)
+  const [showAgents, setShowAgents] = useState(false)
   const [search, setSearch] = useState('')
-  useFindKey(panel, () => panel.current?.querySelector<HTMLInputElement>('.sidebar-top input')?.select())
   const needle = search.trim().toLowerCase()
   const matches = (...texts: (string | null)[]) => !needle || texts.some(text => text?.toLowerCase().includes(needle))
   const archivedShown = showArchived || !!needle
-  const sessions = (useQuery<Session>('sessions.recent', { limit: SESSIONS, hidden: 0 }) ?? []).filter(s =>
+  const agentsShown = showAgents || !!needle
+  const sessions = (useQuery<Session>('sessions.recent', { limit: SESSIONS, hidden: 0, agent: 0 }) ?? []).filter(s =>
     matches(s.title, s.cwd),
   )
   const archived = (
-    useQuery<Session>('sessions.recent', { limit: archivedShown ? ARCHIVED : 0, hidden: 1 }) ?? []
+    useQuery<Session>('sessions.recent', { limit: archivedShown ? ARCHIVED : 0, hidden: 1, agent: 0 }) ?? []
+  ).filter(s => matches(s.title, s.cwd))
+  const agentChats = (
+    useQuery<Session>('sessions.recent', { limit: agentsShown ? ARCHIVED : 0, hidden: 1, agent: 1 }) ?? []
   ).filter(s => matches(s.title, s.cwd))
   const dashboards = boards.filter(board => matches(board.title))
   const [showDoneProjects, setShowDoneProjects] = useState(false)
@@ -281,6 +310,11 @@ function Sidebar({ boards, current, chat, client, onPick, panel, style }: Sideba
           autoCorrect="off"
           spellCheck={false}
         />
+        {onCollapse && (
+          <button className="ghost icon" title="Hide sidebar" aria-label="Hide sidebar" onClick={onCollapse}>
+            <Icon name="sidebar-expand" size={14} />
+          </button>
+        )}
       </div>
       <div className="sidebar-scroll">
         <div className="sidebar-section">
@@ -402,6 +436,22 @@ function Sidebar({ boards, current, chat, client, onPick, panel, style }: Sideba
             <span className="sub nav-note">{needle ? 'No matches' : 'No archived chats'}</span>
           )}
           {archivedShown && archived.map(session => sessionItem(session, true))}
+          <NavItem
+            current={false}
+            onClick={() => setShowAgents(!showAgents)}
+            title="Archived chats started by agents and automations"
+          >
+            <span className="nav-icon">
+              <ChevronIcon open={agentsShown} />
+            </span>
+            <span className="label" style={{ opacity: 0.6 }}>
+              Agents
+            </span>
+          </NavItem>
+          {agentsShown && agentChats.length === 0 && (
+            <span className="sub nav-note">{needle ? 'No matches' : 'No agent chats'}</span>
+          )}
+          {agentsShown && agentChats.map(session => sessionItem(session, true))}
         </div>
         <div className="sidebar-section">
           <div className="heading">

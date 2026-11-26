@@ -143,8 +143,23 @@ export default function Terminal({ name, slot }: CardProps<{ name: string }>) {
       term.onResize(({ cols, rows }) => connection?.resize(cols, rows)),
     ]
     term.attachCustomKeyEventHandler(e => {
-      if (e.key !== 'Enter' || !e.shiftKey) return true
-      if (e.type === 'keydown') send('\x1b\r')
+      const sequence =
+        e.key === 'Enter' && e.shiftKey
+          ? '\x1b\r'
+          : e.key === 'Backspace' && e.metaKey
+            ? '\x15'
+            : e.key === 'Backspace' && e.altKey
+              ? '\x1b\x7f'
+              : e.key === 'ArrowLeft' && e.altKey
+                ? '\x1bb'
+                : e.key === 'ArrowRight' && e.altKey
+                  ? '\x1bf'
+                  : undefined
+      if (!sequence) return true
+      if (e.type === 'keydown') {
+        e.preventDefault()
+        send(sequence)
+      }
       return false
     })
 

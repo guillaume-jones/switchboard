@@ -15,7 +15,7 @@ report() {
 
 [[ $OSTYPE == darwin* && $(uname -m) == arm64 ]] || report '{"error": "Dictation needs a Mac with Apple silicon"}'
 voice=$SWITCHBOARD_HOME/data/voice
-[[ -d $voice/$lib && -f $voice/$model ]] || report '{"install": true}'
+[[ -d $voice/$lib && -f $voice/$model && -f $voice/$vad ]] || report '{"install": true}'
 python=$(/usr/bin/xcrun -f python3 2>/dev/null) ||
   report '{"error": "Dictation needs the Command Line Tools: run xcode-select --install, then try again"}'
 python=${python:A}
@@ -37,4 +37,4 @@ sandbox='(version 1)
 cd $voice
 exec /usr/bin/sandbox-exec -D HOME=${HOME:A} -D VOICE=$voice -D SOURCE=${SOURCE_DIR:A} -D PYTHON=${python:h:h} \
   -D CACHE=${cache:A} -p $sandbox \
-  $python -I ${SOURCE_DIR:A}/files/listen.py $voice/$lib $voice/$model $vocabulary
+  $python -I ${SOURCE_DIR:A}/files/listen.py $voice/$lib $voice/$model $voice/$vad $vocabulary

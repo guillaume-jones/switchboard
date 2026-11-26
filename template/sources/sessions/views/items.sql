@@ -33,7 +33,7 @@ SELECT ids.id, coalesce(s.agent, 'claude') AS agent,
   END AS live,
   s.last_message, s.last_prompt, s.decision, s.answer,
   coalesce(min(s.created_at, a.started_at), s.created_at, a.started_at) AS created,
-  datetime(max(coalesce(s.updated_at, 0), coalesce(a.changed_at, 0), coalesce(a.started_at, 0)) / 1000, 'unixepoch', 'localtime') AS updated,
+  datetime(coalesce(s.updated_at, a.changed_at, a.started_at) / 1000, 'unixepoch', 'localtime') AS updated,
   ids.id IN (SELECT session FROM sessions.hidden) AS archived,
   s.origin, coalesce(s.updated_at > seen.seen_at, 1) AS unread, m.model
 FROM (SELECT id FROM sessions.items UNION SELECT session FROM sessions.agents) AS ids

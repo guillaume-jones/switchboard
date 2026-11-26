@@ -2,7 +2,7 @@
 # sessions.start {prompt, cwd?, model?, attachments?, disallowed?, origin?}: starts a Claude Code session held by Switchboard
 # (sessions.serve) in cwd (default this folder; ~ is home; a bare name means that folder under ~/Documents) on model (default
 # opus), and succeeds with "started <short id>" once Claude reports its session id. disallowed: space-separated tools
-# the session can never use. origin: me, agent (default) or automation; only the user's own message box passes me.
+# the session can never use. origin: me (only the user's own message box), agent (default: started by an agent) or automation (our own rules).
 finish() {
   local s=${2//\\/\\\\}; s=${s//\"/\\\"}; s=${s//[[:cntrl:]]/ }
   print -r -- "{\"outcome\": \"$1\", \"summary\": \"$s\"}"

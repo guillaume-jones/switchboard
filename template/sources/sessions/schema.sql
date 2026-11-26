@@ -63,7 +63,7 @@ CREATE TABLE agents (
   changed_at INTEGER NOT NULL
 );
 
--- Follow-ups waiting to be sent by the sessions-flush rule, one merged message per session.
+-- Follow-ups waiting to be sent by the sessions-flush rule, one merged message per session: with interject at once, else once Claude's turn ends.
 CREATE TABLE queue (
   session TEXT PRIMARY KEY NOT NULL,
   text TEXT NOT NULL,
@@ -73,7 +73,7 @@ CREATE TABLE queue (
   error TEXT
 );
 
--- The follow-up sessions.flush took from the queue, kept until its turn ends so the next one waits for it.
+-- @deprecated replaced by in_flight, which keeps one row per message instead of per session
 CREATE TABLE sending (
   session TEXT PRIMARY KEY NOT NULL,
   text TEXT NOT NULL,
@@ -82,7 +82,28 @@ CREATE TABLE sending (
   run_id TEXT,
   started_at INTEGER NOT NULL,
   sent_at INTEGER,
-  acked INTEGER NOT NULL DEFAULT 0
+  acked INTEGER NOT NULL DEFAULT 0 -- @deprecated nothing reads or writes it
+);
+
+-- Follow-ups sessions.flush took from the queue, one per flush run, until Claude takes one: a reported prompt holding its `prompt`, the text as sent.
+CREATE TABLE in_flight (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  session TEXT NOT NULL,
+  text TEXT NOT NULL,
+  files TEXT NOT NULL,
+  interject INTEGER NOT NULL,
+  prompt TEXT,
+  started_at INTEGER NOT NULL,
+  sent_at INTEGER
+);
+
+-- Prompts Claude took that held none of the messages in flight to their session.
+CREATE TABLE unmatched (
+  id INTEGER PRIMARY KEY,
+  session TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  in_flight TEXT NOT NULL,
+  at INTEGER NOT NULL
 );
 
 CREATE TABLE drafts (
@@ -174,6 +195,24 @@ CREATE TABLE streams (
   label TEXT,
   text TEXT NOT NULL,
   started_at TEXT NOT NULL
+);
+
+-- Files and the terminal open in a chat's preview (`terminal` or `doc:<path>`); closed ones keep `closed_at` so they can be reopened.
+CREATE TABLE previews (
+  session TEXT NOT NULL,
+  tab TEXT NOT NULL,
+  opened_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  PRIMARY KEY (session, tab)
+);
+
+-- Per client (`desktop` or `mobile`): the chat's selected preview tab, and whether its preview is shown.
+CREATE TABLE preview_state (
+  session TEXT NOT NULL,
+  client TEXT NOT NULL,
+  active TEXT,
+  shown INTEGER NOT NULL,
+  PRIMARY KEY (session, client)
 );
 
 -- What the chats index (indexes/chats.json) searches, from every transcript line (sessions-search-lines) and sessions.search-backfill:

@@ -2,6 +2,7 @@
 # files/attach <comma-separated ids> <text>: saves the attachments staged by sessions.attach to data/attachments/<id>/<name>,
 # removes them from the database and prints the text with each {{attachment:<id>}} replaced by that file's path, or with
 # an "Attached file: <path>" line appended for an attachment the text does not mention.
+setopt extendedglob
 dir=$SWITCHBOARD_HOME/data/attachments
 ids=(${(s:,:)1}) text=$2
 rows=$("$SWB" query sessions.attachments ids=$(jq -cn '$ARGS.positional' --args $ids)) || exit 1
@@ -16,7 +17,10 @@ for id in $ids; do
     "$SWB" write sessions.detach id=$id >/dev/null || exit 1
   fi
   file=$(print -l -- $dir/$id/*(N) | head -1)
-  if [[ $text == *"{{attachment:$id}}"* ]]; then text=${text//"{{attachment:$id}}"/$file}
+  if [[ $text == *"{{attachment:$id}}"* ]]; then
+    text=${text//(#b)([^[:space:]])"{{attachment:$id}}"/$match[1] {{attachment:$id}}}
+    text=${text//(#b)"{{attachment:$id}}"([^[:space:]])/{{attachment:$id}} $match[1]}
+    text=${text//"{{attachment:$id}}"/$file}
   else text=${text:+$text$'\n\n'}"Attached file: $file"; fi
 done
 print -r -- $text

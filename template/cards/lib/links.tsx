@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from 'switchboard'
+import { useMemo, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
+import { mutate, useQuery } from 'switchboard'
 import { TONES } from './sessions'
+import { useMobile } from './theme'
 
 const PR_TONES: Record<string, string> = {
   needs_action: 'warn',
@@ -30,7 +31,7 @@ const parseLink = (text: string) => {
 
 export type Linkable = { ref: string; kind: string; label: string; title?: string; status?: string | null }
 
-export const KIND_NAMES: Record<string, string> = {
+const KIND_NAMES: Record<string, string> = {
   session: 'Chat',
   pr: 'PR',
   url: 'Link',
@@ -106,11 +107,128 @@ export function LinkPicker({
   )
 }
 
+export type ChipLink = { ref: string; kind: string; title: string; status?: string | null }
+export const PLAIN: CSSProperties = { color: 'inherit', textDecoration: 'none' }
+
+/** Opens chats and projects in the app, anything else in the browser. */
+export function LinkAnchor({
+  link,
+  onError,
+  onOpen,
+  ...rest
+}: {
+  link: ChipLink
+  onError: (e: Error) => void
+  onOpen?: () => void
+} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'onError'>) {
+  const client = useMobile() ? 'mobile' : 'desktop'
+  return link.kind === 'session' || link.kind === 'project' ? (
+    <a
+      href="#"
+      title={link.title}
+      {...rest}
+      onClick={e => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        onOpen?.()
+        if (link.kind === 'project')
+          mutate('ui.open_project', { client, project: Number(link.ref.slice('workstreams:'.length)) }).catch(onError)
+        else mutate('ui.open_chat', { client, session: link.ref.slice('sessions:'.length) }).catch(onError)
+      }}
+    />
+  ) : (
+    <a
+      href={link.ref}
+      target="_blank"
+      rel="noreferrer"
+      title={link.status ? `${link.title} · ${link.status}` : link.ref}
+      {...rest}
+      onClick={e => e.stopPropagation()}
+    />
+  )
+}
+
+/** A badge opening its one link, or a menu to pick one of several. */
+export function LinkChip({
+  links,
+  tone,
+  onError,
+  onOpen,
+  children,
+}: {
+  links: ChipLink[]
+  tone?: string
+  onError: (e: Error) => void
+  onOpen?: () => void
+  children: ReactNode
+}) {
+  const [menu, setMenu] = useState<CSSProperties>()
+  if (links.length === 0) return null
+  if (links.length === 1)
+    return (
+      <LinkAnchor link={links[0]} onError={onError} onOpen={onOpen} className="badge" data-tone={tone} style={PLAIN}>
+        {children}
+      </LinkAnchor>
+    )
+  return (
+    <>
+      <button
+        className="badge"
+        data-tone={tone}
+        aria-expanded={!!menu}
+        onClick={e => {
+          e.stopPropagation()
+          const { top, bottom, left, right } = e.currentTarget.getBoundingClientRect()
+          const opensLeft = left > window.innerWidth / 2
+          const opensUp = bottom > window.innerHeight / 2
+          setMenu(
+            menu
+              ? undefined
+              : {
+                  ...(opensLeft ? { right: window.innerWidth - right, left: 'auto' } : { left }),
+                  ...(opensUp ? { bottom: window.innerHeight - top + 4, top: 'auto' } : { top: bottom + 4 }),
+                  maxWidth: (opensLeft ? right : window.innerWidth - left) - 8,
+                  maxHeight: `min(70dvh, ${(opensUp ? top : window.innerHeight - bottom) - 12}px)`,
+                },
+          )
+        }}
+      >
+        {children} ▾
+      </button>
+      {menu && (
+        <>
+          <div
+            style={{ position: 'fixed', inset: 0, zIndex: 4 }}
+            onClick={e => {
+              e.stopPropagation()
+              setMenu(undefined)
+            }}
+          />
+          <div
+            className="folder-list menu fade-in"
+            role="menu"
+            style={{ position: 'fixed', ...menu }}
+            onClickCapture={() => setMenu(undefined)}
+          >
+            {links.map(l => (
+              <LinkAnchor key={l.ref} link={l} onError={onError} onOpen={onOpen} role="menuitem">
+                {linkTone(l) && <span className="dot" data-tone={linkTone(l)} />}
+                {clip(l.title)}
+              </LinkAnchor>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
 const DROPDOWN = { top: 'calc(100% + 4px)', bottom: 'auto', maxHeight: 220 } as const
 export type Option = { key: string; badge: string; tone?: string; label?: string }
 
 /** A text box whose options float over what follows it; `.todo-row:focus-within` stops the row clipping them. */
-export function Combobox({
+function Combobox({
   text,
   onText,
   placeholder,

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, type CSSProperties } from 'react'
 import { CardSlot, run, useConnection } from 'switchboard'
+import { animateDetails } from './lib/disclosure'
 import { ImagePeek } from './lib/sessions'
 import { THEME, useMobile } from './lib/theme'
 
@@ -16,6 +17,10 @@ const TOP_EDGE: CSSProperties = {
 export default function Root() {
   const mobile = useMobile()
   useLayoutEffect(() => void document.documentElement.toggleAttribute('data-mobile', mobile), [mobile])
+  useEffect(() => {
+    document.addEventListener('click', animateDetails, true)
+    return () => document.removeEventListener('click', animateDetails, true)
+  }, [])
   useEffect(() => {
     if (mobile) return
     const open = (e: MouseEvent) => {

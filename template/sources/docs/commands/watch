@@ -1,9 +1,11 @@
 #!/bin/zsh
 # docs.watch {path}: stages the Markdown, HTML or .txt file `path` (docs.read) now and whenever it changes, checking every 3 s with
-# zsh builtins. A `pty` run, so it lives while a card is attached to it and is hung up 30 s after the last one leaves.
+# zsh builtins, or a folder's listing for docs_trees (files/tree-watch). A `pty` run, so it lives while a card is attached to
+# it and is hung up 30 s after the last one leaves.
 zmodload zsh/stat zsh/zselect
 path_=${SWB_ARG_PATH/#\~/$HOME}
 path_=${path_:A}
+[[ -d $path_ ]] && exec $SOURCE_DIR/files/tree-watch $SWB_ARG_PATH $path_
 last=-
 while true; do
   stamp=

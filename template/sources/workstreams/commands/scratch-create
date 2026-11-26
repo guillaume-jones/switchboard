@@ -1,0 +1,11 @@
+#!/bin/zsh
+# workstreams.scratch-create {project}: makes the project's scratch folder, <folder>/temp/<title, dash-separated>, and links it.
+setopt extended_glob
+item=$("$SWB" query workstreams_items id="$SWB_ARG_PROJECT")
+folder=$(jq -r '.[0].folder // ""' <<<$item)
+title=$(jq -r '.[0].title // ""' <<<$item)
+[[ -n $folder ]] || { print -u2 "Set the project's folder first"; exit 1 }
+[[ $folder == [~/]* ]] || folder="~/Documents/$folder"
+name=${${title//[^A-Za-z0-9._-]##/-}##-}
+scratch="${folder%/}/temp/${name%%-}"
+mkdir -p ${scratch/#\~/$HOME} && "$SWB" write workstreams.update id=$SWB_ARG_PROJECT field=scratch value="$scratch" >/dev/null

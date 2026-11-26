@@ -7,6 +7,7 @@ Output lines: JSON `ready`, then a `text` per stretch of speech as soon as it is
 import base64
 import json
 import math
+import os
 import queue
 import sys
 import threading
@@ -19,6 +20,7 @@ FRAME = RATE * 30 // 1000
 WINDOW = 28 * RATE
 EARLIEST_CUT = 18 * RATE
 PROMPT_TOKENS = 223
+GLOSSARY = "Glossary:"
 
 
 def emit(**message):
@@ -27,15 +29,6 @@ def emit(**message):
 
 def loudness(pcm, size=FRAME):
     return [math.sqrt(sum(x * x for x in pcm[i : i + size]) / size) for i in range(0, len(pcm) - size + 1, size)]
-
-
-def has_speech(pcm):
-    """Whether loudness varies like speech, as Whisper invents words for silence and steady noise."""
-    levels = sorted(loudness(pcm))
-    if len(levels) < 5:
-        return False
-    quiet, loud = levels[len(levels) // 10], levels[len(levels) * 95 // 100]
-    return loud > 0.003 and loud > quiet * 1.5
 
 
 def quietest(pcm):
@@ -53,22 +46,32 @@ def read(lines):
     lines.put(b"q")
 
 
-def listen(lines, library_path, model_path, vocabulary_path):
+def listen(lines, library_path, model_path, vad_path, vocabulary_path):
     sys.path.insert(0, library_path)
     import transcribe_cpp
 
     model = transcribe_cpp.Model(model_path)
     session = model.session()
+    vad = transcribe_cpp.Model(vad_path).vad_session()
     with open(vocabulary_path) as file:
         terms = [term.strip() for term in file if term.strip()]
     # The closing full stop matters: without one Whisper copies the list's style and stops punctuating.
-    while terms and len(model.tokenize(f" {', '.join(terms)}.")) > PROMPT_TOKENS:
+    glossary = lambda: f"{GLOSSARY} {', '.join(terms)}."
+    while terms and len(model.tokenize(f" {glossary()}")) > PROMPT_TOKENS:
         terms.pop()
-    options = transcribe_cpp.WhisperRunOptions(initial_prompt=f" {', '.join(terms)}." if terms else None)
+    prompt = glossary() if terms else ""
+    options = transcribe_cpp.WhisperRunOptions(initial_prompt=f" {prompt}" if terms else None)
+
+    def without_prompt(text):
+        """Whisper sometimes copies the start of the prompt into the text, which the label makes recognisable."""
+        while prompt and (start := text.find(GLOSSARY)) >= 0:
+            copied = len(os.path.commonprefix([text[start:], prompt]))
+            text = text[:start] + text[start + copied :].lstrip()
+        return text.strip()
 
     def sentence_end(pcm):
         """The sample after the last finished sentence, if any. Only for cutting, as timestamps make the text worse."""
-        if not has_speech(pcm):
+        if not vad.run(pcm).segments:
             return None
         segments = session.run(pcm, language="en", family=options, timestamps="segment").segments
         # The last segment is left out: it runs into the end of the audio, where Whisper always ends the sentence.
@@ -78,8 +81,12 @@ def listen(lines, library_path, model_path, vocabulary_path):
         return None
 
     def transcribe(pcm):
-        if has_speech(pcm):
-            text = session.run(pcm, language="en", family=options).text.strip()
+        # Whisper invents words for silence and noise, often from the prompt, so it only gets the speech.
+        speech = array("f")
+        for segment in vad.run(pcm, min_silence_ms=1000, speech_pad_ms=200).segments:
+            speech.extend(pcm[segment.start_sample : segment.end_sample])
+        if speech:
+            text = without_prompt(session.run(speech, language="en", family=options, timestamps="none").text)
             if text:
                 emit(text=text)
 

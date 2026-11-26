@@ -1,4 +1,3 @@
-import { useEffect, type RefObject } from 'react'
 import { quote, sendQuote } from './markdown'
 
 type Selected = { text: string; from: Element }
@@ -27,17 +26,8 @@ const selectedQuote = (root: HTMLElement): Selected | undefined => {
   return { text: quote(text, path && (lines ? `${path}:${lines}` : path)), from: start }
 }
 
-/** ⌘E adds text selected in a message under `root` to the chat. */
-export function useQuoteShortcut(root: RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'e') return
-      const selected = root.current && selectedQuote(root.current)
-      if (!selected) return
-      e.preventDefault()
-      if (sendQuote(selected.from, selected.text)) getSelection()?.removeAllRanges()
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [])
+/** Adds text selected in a message under `root` to the chat. */
+export function quoteSelection(root: HTMLElement | null) {
+  const selected = root && selectedQuote(root)
+  if (selected && sendQuote(selected.from, selected.text)) getSelection()?.removeAllRanges()
 }

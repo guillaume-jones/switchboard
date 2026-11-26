@@ -163,7 +163,7 @@ export const relativePath = (path: string, base?: string | null) =>
   base && path.startsWith(`${base.replace(/\/$/, '')}/`) ? `.${path.slice(base.replace(/\/$/, '').length)}` : path
 
 /** Lines `start`-`end` (1-based, inclusive) of `text`. */
-export const sourceLines = (text: string, lines: string) => {
+const sourceLines = (text: string, lines: string) => {
   const [start, end] = lines.split('-').map(Number)
   return text
     .replace(/\r\n|\r/g, '\n')

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mutate, run, useQuery } from 'switchboard'
-import { DocPath } from './doc'
+import { DocPath } from './doc-path'
 import { IMAGE } from './markdown'
 import { useMobile } from './theme'
 

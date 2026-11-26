@@ -9,6 +9,6 @@ FROM workstreams_items p, (VALUES
   ('todo', 'Todo', 0, 0, 12, 14),
   ('links', 'ProjectLinks', 12, 0, 12, 14),
   ('prs', 'PRs', 0, 14, 12, 8),
-  ('notes', 'ProjectNotes', 12, 14, 12, 8)
+  ('files', 'ProjectFiles', 12, 14, 12, 8)
 ) AS t
 WHERE p.list = 'projects'

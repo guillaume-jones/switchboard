@@ -18,13 +18,13 @@ fi
 # Local commands (/usage, /context...) run without a turn, so no hook reports them done.
 sent=sent
 [[ ${text%% *} == /(usage|cost|context|status|stats|compact|doctor|help|release-notes|mcp) ]] && sent="ran ${text%% *}"
-IFS=$'\t' read -r cwd model <<<"$("$SWB" query sessions_items id=$session | jq -r '.[0] // empty | [.cwd // "", .model // ""] | @tsv')"
+IFS=$'\x1f' read -r cwd model <<<"$("$SWB" query sessions_items id=$session | jq -r '.[0] // empty | [.cwd // "", .model // ""] | join("\u001f")')"
 rewind=$("$SWB" query sessions_rewinds session=$session | jq -r '.[0].uuid // empty')
-IFS=$'\t' read -r run served_cwd served_model <<<"$("$SWB" query sessions_served session=$session | jq -r '.[0] // empty | [.run_id, .cwd // "", .model // ""] | @tsv')"
+IFS=$'\x1f' read -r run served_cwd served_model <<<"$("$SWB" query sessions_served session=$session | jq -r '.[0] // empty | [.run_id, .cwd // "", .model // ""] | join("\u001f")')"
 if [[ -n $run && -z $rewind && ( -z $cwd || $served_cwd == $cwd ) && ( -z $model || $served_model == $model ) ]]; then
   out=$("$SWB" run input $run "$(jq -nc --arg t $text '{text: $t}')" 2>&1) && finish success $sent
 fi
-IFS=$'\t' read -r pid socket live <<<"$(jq -r --arg s $session 'select(.sessionId == $s) | [.pid // "", .messagingSocketPath // "", .kind // ""] | map(tostring) | @tsv' ~/.claude/sessions/*.json 2>/dev/null | head -1)"
+IFS=$'\x1f' read -r pid socket live <<<"$(jq -r --arg s $session 'select(.sessionId == $s) | [.pid // "", .messagingSocketPath // "", .kind // ""] | map(tostring) | join("\u001f")' ~/.claude/sessions/*.json 2>/dev/null | head -1)"
 if [[ -n $pid && -z $run ]] && kill -0 $pid 2>/dev/null; then
   [[ $live != bg && -n $rewind ]] && finish failure "cannot edit a message of a session open in another app"
   [[ $live != bg ]] && SWB_ARG_TEXT=$text SWB_ARG_ATTACHMENTS= exec "$SOURCE_DIR/commands/poke"

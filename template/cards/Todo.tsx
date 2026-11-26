@@ -3,15 +3,15 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type AnchorHTMLAttributes,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { mutate, run, useQuery, type CardProps } from 'switchboard'
 import { Disclosure } from './lib/disclosure'
 import { Icon } from './lib/icons'
+import { useDraft } from './lib/sessions'
 import { useMobile } from './lib/theme'
-import { clip, linkTone, LinkPicker } from './lib/links'
+import { clip, LinkAnchor, LinkChip, linkTone, LinkPicker, PLAIN } from './lib/links'
 
 type Todo = {
   id: number
@@ -33,11 +33,8 @@ type Link = {
   project_folder?: string | null
 }
 
-const SESSION = 'sessions:'
-const PROJECT = 'workstreams:'
 const DONE_LIMIT = 50
 const LEAVE_MS = 200
-const LINK = { color: 'inherit', textDecoration: 'none' }
 
 const formatDue = (due: string) =>
   new Date(`${due}T00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
@@ -74,10 +71,8 @@ export default function TodoList({
   )
   const projectRef = project && `workstreams:${project}`
   const allLinks = useQuery<Link>('workstreams_links') ?? []
-  const expandedKey = `Todo.expanded:${slot}`
-  const [expanded, setExpanded] = useState<string[]>(() =>
-    JSON.parse(localStorage.getItem(expandedKey) ?? JSON.stringify(project ? [LATER] : [])),
-  )
+  const [expandedDraft, setExpanded] = useDraft(`Todo.expanded:${slot}`)
+  const expanded: string[] = expandedDraft ? JSON.parse(expandedDraft) : project ? [LATER] : []
   const [folding, setFolding] = useState<string[]>([])
   const [moved, setMoved] = useState(new Map<number, { position: number; list: string }>())
   const [open, setOpen] = useState<number>()
@@ -145,8 +140,7 @@ export default function TodoList({
       setFolding(f => [...f, section])
       setTimeout(() => setFolding(f => f.filter(s => s !== section)), LEAVE_MS)
     }
-    setExpanded(next)
-    localStorage.setItem(expandedKey, JSON.stringify(next))
+    setExpanded(JSON.stringify(next))
   }
 
   const add = () => {
@@ -428,18 +422,6 @@ function Row({
   const urls = links.filter(l => l.kind === 'url')
   const focusTitle = useRef<number | undefined>(undefined)
   const collapse = () => open && onToggle()
-  const countChip = (items: Link[], label: string, tone?: string) =>
-    items.length === 1 ? (
-      <LinkAnchor link={items[0]} onError={onError} onOpen={collapse} className="badge" data-tone={tone} style={LINK}>
-        {label}
-      </LinkAnchor>
-    ) : (
-      items.length > 1 && (
-        <span className="badge" data-tone={tone}>
-          {label}
-        </span>
-      )
-    )
   const tone = todo.due && !todo.done ? dueTone(todo.due) : undefined
   const client = useMobile() ? 'mobile' : 'desktop'
 
@@ -557,15 +539,21 @@ function Row({
                         onOpen={collapse}
                         className="badge"
                         data-tone={linkTone(l)}
-                        style={LINK}
+                        style={PLAIN}
                       >
                         <Icon name="briefcase" />
                         {clip(l.title)}
                       </LinkAnchor>
                     ))}
-                    {countChip(chats, chats.length === 1 ? '1 chat' : `${chats.length} chats`)}
-                    {countChip(prs, prs.length === 1 ? '1 PR' : `${prs.length} PRs`)}
-                    {countChip(urls, urls.length === 1 ? '1 link' : `${urls.length} links`)}
+                    <LinkChip links={chats} onError={onError} onOpen={collapse}>
+                      {chats.length === 1 ? '1 chat' : `${chats.length} chats`}
+                    </LinkChip>
+                    <LinkChip links={prs} onError={onError} onOpen={collapse}>
+                      {prs.length === 1 ? '1 PR' : `${prs.length} PRs`}
+                    </LinkChip>
+                    <LinkChip links={urls} onError={onError} onOpen={collapse}>
+                      {urls.length === 1 ? '1 link' : `${urls.length} links`}
+                    </LinkChip>
                     {todo.due && (
                       <span className="badge" data-tone={tone}>
                         {formatDue(todo.due)}
@@ -631,44 +619,6 @@ function Row({
   )
 }
 
-function LinkAnchor({
-  link,
-  onError,
-  onOpen,
-  ...rest
-}: {
-  link: Link
-  onError: (e: Error) => void
-  onOpen?: () => void
-} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'onError'>) {
-  const client = useMobile() ? 'mobile' : 'desktop'
-  return link.kind === 'session' || link.kind === 'project' ? (
-    <a
-      href="#"
-      title={link.title}
-      {...rest}
-      onClick={e => {
-        e.preventDefault()
-        e.stopPropagation()
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-        onOpen?.()
-        if (link.kind === 'project')
-          mutate('ui.open_project', { client, project: Number(link.ref.slice(PROJECT.length)) }).catch(onError)
-        else mutate('ui.open_chat', { client, session: link.ref.slice(SESSION.length) }).catch(onError)
-      }}
-    />
-  ) : (
-    <a
-      href={link.ref}
-      target="_blank"
-      rel="noreferrer"
-      title={link.status ? `${link.title} · ${link.status}` : link.ref}
-      {...rest}
-      onClick={e => e.stopPropagation()}
-    />
-  )
-}
-
 function Details({
   todo,
   links,
@@ -709,7 +659,7 @@ function Details({
               {links.map(l => (
                 <span key={l.ref} className="badge" data-tone={linkTone(l)}>
                   {l.kind === 'project' && <Icon name="briefcase" />}
-                  <LinkAnchor link={l} onError={onError} onOpen={onOpen} style={LINK}>
+                  <LinkAnchor link={l} onError={onError} onOpen={onOpen} style={PLAIN}>
                     {l.kind === 'session' && '💬 '}
                     {clip(l.title)}
                   </LinkAnchor>

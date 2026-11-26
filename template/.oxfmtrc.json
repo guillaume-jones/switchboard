@@ -5,6 +5,7 @@
   "arrowParens": "avoid",
   "ignorePatterns": [
     "cards/lib/marked.*",
+    "cards/lib/mermaid.js",
     "cards/lib/octicons.*",
     "cards/lib/xterm*",
     "cards/switchboard.d.ts",

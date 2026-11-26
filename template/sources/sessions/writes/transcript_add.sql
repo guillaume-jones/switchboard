@@ -14,12 +14,22 @@ SELECT uuid, session, at, role, tokens, model, tool_id, tool_name, is_error,
     ELSE text
   END
 FROM (
-  SELECT m.value ->> '$.uuid' AS uuid, m.value ->> '$.parentUuid' AS parent, m.value ->> '$.sessionId' AS session, m.value ->> '$.timestamp' AS at,
+  SELECT m.value ->> '$.uuid' AS uuid, m.value ->> '$.parentUuid' AS parent, m.value ->> '$.sessionId' AS session,
+    iif(m.value ->> '$.type' = 'attachment', coalesce((
+      SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(t), '+0.001 seconds') FROM (
+        SELECT p.value ->> '$.timestamp' AS t FROM json_each(:payload) AS p WHERE p.key < m.key
+        UNION ALL
+        SELECT max(at) FROM sessions.messages WHERE m.key = 0 AND session = m.value ->> '$.sessionId'
+      ) HAVING max(t) > m.value ->> '$.timestamp'
+    ), m.value ->> '$.timestamp'), m.value ->> '$.timestamp') AS at,
     CASE
       WHEN m.value ->> '$.isCompactSummary' THEN 'compact'
+      WHEN m.value ->> '$.rowSource' = 'harness' AND m.content ->> '$[0].text' LIKE '[Request interrupted by user%' THEN 'interrupted'
       WHEN m.value ->> '$.sourceToolUseID' IS NOT NULL THEN 'skill'
       WHEN m.value ->> '$.type' = 'system' OR m.content ->> '$' LIKE '<local-command-std%' THEN 'command'
       WHEN m.origin ->> '$.kind' = 'task-notification' OR m.value ->> '$.attachment.commandMode' = 'task-notification' THEN 'notification'
+      WHEN m.value ->> '$.wakeupSource' IS NOT NULL THEN 'wakeup'
+      WHEN m.value ->> '$.turnOrigin' = 'system' THEN 'idle'
       WHEN m.origin ->> '$.from' = 'switchboard' THEN 'user'
       WHEN m.origin ->> '$.kind' = 'peer' THEN iif(m.origin ->> '$.handback', 'subagent', 'peer')
       WHEN m.value ->> '$.type' = 'attachment' THEN 'user'
@@ -46,6 +56,7 @@ FROM (
           WHEN 'tool_use' THEN '→ ' || (c.value ->> '$.name') || ' ' || substr(c.value ->> '$.input', 1,
             iif(c.value ->> '$.name' IN ('Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 200000, 600))
           WHEN 'thinking' THEN coalesce(m.value ->> '$.message.usage.output_tokens_details.thinking_tokens', '0')
+            || iif(c.value ->> '$.thinking' <> '', char(10) || char(10) || (c.value ->> '$.thinking'), '')
           WHEN 'image' THEN '[image]'
           WHEN 'tool_result' THEN '← ' || substr(
             CASE json_type(c.value, '$.content')
@@ -60,7 +71,7 @@ FROM (
       )
     END AS text
   FROM (
-    SELECT value,
+    SELECT key, value,
       iif(value ->> '$.type' = 'attachment', value -> '$.attachment.origin', value -> '$.origin') AS origin,
       iif(value ->> '$.type' = 'attachment', value -> '$.attachment.prompt', value -> '$.message.content') AS content
     FROM json_each(:payload)

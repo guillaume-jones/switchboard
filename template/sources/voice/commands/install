@@ -40,4 +40,8 @@ if [[ ! -f $model ]]; then
   fetch $model_url $model_sha $staging/model
   mv $staging/model $model || fail "Could not install the speech model"
 fi
+if [[ ! -f $vad ]]; then
+  fetch $vad_url $vad_sha $staging/vad
+  mv $staging/vad $vad || fail "Could not install the speech detector"
+fi
 print -r -- '{"outcome": "success", "summary": "Dictation installed"}'

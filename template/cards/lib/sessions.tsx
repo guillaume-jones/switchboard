@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { mutate, run, useQuery } from 'switchboard'
+import { mutate, Region, run, useQuery } from 'switchboard'
 import { clickedCode, copyCode, DOC, fileChip, IMAGE, renderMarkdown, sendOpenDoc } from './markdown'
 import { unsentPath, useImage } from './image'
 import { useMobile } from './theme'
@@ -38,7 +38,12 @@ const ASSISTANT: CSSProperties = { boxShadow: 'inset 3px 0 var(--claude)' }
 const ATTACHMENT =
   /(?:^Attached file: )?(\/\S*\/data\/attachments\/[\w-]+\/[\w.-]*[\w-])|\u2063\u00a0+([^\u2063\n]+?)\u00a0+\u2063|\[file: ([^\]\n]+)\]/gm
 /** A message's text without its attachments, for matching a sent prompt to the message it became. */
-const withoutAttachments = (text: string) => text.replace(ATTACHMENT, '').trim()
+const withoutAttachments = (text: string) =>
+  text
+    .replace(ATTACHMENT, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .trim()
 /** The file's name padded with no-break spaces between invisible separators, which `trim` keeps: a chip's exact text. */
 const placeholder = (name: string) => `\u2063\u00a0\u00a0${name.replace(/[\u2063\n]/g, '_')}\u00a0\u00a0\u2063`
 /** A file's placeholder as `text` holds it: older drafts have `[file: name]`. */
@@ -363,7 +368,7 @@ export function useDraft(key: string) {
 
 /** Archives a session, first moving `client` off it to the next chat in the sidebar, else the previous, else a new chat. */
 export function useArchive(client: string) {
-  const sessions = useQuery<Session>('sessions.recent', { limit: 50, hidden: 0 }) ?? []
+  const sessions = useQuery<Session>('sessions.recent', { limit: 50, hidden: 0, agent: 0 }) ?? []
   return (id: string, open: boolean) => {
     const at = sessions.findIndex(s => s.id === id)
     const next = sessions[at + 1] ?? sessions[at - 1]
@@ -383,10 +388,10 @@ export type Outbox = {
   files: string
   queued_at: number
   error: string | null
-  acked: number
   sent_at: number | null
 }
-export const useOutbox = (session: string) => useQuery<Outbox>('sessions_outbox', { session }) ?? []
+const NO_OUTBOX: Outbox[] = []
+export const useOutbox = (session: string) => useQuery<Outbox>('sessions_outbox', { session }) ?? NO_OUTBOX
 
 /**
  * Messages being sent, from this client at once and from `sessions_outbox`, kept until the transcript shows them (see
@@ -401,9 +406,15 @@ export const setPending = (session: string, update: (sends: Pending[]) => Pendin
   pending.set(session, next)
   emit()
 }
-/** Whether `text` holds `message` whole, alone or among follow-ups joined into one (see `sessions.queue_add`). */
-export const containsMessage = (text: string, message: string) =>
-  `\n\n${withoutAttachments(text)}\n\n`.includes(`\n\n${withoutAttachments(message)}\n\n`)
+/**
+ * Whether `text` holds `message` as whole lines, alone or among follow-ups joined by a blank line (`sessions.queue_add`) or
+ * a line break (Claude Code). An attachment-only message matches any text with an attachment.
+ */
+export const containsMessage = (text: string, message: string) => {
+  const body = withoutAttachments(text)
+  const sent = withoutAttachments(message)
+  return sent ? `\n${body}\n`.includes(`\n${sent}\n`) : text.replace(ATTACHMENT, '') !== text
+}
 export const usePending = (session: string) =>
   useSyncExternalStore(subscribeToEdits, () => pending.get(session) ?? NONE)
 /** An outbox message's text with its `{{attachment:<id>}}` references shown as the message box's placeholders. */
@@ -461,7 +472,7 @@ export const busy = (session: Session) => ['working', 'waiting'].includes(sessio
 
 /** A message Claude has been sent but not taken yet, which an interrupt (`sessions.stop`) hands to it at once. */
 export const interruptible = (session: Session, entry: Outbox) =>
-  session.kind === 'background' && entry.state === 'sending' && !!entry.sent_at && !entry.acked
+  session.kind === 'background' && entry.state === 'sending' && !!entry.sent_at
 
 /**
  * The `text`-style param and `attachments` for a command taking files: each file's placeholder becomes
@@ -485,6 +496,8 @@ export function withAttachments<K extends string>(param: K, prompt: string, file
     attachments?: string
   }
 }
+
+export type SendMode = 'send' | 'interrupt' | 'queue'
 
 export const QUEUE_BUTTON: CSSProperties = { minHeight: 0, padding: '0 8px', fontSize: 12 }
 
@@ -536,7 +549,7 @@ export function QueuedMessage({ session, onError }: { session: Session; onError:
 /**
  * A rounded message box over drafts kept under `draft` and `files` (see `useDraft`). Files are attached by pasting,
  * dropping or picking them, and are placeholders in the text where they were added, drawn as chips by a layer over the
- * textarea and edited as one character. Send (or ⌘↩) calls `onSend`, which clears the drafts when it takes the message;
+ * textarea and edited as one character. Send (or the `send` action of its `composer` region, ⌘↩) calls `onSend`, which clears the drafts when it takes the message;
  * `button` replaces the send icon and `actions` sit before it.
  */
 export function MessageBox({
@@ -550,11 +563,12 @@ export function MessageBox({
   actions,
   cwd,
   onStop,
+  modes,
 }: {
   draft: string
   files: string
   placeholder: string
-  onSend: (prompt: string, files: Attachment[]) => void
+  onSend: (prompt: string, files: Attachment[], mode: SendMode) => void
   onError: (message: string) => void
   onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void
   button?: ReactNode
@@ -562,6 +576,8 @@ export function MessageBox({
   cwd?: string | null
   /** Replaces send with a stop button while the box is empty. */
   onStop?: () => void
+  /** Adds interrupt and queue sends: a long press on send shows them, and the composer region's `interrupt` and `queue` actions. */
+  modes?: boolean
 }) {
   const [text, setText] = useDraft(draft)
   const commandRows = useQuery<{ cwd: string; name: string }>('sessions_commands') ?? []
@@ -666,194 +682,253 @@ export function MessageBox({
         return found < 0 ? current : current.slice(0, found) + replaced + current.slice(found + inserted.length)
       })
   }
-  const send = () => {
+  const send = (mode: SendMode = 'send') => {
+    collapse()
     if (uploading.length || dictating) return
     for (const [, used] of text.matchAll(/(?:^|\s)\/(\S+)/g))
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
-    onSend(text.trim(), parseFiles(filesDraft))
+    onSend(text.trim(), parseFiles(filesDraft), mode)
     if (mobile) box.current?.blur()
   }
+  const [expanded, setExpanded] = useState<false | 'open' | 'closing'>(false)
+  const collapse = () => setExpanded(current => current && 'closing')
+  const press = useRef<{ timer?: number; long?: boolean }>({})
+  const sendModes = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (expanded !== 'open') return
+    const outside = (e: PointerEvent) => sendModes.current?.contains(e.target as Node) || collapse()
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [expanded])
+  const releasePress = () => clearTimeout(press.current.timer)
   return (
-    <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
-      {matches.length > 0 && (
-        <div className="folder-list" role="listbox">
-          {matches.map((name, i) => (
-            <button
-              key={name}
-              type="button"
-              role="option"
-              aria-selected={i === highlighted}
-              onMouseDown={e => e.preventDefault()}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => pickCommand(name)}
-            >
-              /{name}
-            </button>
-          ))}
-        </div>
-      )}
-      <form
-        className="composer"
-        onSubmit={e => {
-          e.preventDefault()
-          send()
-        }}
-        onPaste={e => {
-          if (!e.clipboardData.files.length) return
-          e.preventDefault()
-          attach(e.clipboardData.files)
-        }}
-        onDragOver={e => e.preventDefault()}
-        onDrop={e => {
-          e.preventDefault()
-          attach(e.dataTransfer.files)
-        }}
-      >
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          onChange={e => {
-            attach(e.target.files)
-            e.target.value = ''
+    <Region
+      name="composer"
+      actions={
+        modes
+          ? { send: () => send(), interrupt: () => send('interrupt'), queue: () => send('queue') }
+          : { send: () => send() }
+      }
+    >
+      <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
+        {matches.length > 0 && (
+          <div className="folder-list" role="listbox">
+            {matches.map((name, i) => (
+              <button
+                key={name}
+                type="button"
+                role="option"
+                aria-selected={i === highlighted}
+                onMouseDown={e => e.preventDefault()}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => pickCommand(name)}
+              >
+                /{name}
+              </button>
+            ))}
+          </div>
+        )}
+        <form
+          className="composer"
+          data-filled={text ? '' : undefined}
+          onSubmit={e => {
+            e.preventDefault()
+            send()
           }}
-        />
-        <div className="composer-field" data-chips={chips.length ? '' : undefined}>
-          <textarea
-            ref={box}
-            value={text}
+          onPaste={e => {
+            if (!e.clipboardData.files.length) return
+            e.preventDefault()
+            attach(e.clipboardData.files)
+          }}
+          onDragOver={e => e.preventDefault()}
+          onDrop={e => {
+            e.preventDefault()
+            attach(e.dataTransfer.files)
+          }}
+        >
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
             onChange={e => {
-              setText(e.target.value)
-              setCaret(e.target.selectionStart)
-              selection.current = [e.target.selectionStart, e.target.selectionEnd]
-              setActive(0)
+              attach(e.target.files)
+              e.target.value = ''
             }}
-            onSelect={e => {
-              const { selectionStart, selectionEnd, selectionDirection } = e.currentTarget
-              const [start, end] = [selectionStart, selectionEnd].map((at, side) => {
-                const chip = chips.find(c => c.start < at && at < c.end)
-                if (!chip) return at
-                const before = selection.current[side]
-                if (before === chip.start) return chip.end
-                if (before === chip.end) return chip.start
-                if (selectionStart !== selectionEnd) return side ? chip.end : chip.start
-                return at - chip.start < chip.end - at ? chip.start : chip.end
-              })
-              selection.current = [start, end]
-              if (start !== selectionStart || end !== selectionEnd)
-                e.currentTarget.setSelectionRange(start, end, selectionDirection)
-              setCaret(start)
-            }}
-            onScroll={e => layer.current && (layer.current.scrollTop = e.currentTarget.scrollTop)}
-            onKeyDown={e => {
-              const { selectionStart: at, selectionEnd, selectionDirection } = e.currentTarget
-              if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey) {
-                const left = e.key === 'ArrowLeft'
-                const collapsed = at === selectionEnd
-                const backward = selectionDirection === 'backward' || (selectionDirection === 'none' && left)
-                const from = collapsed || backward ? at : selectionEnd
-                const chip = chips.find(c => (left ? c.end : c.start) === from)
-                if (chip && (e.shiftKey || collapsed)) {
-                  e.preventDefault()
-                  const to = left ? chip.start : chip.end
-                  const anchor = !e.shiftKey ? to : collapsed ? at : backward ? selectionEnd : at
-                  const [start, end] = [Math.min(anchor, to), Math.max(anchor, to)]
-                  selection.current = [start, end]
-                  e.currentTarget.setSelectionRange(start, end, to < anchor ? 'backward' : 'forward')
-                  return
-                }
-              }
-              if (at === selectionEnd && !e.metaKey && (e.key === 'Backspace' || e.key === 'Delete')) {
-                const chip = chips.find(c => (e.key === 'Backspace' ? c.end : c.start) === at)
-                // Not prevented: the browser deletes the selected chip itself, which keeps ⌘Z working
-                if (chip) e.currentTarget.setSelectionRange(chip.start, chip.end)
-              }
-              if (matches.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-                e.preventDefault()
-                setActive((highlighted + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
-              } else if (matches.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey))) {
-                e.preventDefault()
-                pickCommand(matches[highlighted])
-              } else if (matches.length && e.key === 'Escape') {
-                e.preventDefault()
-                e.stopPropagation()
-                setDismissed(text)
-              } else if (e.key === 'Enter' && e.metaKey) {
-                e.preventDefault()
-                send()
-              } else onKeyDown?.(e)
-            }}
-            placeholder={hint}
-            autoComplete="off"
-            enterKeyHint="enter"
-            rows={1}
           />
-          {chips.length > 0 && (
-            <div ref={layer} className="composer-layer" aria-hidden="true">
-              {chips.map(({ start, end, name, id }, i) => (
-                <Fragment key={id ?? name}>
-                  {text.slice(chips[i - 1]?.end ?? 0, start)}
-                  <span
-                    className="composer-chip"
-                    data-staged={id}
-                    data-image={id && IMAGE.test(name) ? '' : undefined}
-                    onMouseDown={e => {
-                      e.preventDefault()
-                      box.current?.focus()
-                      box.current?.setSelectionRange(end, end)
-                    }}
-                    onClick={e => {
-                      if (id && IMAGE.test(name)) sendOpenDoc(e.currentTarget, unsentPath(id))
-                    }}
-                  >
-                    {text.slice(start, end)}
-                  </span>
-                </Fragment>
-              ))}
-              {text.slice(chips[chips.length - 1].end)}
-              {'\u200b'}
-            </div>
-          )}
-        </div>
-        {/* On phones, blurring the box folds this row, which would move a button out from under the tap. */}
-        <span className="composer-buttons" onMouseDown={e => mobile && e.preventDefault()}>
-          {actions}
-          <button
-            type="button"
-            className="ghost icon round attach"
-            title="Attach files"
-            aria-label="Attach files"
-            onClick={() => picker.current?.click()}
-          >
-            <PaperclipIcon />
-          </button>
-          <DictateButton key={draft} insert={insertSpeech} onActive={setDictating} onError={onError} />
-          {onStop && !text.trim() && !dictating ? (
-            <button type="button" className="primary icon round send" title="Stop" aria-label="Stop" onClick={onStop}>
-              <StopIcon />
-            </button>
-          ) : (
+          <div className="composer-field" data-chips={chips.length ? '' : undefined}>
+            <textarea
+              ref={box}
+              value={text}
+              onChange={e => {
+                setText(e.target.value)
+                setCaret(e.target.selectionStart)
+                selection.current = [e.target.selectionStart, e.target.selectionEnd]
+                setActive(0)
+              }}
+              onSelect={e => {
+                const { selectionStart, selectionEnd, selectionDirection } = e.currentTarget
+                const [start, end] = [selectionStart, selectionEnd].map((at, side) => {
+                  const chip = chips.find(c => c.start < at && at < c.end)
+                  if (!chip) return at
+                  const before = selection.current[side]
+                  if (before === chip.start) return chip.end
+                  if (before === chip.end) return chip.start
+                  if (selectionStart !== selectionEnd) return side ? chip.end : chip.start
+                  return at - chip.start < chip.end - at ? chip.start : chip.end
+                })
+                selection.current = [start, end]
+                if (start !== selectionStart || end !== selectionEnd)
+                  e.currentTarget.setSelectionRange(start, end, selectionDirection)
+                setCaret(start)
+              }}
+              onScroll={e => layer.current && (layer.current.scrollTop = e.currentTarget.scrollTop)}
+              onKeyDown={e => {
+                const { selectionStart: at, selectionEnd, selectionDirection } = e.currentTarget
+                if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.metaKey && !e.ctrlKey) {
+                  const left = e.key === 'ArrowLeft'
+                  const collapsed = at === selectionEnd
+                  const backward = selectionDirection === 'backward' || (selectionDirection === 'none' && left)
+                  const from = collapsed || backward ? at : selectionEnd
+                  const chip = chips.find(c => (left ? c.end : c.start) === from)
+                  if (chip && (e.shiftKey || collapsed)) {
+                    e.preventDefault()
+                    const to = left ? chip.start : chip.end
+                    const anchor = !e.shiftKey ? to : collapsed ? at : backward ? selectionEnd : at
+                    const [start, end] = [Math.min(anchor, to), Math.max(anchor, to)]
+                    selection.current = [start, end]
+                    e.currentTarget.setSelectionRange(start, end, to < anchor ? 'backward' : 'forward')
+                    return
+                  }
+                }
+                if (at === selectionEnd && !e.metaKey && (e.key === 'Backspace' || e.key === 'Delete')) {
+                  const chip = chips.find(c => (e.key === 'Backspace' ? c.end : c.start) === at)
+                  // Not prevented: the browser deletes the selected chip itself, which keeps ⌘Z working
+                  if (chip) e.currentTarget.setSelectionRange(chip.start, chip.end)
+                }
+                if (matches.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                  e.preventDefault()
+                  setActive((highlighted + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+                } else if (matches.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.metaKey))) {
+                  e.preventDefault()
+                  pickCommand(matches[highlighted])
+                } else if (matches.length && e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setDismissed(text)
+                } else if (!(dictating && e.key === 'Escape')) onKeyDown?.(e)
+              }}
+              placeholder={hint}
+              autoComplete="off"
+              enterKeyHint="enter"
+              rows={1}
+            />
+            {chips.length > 0 && (
+              <div ref={layer} className="composer-layer" aria-hidden="true">
+                {chips.map(({ start, end, name, id }, i) => (
+                  <Fragment key={id ?? name}>
+                    {text.slice(chips[i - 1]?.end ?? 0, start)}
+                    <span
+                      className="composer-chip"
+                      data-staged={id}
+                      data-image={id && IMAGE.test(name) ? '' : undefined}
+                      onMouseDown={e => {
+                        e.preventDefault()
+                        box.current?.focus()
+                        box.current?.setSelectionRange(end, end)
+                      }}
+                      onClick={e => {
+                        if (id && IMAGE.test(name)) sendOpenDoc(e.currentTarget, unsentPath(id))
+                      }}
+                    >
+                      {text.slice(start, end)}
+                    </span>
+                  </Fragment>
+                ))}
+                {text.slice(chips[chips.length - 1].end)}
+                {'\u200b'}
+              </div>
+            )}
+          </div>
+          {/* On phones, blurring the box folds this row, which would move a button out from under the tap. */}
+          <span className="composer-buttons" onMouseDown={e => mobile && e.preventDefault()}>
+            {actions}
             <button
-              type="submit"
-              className="primary icon round send"
-              disabled={!text.trim() || uploading.length > 0 || dictating}
-              title="Send"
-              aria-label="Send"
+              type="button"
+              className="ghost icon round attach"
+              title="Attach files"
+              aria-label="Attach files"
+              onClick={() => picker.current?.click()}
             >
-              {button ?? <SendIcon />}
+              <PaperclipIcon />
             </button>
-          )}
-        </span>
-      </form>
-    </div>
+            <DictateButton key={draft} insert={insertSpeech} onActive={setDictating} onError={onError} />
+            {onStop && !text.trim() && !dictating ? (
+              <button type="button" className="primary icon round send" title="Stop" aria-label="Stop" onClick={onStop}>
+                <StopIcon />
+              </button>
+            ) : expanded ? (
+              <span
+                ref={sendModes}
+                className="send-modes"
+                data-closing={expanded === 'closing' ? '' : undefined}
+                onAnimationEnd={() => expanded === 'closing' && setExpanded(false)}
+              >
+                {(
+                  [
+                    ['queue', 'Queue until Claude finishes its turn (⌘⌥↩)', <QueueIcon />],
+                    ['interrupt', "Interrupt Claude's turn to send (⌘⇧↩)", <InterruptIcon />],
+                    ['send', 'Send (⌘↩)', <SendIcon />],
+                  ] as const
+                ).map(([mode, title, icon]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="primary icon round send"
+                    title={title}
+                    aria-label={title}
+                    onClick={() => send(mode)}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </span>
+            ) : (
+              <button
+                type="submit"
+                className="primary icon round send"
+                disabled={!text.trim() || uploading.length > 0 || dictating}
+                title={modes ? 'Send (hold for interrupt or queue)' : 'Send'}
+                aria-label="Send"
+                onPointerDown={() => {
+                  if (!modes) return
+                  press.current = {
+                    timer: window.setTimeout(() => ((press.current.long = true), setExpanded('open')), 450),
+                  }
+                }}
+                onPointerUp={releasePress}
+                onPointerLeave={releasePress}
+                onContextMenu={e => modes && e.preventDefault()}
+                onClick={e => {
+                  if (!press.current.long) return
+                  e.preventDefault()
+                  press.current = {}
+                }}
+              >
+                {button ?? <SendIcon />}
+              </button>
+            )}
+          </span>
+        </form>
+      </div>
+    </Region>
   )
 }
 
 /**
- * Message box for a session. Send (⌘↩) adds a follow-up to `sessions.queue`, which the desktop sends at once to a session
- * it holds, where Claude takes it at its next pause, and otherwise once Claude is neither working nor asking for a
- * permission; the card must show the queue with `QueuedMessage`. Sending an empty
+ * Message box for a session. Send (⌘↩) adds a follow-up to `sessions.queue`, which the desktop sends at once, where Claude
+ * takes it at its next pause; interrupt (⌘⇧↩) also stops Claude's turn so it takes it now, and queue (⌘⌥↩) holds it until
+ * Claude is neither working nor asking for a permission; the card must show the queue with `QueuedMessage`. Sending an empty
  * box sends the queue now, or interrupts Claude's turn so that it takes the message waiting for it; Esc moves a queued
  * message back into the box.
  */
@@ -864,7 +939,7 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
   const fail = (e: Error) => onError(e.message)
   const cancelEdit = () =>
     mutate('sessions.rewind_cancel', { session: session.id }).then(() => setDraft(draftKey(session.id), ''), fail)
-  const send = (prompt: string, files: Attachment[]) => {
+  const send = (prompt: string, files: Attachment[], mode: SendMode) => {
     if (!prompt) {
       if (queued) mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
       else if (entries.some(e => interruptible(session, e))) run('sessions.stop', { session: session.id }).catch(fail)
@@ -875,15 +950,19 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
     setDraft(draftKey(session.id), '')
     setDraft(filesKey(session.id), '')
     const message = { text: prompt, at: Date.now() }
-    setPending(session.id, sends => [...sends, message])
+    if (mode !== 'queue') setPending(session.id, sends => [...sends, message])
+    const interrupt = mode === 'interrupt' && session.kind === 'background' && busy(session)
     mutate('sessions.queue_add', {
       session: session.id,
       text,
       files: JSON.stringify(files.filter(f => ids.includes(f.id))),
-    }).catch((e: Error) => {
-      setPending(session.id, sends => sends.filter(s => s !== message))
-      fail(e)
+      interject: mode === 'queue' ? 0 : 1,
     })
+      .then(() => void (interrupt && run('sessions.stop', { session: session.id }).catch(fail)))
+      .catch((e: Error) => {
+        setPending(session.id, sends => sends.filter(s => s !== message))
+        fail(e)
+      })
   }
   return (
     <MessageBox
@@ -893,6 +972,7 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
       cwd={session.cwd}
       onSend={send}
       onError={onError}
+      modes
       onKeyDown={e => {
         if (e.key !== 'Escape' || !(queued || editing)) return
         e.preventDefault()
@@ -900,19 +980,17 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
         else cancelEdit()
       }}
       actions={
-        <>
-          {editing && (
-            <button
-              type="button"
-              className="ghost icon round"
-              title="Cancel the edit (Esc)"
-              aria-label="Cancel the edit"
-              onClick={cancelEdit}
-            >
-              ✕
-            </button>
-          )}
-        </>
+        editing && (
+          <button
+            type="button"
+            className="ghost icon round"
+            title="Cancel the edit (Esc)"
+            aria-label="Cancel the edit"
+            onClick={cancelEdit}
+          >
+            ✕
+          </button>
+        )
       }
       onStop={
         session.kind === 'background' && busy(session)
@@ -944,6 +1022,31 @@ function StopIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" />
+    </svg>
+  )
+}
+
+function QueueIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    >
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 5v3l2 1.5" />
+    </svg>
+  )
+}
+
+function InterruptIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+      <path d="M9 1.5 3.5 9H7.5L6.5 14.5 12.5 6.5H8.5Z" />
     </svg>
   )
 }

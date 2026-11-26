@@ -1,5 +1,6 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Icon } from './icons'
+import { useDraft } from './sessions'
 import { useMobile } from './theme'
 
 const MIN_WIDTH = 20
@@ -8,10 +9,11 @@ const MAX_WIDTH = 80
 export type PreviewTab = { key: string; label: string; title?: string; icon?: ReactNode; content: ReactNode }
 
 /**
- * `children` beside tabs of previews, shown while `open` and any tab exists. They slide open and closed at their final
- * width unless already open on mount, and their width (percent, kept per `id`) is dragged from their left edge. Only
- * the `active` tab is mounted. On phones the previews replace `children` instead, until `onCollapse` (the chevron right
- * of the tabs).
+ * `children` beside tabs of previews, shown while `open` and any tab exists (`open` is undefined while loading). They
+ * slide open and closed at their final width, except when `open` first becomes defined, and their width (percent, kept
+ * per `id` as a draft) is dragged from their left edge. Only the `active` tab is mounted. On phones the previews replace `children` instead, until `onCollapse` (the chevron right
+ * of the tabs). With `overlay` they slide over `children` on desktop instead of narrowing them; `children` should put
+ * `.preview-room` around their content, which then scrolls sideways out from under them.
  */
 export function Preview({
   id,
@@ -21,33 +23,43 @@ export function Preview({
   onSelect,
   onClose,
   onCollapse,
+  overlay,
   children,
 }: {
   id: string
-  open: boolean
+  open: boolean | undefined
   tabs: PreviewTab[]
   active?: string
   onSelect: (key: string) => void
   onClose: (key: string) => void
   onCollapse: () => void
+  overlay?: boolean
   children: ReactNode
 }) {
   const mobile = useMobile()
-  const open = wanted && tabs.length > 0
+  const open = wanted === undefined ? undefined : wanted && tabs.length > 0
   const [phase, setPhase] = useState<'shown' | 'opening' | 'closing' | 'hidden'>(open ? 'shown' : 'hidden')
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    setPhase(mobile ? (open ? 'shown' : 'hidden') : open ? 'opening' : 'closing')
+    const instant = mobile || wasOpen === undefined
+    setPhase(open ? (instant ? 'shown' : 'opening') : instant ? 'hidden' : 'closing')
   }
   const shown = useRef({ tabs, active })
   if (open) shown.current = { tabs, active }
   const current = shown.current.tabs.find(t => t.key === shown.current.active) ?? shown.current.tabs.at(-1)
-  const widthKey = `Preview.width:${id}`
-  const [width, setWidth] = useState(() => Number(localStorage.getItem(widthKey)) || 50)
+  const [savedWidth, saveWidth] = useDraft(`Preview.width:${id}`)
+  const [dragged, setWidth] = useState<number>()
+  const width = dragged ?? (Number(savedWidth) || 50)
   const split = useRef<HTMLDivElement>(null)
   return (
-    <div ref={split} className="preview-split" style={{ '--preview': width } as CSSProperties}>
+    <div
+      ref={split}
+      className="preview-split"
+      data-overlay={(overlay && !mobile) || undefined}
+      data-previewing={phase !== 'hidden' || undefined}
+      style={{ '--preview': width } as CSSProperties}
+    >
       <div className="preview-main" hidden={mobile && open}>
         {children}
       </div>
@@ -66,7 +78,10 @@ export function Preview({
               const next = ((box.right - e.clientX) / box.width) * 100
               setWidth(Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, next))))
             }}
-            onPointerUp={() => localStorage.setItem(widthKey, String(width))}
+            onPointerUp={() => {
+              saveWidth(String(width))
+              setWidth(undefined)
+            }}
             onLostPointerCapture={() => split.current?.removeAttribute('data-resizing')}
           />
           <div

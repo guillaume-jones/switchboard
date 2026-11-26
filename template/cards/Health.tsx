@@ -5,11 +5,12 @@ type AttentionItem = { id: number; ref: string; reason: string | null; level: nu
 type Rule = { rule: string; disabled_reason: string | null }
 type Run = { id: string; command: string; started_at: string | null }
 type CoreEvent = { id: number; time: string; name: string; message: string }
-type WeeklyUsage = { percent: number; resets: string }
+type WeeklyUsage = { percent: number; resets: string; resets_at: number | null }
 
 const URGENT_LEVEL = 2
 const attentionColor = (level: number) => (level >= URGENT_LEVEL ? 'var(--accent)' : 'var(--info)')
 const RECENT_ERRORS = 20
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '4px 0' }
@@ -25,6 +26,8 @@ export default function Health() {
   const clearedThrough = useQuery<{ through: number }>('attention_errors_cleared')?.[0]?.through ?? 0
   const errors = recentErrors.filter(event => event.id > clearedThrough)
   const usage = useQuery<WeeklyUsage>('claude_weekly')?.[0]
+  const elapsed =
+    usage?.resets_at != null ? Math.min(Math.max(1 - (usage.resets_at - Date.now()) / WEEK_MS, 0), 1) * 100 : undefined
   const [open, setOpen] = useState(false)
   const [usageTipOpen, setUsageTipOpen] = useState(false)
   const connection = useConnection()
@@ -130,12 +133,13 @@ export default function Health() {
           onBlur={() => setUsageTipOpen(false)}
         >
           <span className="usage-tip">
-            Claude weekly usage: {usage.percent}%
+            Claude usage: {usage.percent}%
             <br />
             Resets {usage.resets.replace(/ \(.*\)$/, '').replace(/(\d)([ap]m)$/, '$1 $2')}
           </span>
           <span>Usage</span>
           <div className="usage-bar">
+            {elapsed !== undefined && <div className="usage-week" style={{ width: `${elapsed}%` }} />}
             <div style={{ width: `${Math.min(usage.percent, 100)}%` }} />
           </div>
         </div>

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # term.list: tmux sessions as JSON. Also sets up the tmux server: hooks that push its sessions to term.sync whenever they
-# change, mouse mode scrolling one line per wheel step, and the board's accent blue for the status line.
+# change, mouse mode scrolling one line per wheel step, drag-to-copy that ignores single-cell clicks, and the board's accent blue for the status line.
 tmux list-sessions -F '#{session_name}	#{pane_current_path}	#{@chat}	#{session_attached}	#{session_created}' 2>/dev/null |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], cwd: .[1], chat: .[2], attached: (.[3] | tonumber), created: (.[4] | tonumber)})' || exit 1
 tmux has-session 2>/dev/null || exit 0
@@ -12,6 +12,7 @@ tmux bind-key -n WheelUpPane if-shell -F '#{||:#{alternate_on},#{pane_in_mode},#
 for table in copy-mode copy-mode-vi; do
   tmux bind-key -T $table WheelUpPane send-keys -X scroll-up
   tmux bind-key -T $table WheelDownPane send-keys -X scroll-down
+  tmux bind-key -T $table MouseDragEnd1Pane if-shell -F '#{||:#{!=:#{selection_start_x},#{selection_end_x}},#{!=:#{selection_start_y},#{selection_end_y}}}' 'send-keys -X copy-pipe-and-cancel' 'send-keys -X cancel'
 done
 for hook in session-created session-closed session-renamed client-attached client-detached; do
   tmux set-hook -g "${hook}[77]" "run-shell -b '$SOURCE_DIR/files/push $SWB'"

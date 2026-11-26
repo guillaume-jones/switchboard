@@ -216,7 +216,7 @@ fn sessions_keep_the_last_message_and_pending_decisions() {
         (Some("working"), true, true)
     );
     let recent = |hidden: i64| {
-        engine.query("sessions.recent", json!({"limit": 10, "hidden": hidden})).unwrap().as_array().unwrap().len()
+        engine.query("sessions.recent", json!({"limit": 10, "hidden": hidden, "agent": 0})).unwrap().as_array().unwrap().len()
     };
     assert_eq!((recent(0), recent(1)), (1, 0));
     engine.write("sessions.hide", json!({"id": "s1"}), card()).unwrap();

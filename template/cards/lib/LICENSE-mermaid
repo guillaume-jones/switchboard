@@ -1,0 +1,144 @@
+mermaid.js is mermaid 12.3.0 (MIT, license below) rebuilt as a slim single-file ESM bundle exposing mermaid's default export; mermaid.d.ts declares the parts cards use.
+
+Included diagrams: flowchart/graph, sequence, class, state, ER, gantt, pie, timeline, kanban, quadrantChart. Others fail with "<type> diagrams are not included in this mermaid build". Layouts: dagre only (mermaid 12 defaults to ELK; without it mermaid falls back to dagre). KaTeX math ($$...$$) throws. Themes: base and default only. The langium parser (@mermaid-js/parser) is replaced by a small pie-only parser. Dynamic imports are hoisted to static ones so esbuild can tree-shake, and the window "load" listener (startOnLoad) is removed.
+
+Rebuild (node 20+), in an empty scratch dir outside this repo:
+
+  npm init -y && npm i mermaid@12.3.0 esbuild@0.28.2
+  mkdir src && # write src/build.mjs and src/pie-parser.mjs below
+  node src/build.mjs   # mermaid's own dependencies float within its semver ranges
+  cp out/mermaid.js <switchboard>/cards/lib/mermaid.js
+  # replace "Bundled license information" below with out/mermaid.js.LEGAL.txt
+
+The patches name hashed chunk files of 12.3.0 and throw if they no longer apply; on upgrade, re-find them in node_modules/mermaid/dist/chunks/mermaid.core.
+
+---- src/build.mjs ----
+import { build } from 'esbuild'
+import { readFileSync } from 'node:fs'
+
+const keep = ['flowchart-v2', 'sequence', 'classDiagram', 'stateDiagram', 'er', 'gantt', 'pie', 'timeline', 'kanban', 'quadrantChart']
+const stubbed = /^(katex|cytoscape|cytoscape-cose-bilkent|cytoscape-fcose|elkjs)(\/|$)/
+const patches = {
+  'mermaid.core.mjs': [['window.addEventListener("load", contentLoaded, false);', '']],
+  'chunk-BG4553SI.mjs': [
+    [/var themes_default = \{[\s\S]*?\n\};/, 'var themes_default = { base: { getThemeVariables }, default: { getThemeVariables: getThemeVariables3 } };'],
+  ],
+  'chunk-CFHHFPVC.mjs': [
+    ['...true ? [', '...false ? ['],
+    [/\{\s*name: "swimlane",\s*loader: [^\n]*\n\s*\},/, ''],
+    ['await import("./elk-XV6XMXQE.mjs")', 'void 0'],
+    ['await import("./cose-bilkent-JH36ORCC.mjs")', 'void 0'],
+  ],
+}
+
+const slim = {
+  name: 'slim',
+  setup(b) {
+    b.onResolve({ filter: /^@mermaid-js\/parser$/ }, () => ({ path: new URL('./pie-parser.mjs', import.meta.url).pathname }))
+    b.onResolve({ filter: stubbed }, args => ({ path: args.path, namespace: 'stub' }))
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({
+      contents: `export default { renderToString() { throw new Error(${JSON.stringify(`${args.path} is not included in this mermaid build`)}) } }`,
+    }))
+    b.onLoad({ filter: /mermaid\/dist\/(chunks\/mermaid\.core\/)?[^/]+\.mjs$/ }, args => {
+      const name = args.path.split('/').pop()
+      let code = readFileSync(args.path, 'utf8')
+      if (name === 'mermaid.core.mjs')
+        code = code.replace(/var (id\d*) = "([^"]+)";([\s\S]*?)await import\("[^"]+"\)/g, (m, v, id, rest) =>
+          keep.includes(id) ? m : `var ${v} = "${id}";${rest}await Promise.reject(new Error("${id} diagrams are not included in this mermaid build"))`,
+        )
+      for (const [from, to] of patches[name] ?? []) {
+        const next = code.replace(from, to)
+        if (next === code) throw new Error(`patch not applied in ${name}: ${from}`)
+        code = next
+      }
+      code = code.replace(/static \{\s*__name\(this, "[^"]+"\);\s*\}/g, '')
+      const hoisted = []
+      code = code.replace(/\bimport\(("\.[^"]+")\)/g, (_, spec) => {
+        hoisted.push(`import * as __dyn${hoisted.length} from ${spec};`)
+        return `Promise.resolve(__dyn${hoisted.length - 1})`
+      })
+      return { contents: hoisted.join('') + code, loader: 'js' }
+    })
+  },
+}
+
+await build({
+  stdin: { contents: "export { default } from 'mermaid'", resolveDir: process.cwd() },
+  bundle: true,
+  format: 'esm',
+  minify: true,
+  target: ['safari16', 'chrome110'],
+  legalComments: 'external',
+  outfile: 'out/mermaid.js',
+  plugins: [slim],
+})
+---- src/pie-parser.mjs ----
+const line = String.raw`[\t ]*(?:accDescr\s*\{([^}]*)\}|accDescr[\t ]*:([^\n\r]*)|accTitle[\t ]*:([^\n\r]*)|title(?:[\t ]([^\n\r]*))?|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')[\t ]*:[\t ]*(-?(?:0|[1-9]\d*)(?:\.\d+)?))[\t ]*(?:\r?\n|$)|[\t ]*\r?\n`
+
+export async function parse(type, text) {
+  if (type !== 'pie') throw new Error(`${type} diagrams are not included in this mermaid build`)
+  const source = text.replace(/[\t ]*%%[^\n\r]*/g, '')
+  const head = /^\s*pie(?:[\t ]+(showData))?(?=\s|$)[\t ]*/.exec(source)
+  if (!head) throw new Error('Parse error: expected "pie"')
+  const ast = { $type: 'Pie', showData: !!head[1], sections: [] }
+  const token = new RegExp(line, 'y')
+  token.lastIndex = head[0].length
+  while (token.lastIndex < source.length) {
+    const at = token.lastIndex
+    const m = token.exec(source)
+    if (!m || token.lastIndex === at) throw new Error(`Parse error near: ${JSON.stringify(source.slice(at, at + 30))}`)
+    const [, descrBlock, descr, accTitle, title, label, value] = m
+    if (descrBlock !== undefined) ast.accDescr = descrBlock.trim().replace(/\n\s+/g, '\n')
+    else if (descr !== undefined) ast.accDescr = descr.trim()
+    else if (accTitle !== undefined) ast.accTitle = accTitle.trim()
+    else if (title !== undefined || /^[\t ]*title/.test(m[0])) ast.title = (title ?? '').trim()
+    else if (label !== undefined) ast.sections.push({ $type: 'PieSection', label: label.slice(1, -1).replace(/\\(.)/g, '$1'), value: Number(value) })
+  }
+  return ast
+}
+---- end of recipe ----
+
+The MIT License (MIT)
+
+Copyright (c) 2014 - 2022 Knut Sveidqvist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Bundled license information:
+
+dompurify/dist/purify.es.mjs:
+  /*! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE */
+  /*! regenerator-runtime -- Copyright (c) 2014-present, Facebook, Inc. -- license (MIT): https://github.com/babel/babel/blob/main/packages/babel-helpers/LICENSE */
+
+lodash-es/lodash.js:
+  /**
+   * @license
+   * Lodash (Custom Build) <https://lodash.com/>
+   * Build: `lodash modularize exports="es" --repo lodash/lodash#4.18.1 -o ./`
+   * Copyright OpenJS Foundation and other contributors <https://openjsf.org/>
+   * Released under MIT license <https://lodash.com/license>
+   * Based on Underscore.js 1.8.3 <http://underscorejs.org/LICENSE>
+   * Copyright Jeremy Ashkenas, DocumentCloud and Investigative Reporters & Editors
+   */
+
+mermaid/dist/mermaid.core.mjs:
+  /*! Check if previously processed */
+  /*!
+   * Wait for document loaded before starting the execution
+   */

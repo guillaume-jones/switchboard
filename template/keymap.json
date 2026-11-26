@@ -22,5 +22,21 @@
     "command": "sessions.stop",
     "args": { "session": "{stoppable}" }
   },
-  { "key": "ctrl-shift-tab", "context": "card:Boards", "write": "ui.prev_board", "args": { "client": "{client}" } }
+  { "key": "ctrl-shift-tab", "context": "card:Boards", "write": "ui.prev_board", "args": { "client": "{client}" } },
+  { "key": "cmd-f", "context": "card:Boards && focused", "action": "find" },
+  { "key": "cmd-b", "context": "card:Boards", "action": "Boards.toggle_sidebar" },
+  { "key": "cmd-f", "context": "card:Transcript", "action": "find" },
+  { "key": "cmd-e", "context": "card:Transcript", "action": "quote" },
+  { "key": "cmd-shift-t", "context": "card:Transcript", "action": "reopen_tab" },
+  { "key": "cmd-shift-t", "context": "card:Project", "action": "reopen_tab" },
+  { "key": "cmd-w", "context": "card:Transcript", "action": "close_tab" },
+  { "key": "cmd-w", "context": "card:Project", "action": "close_tab" },
+  { "key": "cmd-s", "context": "region:doc", "action": "save_file" },
+  { "key": "cmd-enter", "context": "region:doc", "action": "save_file" },
+  { "key": "cmd-enter", "context": "region:composer", "action": "send" },
+  { "key": "cmd-shift-enter", "context": "region:composer", "action": "interrupt" },
+  { "key": "cmd-alt-enter", "context": "region:composer", "action": "queue" },
+  { "key": "alt-space", "context": "card:Transcript", "action": "Transcript.dictate" },
+  { "key": "alt-\u00a0", "context": "card:Transcript", "action": "Transcript.dictate" },
+  { "key": "escape", "context": "region:composer || card:Transcript", "action": "Transcript.cancel_dictation" }
 ]

@@ -1,7 +1,9 @@
 UPDATE ui.cursor SET seq = coalesce((
   SELECT max(h.seq) FROM ui.history h
   WHERE h.client = :client AND h.seq < ui.cursor.seq
-    AND EXISTS (SELECT 1 FROM ui_nav n WHERE n.board = h.board OR n.session = h.session)
+    AND (h.session = '' OR h.session IN (SELECT s.id FROM sessions_items s)
+      OR (h.session IS NULL AND h.board IN (SELECT b.id FROM ui.boards b
+        WHERE b.component <> 'Terminal' OR b.props ->> '$.name' IN (SELECT t.name FROM term_items t))))
 ), seq)
 WHERE client = :client;
 INSERT INTO ui.boards (id, title, component, props, position)

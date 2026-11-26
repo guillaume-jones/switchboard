@@ -3,9 +3,9 @@
 # sessions-transcripts rule then adds lines as they are appended, until sessions.hide archives it. Only the active branch
 # is loaded: the chain back from the newest entry, across compactions, with the parallel tool calls and results hanging
 # off it, so messages a rewind abandoned stay out.
-path_=$(print -l ~/.claude/projects/*/$SWB_ARG_SESSION.jsonl(N) | head -1)
-[[ -n $path_ ]] || { print -r -- '{"outcome": "failure", "summary": "no transcript for this session"}'; exit 1 }
 "$SWB" write sessions.transcript_open session=$SWB_ARG_SESSION || exit 1
+path_=$(print -l ~/.claude/projects/*/$SWB_ARG_SESSION.jsonl(N) | head -1)
+[[ -n $path_ ]] || { print -r -- '{"outcome": "success", "summary": "waiting for the transcript"}'; exit 0 }
 for meta in ${path_:r}/subagents/*.meta.json(N); do
   SWB_ARG_PATH=$meta $SOURCE_DIR/commands/subagent | "$SWB" write sessions.subagent_meta
   { head -n 1 ${meta%.meta.json}.jsonl; tail -n 20 ${meta%.meta.json}.jsonl } | jq -cs . | "$SWB" write sessions.subagent_line
@@ -26,6 +26,6 @@ jq -cs '(map(select(.uuid)) | INDEX(.uuid)) as $by
         else tostring end) | .[0:600])
       elif .type == "image" then {type}
       elif .type == "tool_use" then .name as $name | .input |= (tostring | if (["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"] | index([$name])) then . else .[0:600] end)
-      elif .type == "thinking" then {type}
+      elif .type == "thinking" then {type, thinking}
       else . end) else . end))' $path_ | "$SWB" write sessions.transcript_add || exit 1
 print -r -- '{"outcome": "success", "summary": "loaded"}'

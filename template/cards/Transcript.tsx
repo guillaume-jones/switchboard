@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { CardSlot, mutate, run, useExpose, useQuery, type CardProps } from 'switchboard'
+import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
 import {
   BUBBLE,
   Bubble,
@@ -31,14 +31,16 @@ import {
   type Session,
   type Pending,
 } from './lib/sessions'
-import { useFindKey, useMobile } from './lib/theme'
+import { useMobile } from './lib/theme'
 import { ArchiveIcon, BellIcon, Icon, TerminalIcon } from './lib/icons'
 import { copyCode, HTML, IMAGE, renderMarkdown, TXT } from './lib/markdown'
 import { Actions } from './lib/actions'
+import { LinkChip, linkTone, type ChipLink } from './lib/links'
 import { Preview } from './lib/preview'
 import { Doc } from './lib/doc'
 import { ImageView, isUnsent } from './lib/image'
-import { useQuoteShortcut } from './lib/quote'
+import { quoteSelection } from './lib/quote'
+import { dictateHotkey, useCancelDictation } from './lib/dictate'
 
 type Message = {
   uuid: string
@@ -74,7 +76,15 @@ const TOOL_LINE: CSSProperties = {
   whiteSpace: 'pre-wrap',
 }
 const COMPACT: CSSProperties = { ...BUBBLE, background: 'color-mix(in srgb, #a78bfa 20%, transparent)' }
-const Working = ({ since, tokens, label }: { since?: string; tokens: number; label?: string }) => {
+const INTERRUPTED: CSSProperties = {
+  ...BUBBLE,
+  background: 'color-mix(in srgb, var(--bad) 20%, transparent)',
+  color: 'var(--bad)',
+  fontSize: 12,
+}
+const THOUGHT: CSSProperties = { ...BUBBLE, color: 'var(--muted)', fontSize: 12, fontStyle: 'italic' }
+const SUMMARY: CSSProperties = { cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }
+const Working = ({ since, tokens = 0, label }: { since?: string; tokens?: number; label?: string }) => {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -100,6 +110,7 @@ const Working = ({ since, tokens, label }: { since?: string; tokens: number; lab
 /** Claude Code logs each tool call (`→ Name input`) and result (`← output`) as a message of its own. */
 const isTool = (m: Message) => !!m.tool_id
 const isCall = (m: Message) => !!m.tool_name
+const isSkill = (m: Message) => m.role === 'skill' || (m.role === 'user' && SKILL.test(m.text))
 /** `fn` of a message, computed once per distinct text, as a working session re-renders its transcript on every new line. */
 const byText = <T,>(fn: (m: Message) => T) => {
   const cache = new Map<string, T>()
@@ -316,9 +327,16 @@ export default function Transcript({ session, slot }: CardProps<{ session?: stri
 
 type Run = { state: string; summary: string | null }
 
-type ChatLink = { ref: string; kind: string; label: string | null }
-const LINK_TONES: Record<string, string> = { pr: 'info' }
+type ChatLink = { ref: string; kind: string; label: string | null; links?: ChatLink[] }
+const LINK_TONES: Record<string, string> = { pr: 'info', project: 'accent', scratch: 'folder' }
+const linkLine = (l: ChatLink): string =>
+  l.kind === 'project'
+    ? `- Project: ${l.label}${(l.links ?? []).map(c => `\n  ${linkLine(c)}`).join('')}`
+    : l.kind === 'scratch'
+      ? `- Scratch folder for plans, notes and temporary scripts: ${l.ref}`
+      : `- ${l.label ?? l.kind}: ${l.ref}`
 
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
 const tilde = (path: string) => path.replace(/^\/(Users|home)\/[^/]+/, '~')
 const short = (path: string) => tilde(path).replace(/^~\/Documents\//, '')
 
@@ -336,8 +354,15 @@ function NewChat() {
   const [model, setModel] = useDraft('NewChat.model')
   const [linksDraft, setLinks] = useDraft('NewChat.links')
   const links: ChatLink[] = linksDraft ? JSON.parse(linksDraft) : []
-  const linked = useQuery<{ title: string }>('workstreams_items', { id: Number(todo) || 0 })?.[0]
-  const latest = useQuery<Session>('sessions.recent', { limit: 1, hidden: 0 })?.[0]?.cwd
+  const [expanded, setExpanded] = useState(false)
+  const prRefs = [...links.filter(l => l.kind === 'pr').map(l => l.ref), ...(prompt.match(PR_URL) ?? [])]
+  const prTodo = useQuery<{ id: number }>('workstreams.pr_todo', { refs: JSON.stringify(prRefs) })?.[0]?.id
+  const todoId = todo === 'none' ? 0 : Number(todo) || prTodo || 0
+  const todoRef = `workstreams:${todoId}`
+  const linked = useQuery<{ title: string }>('workstreams_items', {
+    id: links.some(l => l.ref === todoRef) ? 0 : todoId,
+  })?.[0]
+  const latest = useQuery<Session>('sessions.recent', { limit: 1, hidden: 0, agent: 0 })?.[0]?.cwd
   const cwd = pinned ? pinned.trim() : latest ? short(latest) : ''
   const [runId, setRunId] = useState<string>()
   const [error, setError] = useState('')
@@ -359,19 +384,22 @@ function NewChat() {
     setPinned('')
     setLinks('')
     if (!session) return
-    if (todo) {
+    if (todoId) {
       mutate('workstreams.link_add', {
-        item: Number(todo),
+        item: todoId,
         ref: `sessions:${session.id}`,
         kind: 'session',
         label: '',
       }).catch(console.error)
-      setTodo('')
     }
+    setTodo('')
     mutate('ui.open_chat', { client, session: session.id }).catch((e: Error) => setError(e.message))
   }, [session?.id, queued])
 
-  const dirty = !!(prompt || links.length || todo)
+  const cancelDictation = useCancelDictation()
+  useActions({ dictate: dictateHotkey, ...(cancelDictation && { cancel_dictation: cancelDictation }) })
+
+  const dirty = !!(prompt || links.length || todoId)
   const clear = () => {
     setStash(JSON.stringify({ prompt, files, links: linksDraft, todo }))
     setPrompt('')
@@ -391,9 +419,8 @@ function NewChat() {
   const start = (prompt: string, files: Attachment[]) => {
     if (!prompt || runId) return
     setError('')
-    const full = links.length
-      ? `${prompt}\n\nLinks:\n${links.map(l => `- ${l.label ?? l.kind}: ${l.ref}`).join('\n')}`
-      : prompt
+    if (todoId) setTodo(String(todoId))
+    const full = links.length ? `## Links\n${links.map(linkLine).join('\n')}\n\n${prompt}` : prompt
     run('sessions.start', {
       ...withAttachments('prompt', full, files),
       cwd: cwd.trim(),
@@ -427,18 +454,17 @@ function NewChat() {
             ✕
           </button>
         ) : (
-          stash && (
-            <button
-              type="button"
-              className="ghost icon"
-              title="Restore the cleared message, files and links"
-              aria-label="Restore"
-              onMouseDown={e => e.preventDefault()}
-              onClick={restore}
-            >
-              <Icon name="undo" />
-            </button>
-          )
+          <button
+            type="button"
+            className="ghost icon"
+            title="Restore the cleared message, files and links"
+            aria-label="Restore"
+            style={stash ? undefined : { visibility: 'hidden' }}
+            onMouseDown={e => e.preventDefault()}
+            onClick={restore}
+          >
+            <Icon name="undo" />
+          </button>
         )}
       </div>
       <div style={{ flex: 1 }} />
@@ -450,22 +476,52 @@ function NewChat() {
             {linked && (
               <span className="badge" data-tone="accent" title="Sending links this chat to the to-do">
                 To-do: {clip(linked.title, 32)}
-                <button title="Don't link to the to-do" onClick={() => setTodo('')}>
+                <button title="Don't link to the to-do" onClick={() => setTodo('none')}>
                   ×
                 </button>
               </span>
             )}
-            {links.map(l => (
-              <span key={l.ref} className="badge" data-tone={LINK_TONES[l.kind]} title={l.ref}>
-                {l.label ?? l.kind}
-                <button
-                  title="Leave out of the message"
-                  onClick={() => setLinks(JSON.stringify(links.filter(o => o.ref !== l.ref)))}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
+            {links.map(l => {
+              const children = l.links ?? []
+              const chip = (c: ChatLink, remove: () => void) => (
+                <span key={c.ref} className="badge" data-tone={LINK_TONES[c.kind]} title={c.ref}>
+                  {c.kind === 'project' && <Icon name="briefcase" />}
+                  {c.kind === 'scratch' && <Icon name="file-directory-fill" />}
+                  {c === l && children.length > 0 ? (
+                    <button
+                      style={{ padding: 0, opacity: 1, font: 'inherit' }}
+                      title={expanded ? 'Hide its links' : 'Show its links'}
+                      aria-expanded={expanded}
+                      onClick={() => setExpanded(!expanded)}
+                    >
+                      {clip(c.label ?? c.kind, 32)} {expanded ? '▾' : `▸ ${children.length}`}
+                    </button>
+                  ) : (
+                    clip(c.label ?? c.kind, 32)
+                  )}
+                  <button title="Leave out of the message" onClick={remove}>
+                    ×
+                  </button>
+                </span>
+              )
+              return [
+                chip(l, () => {
+                  setLinks(JSON.stringify(links.filter(o => o.ref !== l.ref)))
+                  if (l.ref === todoRef) setTodo('none')
+                }),
+                ...(expanded
+                  ? children.map(c =>
+                      chip(c, () =>
+                        setLinks(
+                          JSON.stringify(
+                            links.map(o => (o === l ? { ...o, links: children.filter(x => x.ref !== c.ref) } : o)),
+                          ),
+                        ),
+                      ),
+                    )
+                  : []),
+              ]
+            })}
           </div>
         )}
         <div className="chat-options">
@@ -564,9 +620,9 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (cwd: stri
 }
 
 const CLOCK_SKEW = 5000
-const PAGE = 500
+const PAGE = 200
 const FIRST_PAGE = 100
-const PREFETCH_SCREENS = 2
+const PREFETCH_SCREENS = 1
 const AWAY_FROM_END = 300
 const FOLLOW_WITHIN = 48
 const MIN_SEARCH = 2
@@ -575,10 +631,10 @@ const DRAW_BATCH = 20
 const DRAW_PAUSE = 150
 
 /**
- * Preview tabs: `terminal` or `doc:<path>` (a Markdown, HTML, .txt or image file, or an unsent image), and those closed, latest
+ * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, HTML, .txt or image file, or an unsent image), and those closed, latest
  * last. On phones, `shown` false shows the chat.
  */
-type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed?: string[] }
+type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed: string[] }
 
 function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const row = useQuery<Session>('sessions_items', { id })?.[0]
@@ -598,10 +654,8 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     updated: '',
     hidden: 0,
   }
-  const todos =
-    useQuery<{ item: number; item_title: string; item_done: number; item_list: string }>('workstreams_links', {
-      ref: `sessions:${id}`,
-    }) ?? []
+  const chatLinks = useQuery<ChipLink & { label: string }>('workstreams_chat_links', { chat: `sessions:${id}` }) ?? []
+  const linkedPrs = chatLinks.filter(l => l.kind === 'pr')
   const [limit, setLimit] = useState(FIRST_PAGE)
   const [away, setAway] = useState(false)
   const rows = useQuery<Message>('sessions.transcript', { session: id, limit })
@@ -610,55 +664,49 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const messages = loaded.current
   const agents = useQuery<Subagent>('sessions_subagents', { session: id, done: 0 })
   // what is already under way when the chat opens shows at once; only later changes animate
-  const opened = useRef<{ agents: Set<string> }>(undefined)
-  if (row && rows && agents) opened.current ??= { agents: new Set(agents.map(a => String(a.id))) }
+  const opened = useRef<Set<string>>(undefined)
+  if (row && rows && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
   const subagents = (agents ?? []).filter(
     a => (a.background || busy(session)) && Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
   )
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
-  const previewKey = `Transcript.preview:${id}`
-  const [preview, setPreviewState] = useState<PreviewState>(
-    () => JSON.parse(localStorage.getItem(previewKey) ?? 'null') ?? { tabs: [], shown: false },
-  )
-  const setPreview = (change: (current: PreviewState) => PreviewState) =>
-    setPreviewState(current => {
-      const next = change(current)
-      localStorage.setItem(previewKey, JSON.stringify(next))
-      return next
-    })
-  const openTab = (tab: string) =>
-    setPreview(({ tabs, closed = [] }) => ({
-      tabs: tabs.includes(tab) ? tabs : [...tabs, tab],
-      active: tab,
-      shown: true,
-      closed: closed.filter(t => t !== tab),
-    }))
-  const closeTab = (tab: string) =>
-    setPreview(({ tabs, active, shown, closed = [] }) => {
-      const left = tabs.filter(t => t !== tab)
-      return {
-        tabs: left,
-        active: active === tab ? left.at(-1) : active,
-        shown: shown && left.length > 0,
-        closed: [...closed.filter(t => t !== tab), tab].slice(-20),
-      }
-    })
-  const previewOpen = preview.shown && preview.tabs.length > 0
-  const showPreview = (shown: boolean) => setPreview(current => ({ ...current, shown }))
-  const watching = !!useQuery('sessions_watches', { session: id })?.length
   const mobile = useMobile()
+  const client = mobile ? 'mobile' : 'desktop'
+  const previewRows = useQuery<{ tab: string; opened_at: number; closed_at: number | null }>('sessions_previews', {
+    session: id,
+  })
+  const previewStates = useQuery<{ active: string | null; shown: number }>('sessions_preview_state', {
+    session: id,
+    client,
+  })
+  const previewState = previewStates?.[0]
+  const preview: PreviewState = {
+    tabs: (previewRows ?? [])
+      .filter(r => r.closed_at == null)
+      .sort((a, b) => a.opened_at - b.opened_at)
+      .map(r => r.tab),
+    closed: (previewRows ?? [])
+      .filter(r => r.closed_at != null)
+      .sort((a, b) => a.closed_at! - b.closed_at!)
+      .map(r => r.tab),
+    active: previewState?.active ?? undefined,
+    shown: !!previewState?.shown,
+  }
+  const openTab = (tab: string) => mutate('sessions.preview_open', { session: id, client, tab }).catch(fail)
+  const previewOpen = preview.shown && preview.tabs.length > 0
+  const showPreview = (shown: boolean) =>
+    mutate('sessions.preview_show', { session: id, client, shown: shown ? 1 : 0 }).catch(fail)
+  const watching = !!useQuery('sessions_watches', { session: id })?.length
   const scroller = useRef<HTMLDivElement>(null)
   const card = useRef<HTMLDivElement>(null)
-  useQuoteShortcut(card)
-  useFindKey(card, () => {
+  const find = () => {
     setSearching(true)
     setLimit(current => Math.max(current, PAGE))
     requestAnimationFrame(() => card.current?.querySelector<HTMLInputElement>('.transcript-search input')?.select())
-  })
+  }
   const working = busy(session)
   useExpose({ stoppable: working && session.kind === 'background' ? id : undefined })
-  const scrollToEnd = () => requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }))
   const hasMessages = messages.length > 0
   useEffect(() => {
     const el = scroller.current
@@ -710,7 +758,9 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const entries = useOutbox(id)
   const pending = usePending(id)
   const echoed = ({ text, at }: Pending) =>
-    messages.some(m => m.role === 'user' && Date.parse(m.at) >= at - CLOCK_SKEW && containsMessage(m.text, text))
+    messages.some(
+      m => m.role === 'user' && !isTool(m) && Date.parse(m.at) >= at - CLOCK_SKEW && containsMessage(m.text, text),
+    )
   const outboxed = (state: (s: Outbox['state']) => boolean, { text, at }: Pending) =>
     entries.find(e => state(e.state) && e.queued_at >= at - CLOCK_SKEW && containsMessage(outboxText(e), text))
   const sending = pending.filter(p => !echoed(p) && !outboxed(s => s !== 'sending', p))
@@ -739,8 +789,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const { denied, kinds, shownGroups } = useMemo(() => {
     const groups = messages.reduce<(Message | Message[])[]>((all, m) => {
       const last = all.at(-1)
-      const loadedSkill = m.role === 'skill' || (m.role === 'user' && SKILL.test(m.text))
-      if (Array.isArray(last) && (isTool(m) || (loadedSkill && last.some(c => toolName(c) === 'Skill')))) last.push(m)
+      if (Array.isArray(last) && (isTool(m) || (isSkill(m) && last.some(c => toolName(c) === 'Skill')))) last.push(m)
       else if (!isTool(m)) all.push(m)
       else all.push([m])
       return all
@@ -768,7 +817,8 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     )
     return { denied, kinds, shownGroups }
   }, [messages])
-  const cwdPrefix = session.cwd ? `${tilde(session.cwd)}/` : null
+  const cwd = session.cwd ? tilde(session.cwd) : undefined
+  const cwdPrefix = cwd && `${cwd}/`
   const shortPaths = (calls: Message[]) =>
     [
       ...new Set(
@@ -807,9 +857,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const fail = (e: Error) => setError(e.message)
   const folder = session.cwd ? short(session.cwd) : ''
   const model = (session.model ?? messages.findLast(m => m.model)?.model)?.match(/opus|sonnet|haiku|fable/)?.[0]
-  const client = mobile ? 'mobile' : 'desktop'
   const archive = useArchive(client)
-  const toggleArchived = () => (session.hidden ? mutate('sessions.unhide', { id }) : archive(id, true)).catch(fail)
   const editable = !session.live || session.kind === 'background'
   const firstPrompt = messages.find(m => m.role === 'user')?.uuid
   const edit = ({ uuid, text }: Message) =>
@@ -817,14 +865,13 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
       .then(() => {
         setDraft(draftKey(id), text)
         requestAnimationFrame(() => {
-          const box = scroller.current?.parentElement?.querySelector<HTMLTextAreaElement>('.composer-footer textarea')
+          const box = card.current?.querySelector<HTMLTextAreaElement>('.composer-footer textarea')
           box?.focus()
           box?.setSelectionRange(text.length, text.length)
         })
         if (working) return run('sessions.stop', { session: id })
       })
       .catch(fail)
-  const toggleWatching = () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail)
   const terminalName = `chat-${id.slice(0, 8)}`
   const openTerminal = (command = '') => {
     run('term.open', { name: terminalName, cwd: session.cwd ?? '', chat: id, command }).catch(fail)
@@ -834,10 +881,26 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   }
   const closePreviewTab = (tab: string) => {
     if (tab === 'terminal') run('term.close', { name: terminalName }).catch(fail)
-    closeTab(tab)
+    mutate('sessions.preview_close', { session: id, tab }).catch(fail)
   }
+  const cancelDictation = useCancelDictation()
+  useActions({
+    find,
+    quote: () => quoteSelection(card.current),
+    dictate: dictateHotkey,
+    ...(cancelDictation && { cancel_dictation: cancelDictation }),
+    reopen_tab: () => {
+      const reopen = preview.closed.at(-1)
+      if (reopen === 'terminal') openTerminal()
+      else if (reopen) openTab(reopen)
+    },
+    ...(previewOpen && {
+      close_tab: () =>
+        closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!),
+    }),
+  })
   const togglePreview = () => {
-    const reopen = preview.closed?.at(-1)
+    const reopen = preview.closed.at(-1)
     if (previewOpen) showPreview(false)
     else if (preview.tabs.length) showPreview(true)
     else if (reopen && reopen !== 'terminal') openTab(reopen)
@@ -898,7 +961,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             </div>
           ) : Array.isArray(group) && groupKind === 'write' ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
+              <summary style={SUMMARY}>
                 {denied.has(uuid) && DENIED_MARK}
                 {count('write')}
                 {shortPaths(calls) && ` · ${shortPaths(calls)}`}
@@ -926,8 +989,8 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             </details>
           ) : Array.isArray(group) ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
-                {denied.has(group[0].uuid) && DENIED_MARK}
+              <summary style={SUMMARY}>
+                {denied.has(uuid) && DENIED_MARK}
                 {toolSummary(group)}
               </summary>
               {group.map(m => (
@@ -937,10 +1000,17 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 </div>
               ))}
             </details>
-          ) : group.role === 'subagent' || group.role === 'peer' ? (
+          ) : group.role === 'subagent' || group.role === 'peer' || group.role === 'wakeup' || group.role === 'idle' ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
-                {group.role === 'subagent' ? 'Subagent returned' : 'Message from another agent'}
+              <summary style={SUMMARY}>
+                {
+                  {
+                    subagent: 'Subagent returned',
+                    peer: 'Message from another agent',
+                    wakeup: 'Scheduled wakeup',
+                    idle: 'Session went idle',
+                  }[group.role]
+                }
               </summary>
               <div
                 className="message"
@@ -950,15 +1020,25 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             </details>
           ) : group.role === 'notification' ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
-                Background command finished
-              </summary>
+              <summary style={SUMMARY}>Background command finished</summary>
               <div style={TOOL_LINE}>{group.text}</div>
             </details>
+          ) : group.role === 'thinking' && group.text.includes('\n\n') ? (
+            <details style={THOUGHT}>
+              <summary style={{ cursor: 'pointer' }}>
+                {parseInt(group.text) ? `Thought for ${parseInt(group.text)} tokens` : 'Thought'}
+              </summary>
+              <div
+                className="message"
+                style={{ fontStyle: 'normal' }}
+                onClick={e => copyCode(e, group.text)}
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(group.text.slice(group.text.indexOf('\n\n') + 2)) }}
+              />
+            </details>
           ) : group.role === 'thinking' ? (
-            <div style={{ ...BUBBLE, color: 'var(--muted)', fontSize: 12, fontStyle: 'italic' }}>
-              {Number(group.text) ? `Thought for ${group.text} tokens` : 'Thought'}
-            </div>
+            <div style={THOUGHT}>{Number(group.text) ? `Thought for ${group.text} tokens` : 'Thought'}</div>
+          ) : group.role === 'interrupted' ? (
+            <div style={INTERRUPTED}>Request interrupted by user</div>
           ) : group.role === 'compact' ? (
             <details style={COMPACT}>
               <summary style={{ cursor: 'pointer', color: '#a78bfa', fontSize: 12 }}>Context compacted</summary>
@@ -970,12 +1050,12 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             </details>
           ) : group.role === 'command' ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>Command output</summary>
+              <summary style={SUMMARY}>Command output</summary>
               <div style={TOOL_LINE}>{group.text}</div>
             </details>
-          ) : group.role === 'skill' || (group.role === 'user' && SKILL.test(group.text)) ? (
+          ) : isSkill(group) ? (
             <details style={BUBBLE}>
-              <summary style={{ cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }}>
+              <summary style={SUMMARY}>
                 Skill loaded{SKILL.test(group.text) && ` · ${group.text.match(SKILL)![1]}`}
               </summary>
               <div style={TOOL_LINE}>{group.text}</div>
@@ -1024,7 +1104,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     <div
       ref={card}
       className="quote-target"
-      data-cwd={session.cwd ? tilde(session.cwd) : undefined}
+      data-cwd={cwd}
       style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--panel)' }}
     >
       <div className="board-header">
@@ -1079,9 +1159,9 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               defaultValue={folder}
               placeholder="No folder"
               aria-label="Session folder"
-              disabled={!!session.live && session.kind !== 'background'}
+              disabled={!editable}
               title={
-                session.live && session.kind !== 'background'
+                !editable
                   ? 'Close the session to change its folder'
                   : 'Change folder: the session resumes there on its next message'
               }
@@ -1104,7 +1184,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             <ModelSelect
               className="inline-edit"
               value={model}
-              disabled={!!session.live && session.kind !== 'background'}
+              disabled={!editable}
               onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
             />
           </div>
@@ -1116,24 +1196,16 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
         >
           {session.status.replace('_', ' ')}
         </span>
-        {todos.map(t => (
-          <button
-            key={t.item}
-            className="badge"
-            title={t.item_list === 'projects' ? 'Open the project' : 'Open the to-do list'}
-            style={{ textDecoration: t.item_done ? 'line-through' : undefined }}
-            onClick={() => {
-              const client = mobile ? 'mobile' : 'desktop'
-              const opened =
-                t.item_list === 'projects'
-                  ? mutate('ui.open_project', { client, project: t.item })
-                  : mutate('ui.set_board', { client, id: 'main' })
-              opened.catch(fail)
-            }}
-          >
-            {t.item_list === 'projects' ? <Icon name="briefcase" /> : '☐'} {clip(t.item_title, 32)}
-          </button>
-        ))}
+        {chatLinks
+          .filter(l => l.kind === 'project')
+          .map(l => (
+            <LinkChip key={l.ref} links={[l]} onError={fail}>
+              <Icon name="briefcase" /> {clip(l.title, 32)}
+            </LinkChip>
+          ))}
+        <LinkChip links={linkedPrs} tone={linkedPrs.length === 1 ? linkTone(linkedPrs[0]) : undefined} onError={fail}>
+          {linkedPrs.length === 1 ? linkedPrs[0].label : `${linkedPrs.length} PRs`}
+        </LinkChip>
         <Actions
           actions={[
             !loading && {
@@ -1152,7 +1224,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             !loading && {
               label: session.hidden ? 'Unarchive' : 'Archive',
               icon: <ArchiveIcon unarchive={!!session.hidden} />,
-              onClick: toggleArchived,
+              onClick: () => (session.hidden ? mutate('sessions.unhide', { id }) : archive(id, true)).catch(fail),
             },
             !loading && {
               label: 'Search this chat (⌘F)',
@@ -1165,7 +1237,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               text: watching ? 'Stop notifying' : 'Notify me after every turn',
               icon: <BellIcon off={!watching} />,
               pressed: watching,
-              onClick: toggleWatching,
+              onClick: () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail),
             },
             { label: 'Copy ID', onClick: () => navigator.clipboard.writeText(id).catch(fail) },
             { label: 'Reload transcript', onClick: () => run('sessions.transcript', { session: id }).catch(fail) },
@@ -1174,9 +1246,9 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
       </div>
       <Preview
         id={id}
-        open={preview.shown}
+        open={previewRows && previewStates ? preview.shown : undefined}
         active={preview.active}
-        onSelect={tab => openTab(tab)}
+        onSelect={openTab}
         onClose={closePreviewTab}
         onCollapse={() => showPreview(false)}
         tabs={preview.tabs.map(tab => {
@@ -1188,7 +1260,6 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               content: <CardSlot component="Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />,
             }
           const path = tab.slice('doc:'.length)
-          const cwd = session.cwd && tilde(session.cwd)
           const unsent = isUnsent(path)
           const image = unsent || IMAGE.test(path)
           const name = unsent ? 'Unsent image' : path.split('/').pop()!
@@ -1199,7 +1270,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             icon: (
               <Icon name={image ? 'image' : HTML.test(path) ? 'file-code' : TXT.test(path) ? 'file' : 'markdown'} />
             ),
-            content: image ? <ImageView key={tab} path={path} cwd={cwd} /> : <Doc path={path} cwd={cwd} />,
+            content: image ? <ImageView key={tab} path={path} cwd={cwd} /> : <Doc key={tab} path={path} cwd={cwd} />,
           }
         })}
       >
@@ -1250,13 +1321,13 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               {subagents.map(a => (
                 <div
                   key={a.id}
-                  className={opened.current?.agents.has(String(a.id)) === false ? 'fade-in ellipsis' : 'ellipsis'}
+                  className={opened.current?.has(String(a.id)) === false ? 'fade-in ellipsis' : 'ellipsis'}
                   style={BUBBLE}
                   title={a.activity ?? undefined}
                 >
                   <Working
                     since={a.started_at ?? undefined}
-                    tokens={0}
+
                     label={[a.description ?? a.agent_type ?? 'Subagent', clip(a.activity, 70)]
                       .filter(Boolean)
                       .join(' · ')}
@@ -1291,7 +1362,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               })}
               {compacting && (
                 <div style={BUBBLE}>
-                  <Working since={new Date(compacting.at).toISOString()} tokens={0} label="Compacting" />
+                  <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
                 </div>
               )}
               <QueuedMessage session={session} onError={setError} />
@@ -1304,7 +1375,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               title="Jump to latest"
               aria-label="Jump to latest"
               style={{ position: 'absolute', bottom: 12, left: 12, zIndex: 2, boxShadow: 'var(--shadow)' }}
-              onClick={scrollToEnd}
+              onClick={() => requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }))}
             >
               <Icon name="arrow-down" size={14} />
             </button>

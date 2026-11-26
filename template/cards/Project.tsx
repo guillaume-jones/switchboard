@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { CardSlot, mutate, useQuery, type CardProps } from 'switchboard'
+import { CardSlot, mutate, run, useActions, useQuery, type CardProps } from 'switchboard'
 import { Actions } from './lib/actions'
+import { Doc } from './lib/doc'
 import { Icon } from './lib/icons'
+import { ImageView } from './lib/image'
+import { HTML, IMAGE, TXT } from './lib/markdown'
+import { Preview } from './lib/preview'
 import { useMobile } from './lib/theme'
 
 type Item = {
@@ -10,9 +14,8 @@ type Item = {
   description: string
   done: number
   folder: string | null
-  notes_file: string | null
+  scratch: string | null
 }
-type Todo = { id: number; list: string; title: string; done: number; position: number }
 type ProjectLink = {
   project: number
   ref: string
@@ -29,15 +32,15 @@ type ProjectLink = {
 
 /**
  * A project: an item in the `projects` list whose to-dos link to it (`workstreams:<id>`). A header of actions over
- * the project's own grid, `project:<id>`, seeded from `ui_defaults` while it has no tiles.
+ * the project's own grid, `project:<id>`, seeded from `ui_defaults` while it has no tiles. Files its cards open (`open-doc`)
+ * show in a preview beside the grid, its tabs kept in `sessions_previews` under `project:<id>`.
  */
 export default function Project({ project, layout }: CardProps<{ project: number; layout?: 'list' }>) {
   const items = useQuery<Item>('workstreams_items', { id: project })
   const item = items?.[0]
-  const links = (useQuery<ProjectLink>('workstreams_project_links', { project }) ?? []).sort(
+  const links = [...(useQuery<ProjectLink>('workstreams_project_links', { project }) ?? [])].sort(
     (a, b) => a.created_at - b.created_at,
   )
-  const todos = useQuery<Todo>('workstreams_project_items', { project, done: 0 }) ?? []
   const grid = `project:${project}`
   const tiles = useQuery('ui.tiles', { grid })
   const client = useMobile() ? 'mobile' : 'desktop'
@@ -49,31 +52,61 @@ export default function Project({ project, layout }: CardProps<{ project: number
     seeded.current = true
     mutate('ui.reset', { grid }).catch(fail)
   }, [tiles])
+  const previewQuery = useQuery<{ tab: string; opened_at: number; closed_at: number | null }>('sessions_previews', {
+    session: grid,
+  })
+  const previewRows = previewQuery ?? []
+  const previewTabs = previewRows
+    .filter(r => r.closed_at == null)
+    .sort((a, b) => a.opened_at - b.opened_at)
+    .map(r => r.tab)
+  const lastClosed = previewRows
+    .filter(r => r.closed_at != null)
+    .sort((a, b) => a.closed_at! - b.closed_at!)
+    .at(-1)?.tab
+  const previewStates = useQuery<{ active: string | null; shown: number }>('sessions_preview_state', {
+    session: grid,
+    client,
+  })
+  const previewState = previewStates?.[0]
+  const openTab = (tab: string) => mutate('sessions.preview_open', { session: grid, client, tab }).catch(fail)
+  const showPreview = (shown: boolean) =>
+    mutate('sessions.preview_show', { session: grid, client, shown: shown ? 1 : 0 }).catch(fail)
+  const previewOpen = !!previewState?.shown && previewTabs.length > 0
+  const activeTab = previewTabs.includes(previewState?.active ?? '') ? previewState!.active! : previewTabs.at(-1)
+  const closeTab = (tab: string) => mutate('sessions.preview_close', { session: grid, tab }).catch(fail)
+  useActions({
+    reopen_tab: () => lastClosed && openTab(lastClosed),
+    ...(previewOpen && activeTab && { close_tab: () => closeTab(activeTab) }),
+  })
+  const body = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const element = body.current
+    if (!element) return
+    const onOpenDoc = (e: Event) => {
+      e.preventDefault()
+      openTab(`doc:${(e as CustomEvent<string>).detail}`)
+    }
+    element.addEventListener('open-doc', onOpenDoc)
+    return () => element.removeEventListener('open-doc', onOpenDoc)
+  }, [grid, client, !item])
 
   if (!item) return items ? <div className="empty">This project no longer exists</div> : null
 
   const newChat = async () => {
-    const open = [...todos].sort((a, b) => a.position - b.position)
-    const list = (heading: string, included: (list: string) => boolean) => {
-      const titles = open.filter(t => included(t.list)).map(t => `- ${t.title}`)
-      return titles.length > 0 && `To-dos ${heading}:\n${titles.join('\n')}`
-    }
-    const shared = links.filter(l => l.kind !== 'session')
-    const prompt = [
-      `Project: ${item.title}`,
-      item.notes_file ? `Notes: ${item.notes_file}` : item.description.trim(),
-      list('now', l => l !== 'later' && l !== 'blocked'),
-      list('later', l => l === 'later'),
-      list('blocked', l => l === 'blocked'),
-      shared.length > 0 && `Links:\n${shared.map(l => `- ${l.kind}: ${l.title} (${l.ref})`).join('\n')}`,
-    ]
-      .filter(Boolean)
-      .join('\n\n')
+    const shared = links
+      .filter(l => l.kind !== 'session')
+      .map(({ ref, kind, label, title }) => ({
+        ref,
+        kind,
+        label: label ?? title,
+      }))
+      .concat(item.scratch ? [{ ref: item.scratch, kind: 'scratch', label: 'Scratch folder' }] : [])
     try {
-      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: prompt })
+      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: item.description.trim() })
       await mutate('sessions.draft_set', {
         key: 'NewChat.links',
-        text: JSON.stringify(shared.map(({ ref, kind, label }) => ({ ref, kind, label }))),
+        text: JSON.stringify([{ ref: `workstreams:${project}`, kind: 'project', label: item.title, links: shared }]),
       })
       await mutate('sessions.draft_set', { key: 'NewChat.todo', text: String(project) })
       if (item.folder) await mutate('sessions.draft_set', { key: 'NewChat.cwd', text: item.folder })
@@ -150,6 +183,14 @@ export default function Project({ project, layout }: CardProps<{ project: number
         </div>
         <Actions
           actions={[
+            (previewTabs.length > 0 || !!lastClosed) && {
+              label: previewOpen ? 'Hide preview' : 'Show preview',
+              text: previewOpen ? (client === 'mobile' ? 'Back to project' : 'Hide preview') : 'Open preview',
+              icon: <Icon name={previewOpen ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />,
+              pressed: previewOpen,
+              onClick: () =>
+                previewOpen ? showPreview(false) : previewTabs.length ? showPreview(true) : openTab(lastClosed!),
+            },
             {
               label: 'New chat with the project as context',
               text: 'New chat',
@@ -165,22 +206,52 @@ export default function Project({ project, layout }: CardProps<{ project: number
         />
       </div>
       {error && (
-        <div style={{ padding: '6px 10px', color: 'var(--bad)' }} onClick={() => setError('')}>
+        <div className="error-line" onClick={() => setError('')}>
           {error}
         </div>
       )}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflow: 'auto',
-          overscrollBehavior: 'contain',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
+      <Preview
+        id={grid}
+        open={previewQuery && previewStates ? !!previewState?.shown : undefined}
+        active={previewState?.active ?? undefined}
+        onSelect={openTab}
+        onClose={closeTab}
+        onCollapse={() => showPreview(false)}
+        overlay
+        tabs={previewTabs.map(tab => {
+          const path = tab.slice('doc:'.length)
+          const image = IMAGE.test(path)
+          return {
+            key: tab,
+            label: path.split('/').pop()!,
+            title: path,
+            icon: (
+              <Icon name={image ? 'image' : HTML.test(path) ? 'file-code' : TXT.test(path) ? 'file' : 'markdown'} />
+            ),
+            content: image ? (
+              <ImageView key={tab} path={path} cwd={item.scratch} />
+            ) : (
+              <Doc key={tab} path={path} cwd={item.scratch} />
+            ),
+          }
+        })}
       >
-        <CardSlot component="Grid" props={{ grid, layout }} id={`${grid}/grid`} />
-      </div>
+        <div
+          ref={body}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflow: 'auto',
+            overscrollBehavior: 'contain',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div className="preview-room">
+            <CardSlot component="Grid" props={{ grid, layout }} id={`${grid}/grid`} />
+          </div>
+        </div>
+      </Preview>
     </div>
   )
 }

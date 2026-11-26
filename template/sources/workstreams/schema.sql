@@ -9,7 +9,8 @@ CREATE TABLE items (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   folder TEXT, -- projects: where new chats start, as typed (~/ or a name under ~/Documents)
-  notes_file TEXT -- projects: absolute or ~/ path of a Markdown file shown instead of description
+  notes_file TEXT, -- @deprecated replaced by scratch, whose docs can be pinned as ProjectDoc tiles
+  scratch TEXT -- projects: ~/ path of a folder for plans, notes and agents' temporary files, usually <folder>/temp/<title>
 );
 CREATE INDEX items_list ON items (list, position);
 

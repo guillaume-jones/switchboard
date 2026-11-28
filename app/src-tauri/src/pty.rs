@@ -3,28 +3,39 @@
 use crate::App;
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, mpsc};
 use switchboard_core::Pty;
 use tauri::State;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
+enum Frame {
+    Input(String),
+    Resize(u16, u16),
+}
+
+/// A terminal's connection, written by its own thread: a run that stops reading its input must not block the caller.
+struct Open {
+    pty: Pty,
+    frames: mpsc::Sender<Frame>,
+}
+
 #[derive(Default)]
 pub(crate) struct Ptys {
-    open: Mutex<HashMap<u64, Pty>>,
+    open: Mutex<HashMap<u64, Open>>,
     next: AtomicU64,
 }
 
 impl Ptys {
     /// Closes every terminal, when the window reloads.
     pub(crate) fn close_all(&self) {
-        self.open.lock().unwrap().drain().for_each(|(_, pty)| pty.close());
+        self.open.lock().unwrap().drain().for_each(|(_, open)| open.pty.close());
     }
 
-    fn with(&self, id: u64, f: impl FnOnce(&mut Pty) -> std::io::Result<()>) -> Result<(), String> {
-        let mut open = self.open.lock().unwrap();
-        let pty = open.get_mut(&id).ok_or("this terminal is closed")?;
-        f(pty).map_err(|e| e.to_string())
+    fn send(&self, id: u64, frame: Frame) -> Result<(), String> {
+        let open = self.open.lock().unwrap();
+        let open = open.get(&id).ok_or("this terminal is closed")?;
+        open.frames.send(frame).map_err(|_| "this terminal is closed".into())
     }
 }
 
@@ -40,8 +51,21 @@ pub(crate) fn connect(app: &App, run: &str) -> Result<Pty, String> {
 pub(crate) fn pty_open(app: State<App>, run: String, output: Channel<InvokeResponseBody>) -> Result<u64, String> {
     let pty = connect(&app, &run)?;
     let mut reader = pty.try_clone().map_err(|e| e.to_string())?;
+    let mut writer = pty.try_clone().map_err(|e| e.to_string())?;
+    let (frames, queued) = mpsc::channel();
+    std::thread::spawn(move || {
+        for frame in queued {
+            let written = match frame {
+                Frame::Input(data) => writer.input(data.as_bytes()),
+                Frame::Resize(cols, rows) => writer.resize(cols, rows),
+            };
+            if written.is_err() {
+                break;
+            }
+        }
+    });
     let id = app.ptys.next.fetch_add(1, Ordering::Relaxed);
-    app.ptys.open.lock().unwrap().insert(id, pty);
+    app.ptys.open.lock().unwrap().insert(id, Open { pty, frames });
     std::thread::spawn(move || {
         let mut buf = [0u8; 16 << 10];
         while let Ok(n @ 1..) = reader.read(&mut buf) {
@@ -56,17 +80,17 @@ pub(crate) fn pty_open(app: State<App>, run: String, output: Channel<InvokeRespo
 
 #[tauri::command]
 pub(crate) fn pty_input(app: State<App>, id: u64, data: String) -> Result<(), String> {
-    app.ptys.with(id, |pty| pty.input(data.as_bytes()))
+    app.ptys.send(id, Frame::Input(data))
 }
 
 #[tauri::command]
 pub(crate) fn pty_resize(app: State<App>, id: u64, cols: u16, rows: u16) -> Result<(), String> {
-    app.ptys.with(id, |pty| pty.resize(cols, rows))
+    app.ptys.send(id, Frame::Resize(cols, rows))
 }
 
 #[tauri::command]
 pub(crate) fn pty_close(app: State<App>, id: u64) {
-    if let Some(pty) = app.ptys.open.lock().unwrap().remove(&id) {
-        pty.close();
+    if let Some(open) = app.ptys.open.lock().unwrap().remove(&id) {
+        open.pty.close();
     }
 }

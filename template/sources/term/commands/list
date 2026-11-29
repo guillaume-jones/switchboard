@@ -1,6 +1,9 @@
 #!/bin/zsh
-# term.list: tmux sessions as JSON. Also sets up the tmux server: hooks that push its sessions to term.sync whenever they
+# term.list: tmux sessions as JSON, after recording whether tmux is installed. Also sets up the tmux server: hooks that push its sessions to term.sync whenever they
 # change, mouse mode scrolling one line per wheel step, drag-to-copy that ignores single-cell clicks, and the board's accent blue for the status line.
+installed=$(( $+commands[tmux] ))
+"$SWB" write term.tmux_checked installed=$installed >/dev/null
+(( installed )) || { echo '[]'; exit 0 }
 tmux list-sessions -F '#{session_name}	#{pane_current_path}	#{@chat}	#{session_attached}	#{session_created}' 2>/dev/null |
   jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {name: .[0], cwd: .[1], chat: .[2], attached: (.[3] | tonumber), created: (.[4] | tonumber)})' || exit 1
 tmux has-session 2>/dev/null || exit 0

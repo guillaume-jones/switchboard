@@ -251,5 +251,6 @@ CREATE INDEX search_commands_pending ON search_commands (at) WHERE parsed_at IS 
 CREATE TABLE folder_checks (
   path TEXT PRIMARY KEY, -- as given, e.g. ~/code/app
   found INTEGER NOT NULL,
-  checked_at INTEGER NOT NULL
+  checked_at INTEGER NOT NULL,
+  children TEXT -- JSON array of subfolder names
 );

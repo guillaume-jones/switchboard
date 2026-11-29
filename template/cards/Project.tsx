@@ -6,7 +6,7 @@ import { Icon } from './lib/icons'
 import { ImageView } from './lib/image'
 import { IMAGE, TXT } from './lib/markdown'
 import { Preview } from './lib/preview'
-import { NEW_PROJECT_CHAT, useFolderMissing } from './lib/sessions'
+import { FolderPicker, NEW_PROJECT_CHAT, useFolderMissing } from './lib/sessions'
 import { useMobile } from './lib/theme'
 
 type Item = {
@@ -48,6 +48,12 @@ export default function Project({ project, layout }: CardProps<{ project: number
   const client = useMobile() ? 'mobile' : 'desktop'
   const [error, setError] = useState('')
   const fail = (e: Error) => setError(e.message)
+  const [folder, setFolder] = useState('')
+  useEffect(() => setFolder(item?.folder ?? ''), [item?.folder])
+  const commitFolder = (next: string) => {
+    if (next.trim() !== (item?.folder ?? ''))
+      mutate('workstreams.update', { id: project, field: 'folder', value: next.trim() }).catch(fail)
+  }
   const seeded = useRef(false)
   useEffect(() => {
     if (tiles?.length !== 0 || seeded.current) return
@@ -140,13 +146,18 @@ export default function Project({ project, layout }: CardProps<{ project: number
               else e.currentTarget.value = item.title
             }}
           />
-          <input
-            key={item.folder}
-            defaultValue={item.folder ?? ''}
+          <FolderPicker
+            value={folder}
+            onChange={setFolder}
+            onPick={next => {
+              setFolder(next)
+              commitFolder(next)
+            }}
+            below
+            wrapper=""
             placeholder="No folder"
             aria-label="Project folder"
-            title={folderMissing ? 'No such folder' : 'Folder new chats start in'}
-            aria-invalid={folderMissing}
+            title="Folder new chats start in"
             className="inline-edit ellipsis"
             style={{
               display: 'block',
@@ -159,14 +170,11 @@ export default function Project({ project, layout }: CardProps<{ project: number
               if (e.key === 'Escape') {
                 e.stopPropagation()
                 e.currentTarget.value = item.folder ?? ''
+                setFolder(item.folder ?? '')
                 e.currentTarget.blur()
               }
             }}
-            onBlur={e => {
-              const folder = e.currentTarget.value.trim()
-              if (folder !== (item.folder ?? ''))
-                mutate('workstreams.update', { id: project, field: 'folder', value: folder }).catch(fail)
-            }}
+            onBlur={e => commitFolder(e.currentTarget.value)}
           />
         </div>
         <Actions

@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -383,16 +384,135 @@ export function useArchive(client: string) {
   }
 }
 
-/** Whether `path` names no existing folder, checked by `sessions.check-folder` once typing pauses. */
-export function useFolderMissing(path: string) {
+/** `path`'s existence and subfolders, checked by `sessions.check-folder` once typing pauses. */
+function useFolderCheck(path: string) {
   const folder = path.trim()
   useEffect(() => {
     if (!folder) return
     const timer = setTimeout(() => run('sessions.check-folder', { path: folder }).catch(console.error), 300)
     return () => clearTimeout(timer)
   }, [folder])
-  const check = useQuery<{ found: number }>('sessions_folder_checks', { path: folder })?.[0]
-  return !!folder && check?.found === 0
+  return useQuery<{ found: number; children: string | null }>('sessions_folder_checks', { path: folder })?.[0]
+}
+
+export function useFolderMissing(path: string) {
+  const check = useFolderCheck(path)
+  return !!path.trim() && check?.found === 0
+}
+
+export const tilde = (path: string) => path.replace(/^\/(Users|home)\/[^/]+/, '~')
+export const short = (path: string) => tilde(path).replace(/^~\/Documents\//, '')
+
+/**
+ * A folder field (a bare name is under ~/Documents): on focus, lists recently used folders matching what is typed since,
+ * then the subfolders of the typed folder. Tab completes into the highlighted folder.
+ */
+export function FolderPicker({
+  value,
+  onChange,
+  onPick = onChange,
+  below,
+  wrapper = 'folder-picker',
+  onKeyDown,
+  onBlur,
+  ...input
+}: {
+  value: string
+  onChange: (cwd: string) => void
+  onPick?: (cwd: string) => void
+  below?: boolean
+  wrapper?: string
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const folders = useQuery<{ cwd: string }>('sessions.folders', { limit: 50 }) ?? []
+  const [filter, setFilter] = useState<string>()
+  const [active, setActive] = useState(0)
+  const needle = filter ?? ''
+  const dir = needle.slice(0, needle.lastIndexOf('/') + 1)
+  const base = needle.slice(dir.length).toLowerCase()
+  const children: string[] = JSON.parse(
+    useFolderCheck(filter === undefined ? '' : dir || '~/Documents/')?.children ?? '[]',
+  )
+  const recent = folders
+    .map(f => (/^[~/]/.test(needle) ? tilde(f.cwd) : short(f.cwd)))
+    .filter(f => f.toLowerCase().includes(needle.trim().toLowerCase()))
+  const full = (path: string) => (/^[~/]/.test(path) ? path : `~/Documents/${path}`)
+  const used = new Set(recent.map(full))
+  const nested = children
+    .filter(name => name.toLowerCase().startsWith(base) && (base.startsWith('.') || !name.startsWith('.')))
+    .map(name => dir + name)
+    .filter(path => !used.has(full(path)))
+  const matches = [...recent, ...nested]
+  const open = filter !== undefined && matches.length > 0
+  const missing = useFolderMissing(value)
+  const highlighted = matches[Math.min(active, matches.length - 1)]
+  const pick = (cwd: string) => {
+    onPick(cwd)
+    setFilter(undefined)
+  }
+  const type = (text: string) => {
+    onChange(text)
+    setFilter(text)
+    setActive(0)
+  }
+
+  return (
+    <div className={wrapper} style={{ position: 'relative' }}>
+      <input
+        {...input}
+        value={value}
+        onFocus={e => {
+          e.currentTarget.select()
+          setFilter('')
+          setActive(0)
+        }}
+        onBlur={e => {
+          setFilter(undefined)
+          onBlur?.(e)
+        }}
+        onChange={e => type(e.target.value)}
+        onKeyDown={e => {
+          if (open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault()
+            setActive(i => (i + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+          } else if (open && e.key === 'Tab' && !e.shiftKey) {
+            e.preventDefault()
+            type(`${highlighted}/`)
+          } else if (open && e.key === 'Enter') {
+            e.preventDefault()
+            pick(highlighted)
+          } else if (open && e.key === 'Escape') {
+            e.stopPropagation()
+            setFilter(undefined)
+          } else onKeyDown?.(e)
+        }}
+        aria-invalid={missing}
+        title={missing ? 'No such folder' : input.title}
+        role="combobox"
+        aria-expanded={open}
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+      />
+      {open && (
+        <div className={below ? 'folder-list below' : 'folder-list'} role="listbox">
+          {matches.map((cwd, i) => (
+            <button
+              key={cwd}
+              role="option"
+              aria-selected={i === active}
+              title={cwd}
+              onMouseDown={e => e.preventDefault()}
+              onMouseEnter={() => setActive(i)}
+              onClick={() => pick(cwd)}
+            >
+              {cwd}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export type Attachment = { id: string; name: string }

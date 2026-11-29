@@ -1,1 +1,1 @@
-SELECT c.path, c.found FROM sessions.folder_checks c
+SELECT c.path, c.found, c.children FROM sessions.folder_checks c

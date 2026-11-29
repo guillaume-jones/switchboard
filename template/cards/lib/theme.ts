@@ -443,6 +443,7 @@ button.health .dot { width: .5em; height: .5em; }
 .folder-list a { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 8px; color: inherit; text-decoration: none; white-space: nowrap; }
 .folder-list a:hover { background: color-mix(in srgb, var(--raised) 85%, #fff); }
 .folder-list.menu { bottom: auto; left: auto; top: calc(100% + 4px); transform-origin: top; animation-name: folder-list-down; width: max-content; max-height: 70dvh; }
+.folder-list.below { bottom: auto; top: calc(100% + 4px); transform-origin: top; animation-name: folder-list-down; }
 .folder-list button[aria-selected=true] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .heading { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .empty { padding: 20px 12px; text-align: center; color: var(--muted); }

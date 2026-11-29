@@ -7,6 +7,7 @@ import {
   Composer,
   containsMessage,
   draftKey,
+  FolderPicker,
   DecisionPanel,
   hostName,
   interruptible,
@@ -17,11 +18,12 @@ import {
   outboxText,
   QUEUE_BUTTON,
   QueuedMessage,
+  short,
   Spinner,
+  tilde,
   TONES,
   useArchive,
   useDraft,
-  useFolderMissing,
   useOutbox,
   usePending,
   setPending,
@@ -343,8 +345,6 @@ const linkLine = (l: ChatLink): string =>
       : `- ${l.label ?? l.kind}: ${l.ref}`
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
-const tilde = (path: string) => path.replace(/^\/(Users|home)\/[^/]+/, '~')
-const short = (path: string) => tilde(path).replace(/^~\/Documents\//, '')
 
 /**
  * A blank chat: its first message starts a session (`sessions.start`) in the folder above the box (by default the most
@@ -453,7 +453,7 @@ function NewChat({ project }: { project?: number }) {
     const full = links.length ? `## Links\n${links.map(linkLine).join('\n')}\n\n${prompt}` : prompt
     run('sessions.start', {
       ...withAttachments('prompt', full, files),
-      cwd: cwd.trim(),
+      cwd: cwd.trim() || '~/Documents',
       model: MODELS[model] ?? MODELS.opus,
       origin: 'me',
     }).then(setRunId, (e: Error) => setError(e.message))
@@ -556,13 +556,18 @@ function NewChat({ project }: { project?: number }) {
         )}
         <div className="chat-options">
           <ModelSelect value={model || 'opus'} onChange={setModel} />
-          <FolderPicker value={cwd} onChange={next => setPinned(next || ' ')} />
+          <FolderPicker
+            value={cwd}
+            onChange={next => setPinned(next || ' ')}
+            placeholder="~/Documents"
+            aria-label="Folder"
+          />
         </div>
         <div className="composer-row">
           <MessageBox
             draft={`${scope}prompt`}
             files={`${scope}files`}
-            placeholder={cwd.trim() ? 'Ask Claude' : 'Ask Claude to change this app'}
+            placeholder="Ask Claude"
             onSend={start}
             onError={setError}
             button={runId && !queued ? <Spinner /> : undefined}
@@ -574,80 +579,6 @@ function NewChat({ project }: { project?: number }) {
           />
         </div>
       </div>
-    </div>
-  )
-}
-
-/** The new chat's folder: on focus, lists recently used folders, filtered by what is typed since. */
-function FolderPicker({ value, onChange }: { value: string; onChange: (cwd: string) => void }) {
-  const folders = useQuery<{ cwd: string }>('sessions.folders', { limit: 50 }) ?? []
-  const [filter, setFilter] = useState<string>()
-  const [active, setActive] = useState(0)
-  const needle = filter?.trim().toLowerCase() ?? ''
-  const matches = folders.map(f => short(f.cwd)).filter(f => f.toLowerCase().includes(needle))
-  const open = filter !== undefined && matches.length > 0
-  const missing = useFolderMissing(value)
-  const pick = (cwd: string) => {
-    onChange(cwd)
-    setFilter(undefined)
-  }
-
-  return (
-    <div className="folder-picker">
-      <input
-        value={value}
-        onFocus={e => {
-          e.currentTarget.select()
-          setFilter('')
-          setActive(0)
-        }}
-        onBlur={() => setFilter(undefined)}
-        onChange={e => {
-          onChange(e.target.value)
-          setFilter(e.target.value)
-          setActive(0)
-        }}
-        onKeyDown={e => {
-          if (!open) return
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            setActive(i => (i + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
-          } else if (e.key === 'Enter') {
-            e.preventDefault()
-            pick(matches[Math.min(active, matches.length - 1)])
-          } else if (e.key === 'Escape') {
-            e.stopPropagation()
-            setFilter(undefined)
-          }
-        }}
-        placeholder="Folder (empty: this app)"
-        aria-label="Folder"
-        aria-invalid={missing}
-        title={missing ? 'No such folder' : undefined}
-        role="combobox"
-        aria-expanded={open}
-        autoComplete="off"
-        autoCorrect="off"
-        autoCapitalize="off"
-        spellCheck={false}
-      />
-      {open && (
-        <div className="folder-list" role="listbox">
-          {matches.map((cwd, i) => (
-            <button
-              key={cwd}
-              role="option"
-              aria-selected={i === active}
-              title={cwd}
-              onMouseDown={e => e.preventDefault()}
-              onMouseEnter={() => setActive(i)}
-              onClick={() => pick(cwd)}
-            >
-              {cwd}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   )
 }

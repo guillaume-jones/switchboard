@@ -51,6 +51,7 @@ const KEYS: [string, string | ((term: XTerm) => string)][] = [
  */
 export default function Terminal({ name, slot }: CardProps<{ name: string }>) {
   const live = useQuery('term_items', { name })
+  const tmuxMissing = useQuery<{ installed: number }>('term_tmux')?.[0]?.installed === 0
   const mobile = useMobile()
   const box = useRef<HTMLDivElement>(null)
   const screen = useRef<HTMLDivElement>(null)
@@ -247,6 +248,12 @@ export default function Terminal({ name, slot }: CardProps<{ name: string }>) {
   }, [running, name, slot])
 
   if (!live) return null
+  if (!running && tmuxMissing)
+    return (
+      <div className="empty">
+        <p>Terminals need tmux to be installed.</p>
+      </div>
+    )
   if (!running)
     return (
       <div className="empty">

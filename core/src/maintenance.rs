@@ -54,7 +54,10 @@ pub fn init(home: &Path, template: Template, force: bool) -> Result<()> {
             fs::create_dir_all(&staging)?;
             TEMPLATE.extract(&staging)?;
             for (_, source) in sorted_entries(&staging.join("sources")) {
-                for (_, command) in sorted_entries(&source.join("commands")) {
+                let scripts = sorted_entries(&source.join("files"))
+                    .into_iter()
+                    .filter(|(_, file)| fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"#!")));
+                for (_, command) in sorted_entries(&source.join("commands")).into_iter().chain(scripts) {
                     fs::set_permissions(command, fs::Permissions::from_mode(0o755))?;
                 }
             }

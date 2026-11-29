@@ -6,3 +6,8 @@ CREATE TABLE sessions (
   attached INTEGER NOT NULL,
   created INTEGER NOT NULL
 );
+
+CREATE TABLE tmux (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  installed INTEGER NOT NULL
+);

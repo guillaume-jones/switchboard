@@ -211,6 +211,8 @@ function Peek({ chip }: { chip: HTMLElement }) {
     </div>
   )
 }
+/** Chat-board session for a project's own new chat, `new:<project>`, whose draft is kept per project. */
+export const NEW_PROJECT_CHAT = 'new:'
 export const WAITING = ['needs_permission', 'needs_input']
 export const TONES: Record<string, string> = {
   working: 'info',
@@ -342,7 +344,6 @@ function save(key: string) {
     () => undefined,
   )
 }
-window.addEventListener('pagehide', () => edits.forEach((edit, key) => edit.timer && save(key)))
 
 export function setDraft(key: string, next: string | ((current: string) => string)) {
   const text = typeof next === 'function' ? next(readDraft(key)) : next
@@ -362,6 +363,11 @@ export function useDraft(key: string) {
     stored.set(key, value)
     settle(key, true)
   }, [key, value])
+  useEffect(() => {
+    const flush = () => edits.forEach((edit, key) => edit.timer && save(key))
+    window.addEventListener('pagehide', flush)
+    return () => window.removeEventListener('pagehide', flush)
+  }, [])
   const edit = useSyncExternalStore(subscribeToEdits, () => edits.get(key)?.text)
   return [edit ?? value ?? '', (next: string | ((current: string) => string)) => setDraft(key, next)] as const
 }
@@ -375,6 +381,18 @@ export function useArchive(client: string) {
     const away = open ? mutate('ui.open_chat', { client, session: next?.id ?? '' }) : Promise.resolve(0)
     return away.then(() => mutate('sessions.hide', { id }))
   }
+}
+
+/** Whether `path` names no existing folder, checked by `sessions.check-folder` once typing pauses. */
+export function useFolderMissing(path: string) {
+  const folder = path.trim()
+  useEffect(() => {
+    if (!folder) return
+    const timer = setTimeout(() => run('sessions.check-folder', { path: folder }).catch(console.error), 300)
+    return () => clearTimeout(timer)
+  }, [folder])
+  const check = useQuery<{ found: number }>('sessions_folder_checks', { path: folder })?.[0]
+  return !!folder && check?.found === 0
 }
 
 export type Attachment = { id: string; name: string }
@@ -660,6 +678,7 @@ export function MessageBox({
     let at = 0
     let inserted = ''
     let replaced = ''
+    const top = box.current?.scrollTop ?? 0
     setText(current => {
       const el = box.current?.value === current ? box.current : null
       const [from, to] = el ? [el.selectionStart, el.selectionEnd] : [current.length, current.length]
@@ -673,7 +692,10 @@ export function MessageBox({
     requestAnimationFrame(() => {
       const el = box.current
       // Selecting in an unfocused box would open the phone's keyboard.
-      if (el && end !== undefined && (!mobile || document.activeElement === el)) el.setSelectionRange(end, end)
+      if (!el || end === undefined) return
+      // WebKit scrolls the box back to the top when its value is replaced.
+      el.scrollTop = end === el.value.length ? el.scrollHeight : top
+      if (!mobile || document.activeElement === el) el.setSelectionRange(end, end)
     })
     // Left alone if it was edited since.
     return () =>

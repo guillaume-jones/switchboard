@@ -4,17 +4,22 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react'
 import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
-import { TONES, useArchive, useDraft, type Session } from './lib/sessions'
+import { NEW_PROJECT_CHAT, TONES, useArchive, useDraft, type Session } from './lib/sessions'
 import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from './lib/icons'
 
 type Board = { id: string; title: string; component: string; props: string; current: number }
 type ProjectItem = { id: number; title: string; done: number; folder: string | null; created_at: number }
 type Terminal = { name: string; cwd: string | null; chat: string | null }
+type SessionLink = { project: number; ref: string; item: number }
+type ChatDrag = { title: string; from?: number; target?: number; x: number; y: number }
+type SectionDrag = { title: string; key: string; target?: string; after?: boolean; x: number; y: number }
+type Section = { key: string; title: string; header: ReactNode; items: ReactNode }
 
 /** Shown until the first board is added with `ui.add_board`. */
 const IMPLICIT_MAIN: Board = { id: 'main', title: 'Main', component: 'Grid', props: '{"grid":"main"}', current: 1 }
@@ -22,11 +27,12 @@ const SESSIONS = 50
 const ARCHIVED = 100
 /** How far from the left edge of a phone a swipe opens the drawer, in px. */
 const EDGE = 28
+const SESSION = 'sessions:'
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
 /**
  * The app shell: a sidebar of dashboards (every board but `Transcript` ones; all but `main` can be closed) and chats
- * (a new chat, recent sessions, then archived ones), both filtered by a search box, with Health at its foot, next to
+ * (grouped by open project and ungrouped, in sections reordered by dragging their headers; done projects, archived and agent chats collapsed), both filtered by a search box, with Health at its foot, next to
  * the current board. Each `client` (`desktop`,
  * `mobile`) has its own current board and one chat board, `chat-<client>`, that `ui.open_chat` points at a session or
  * at a new chat. On `mobile` the sidebar is a drawer that follows a swipe from
@@ -218,14 +224,18 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
   const matches = (...texts: (string | null)[]) => !needle || texts.some(text => text?.toLowerCase().includes(needle))
   const archivedShown = showArchived || !!needle
   const agentsShown = showAgents || !!needle
+  const archivedQueried = useRef(false)
+  const agentsQueried = useRef(false)
+  archivedQueried.current ||= archivedShown
+  agentsQueried.current ||= agentsShown
   const sessions = (useQuery<Session>('sessions.recent', { limit: SESSIONS, hidden: 0, agent: 0 }) ?? []).filter(s =>
     matches(s.title, s.cwd),
   )
   const archived = (
-    useQuery<Session>('sessions.recent', { limit: archivedShown ? ARCHIVED : 0, hidden: 1, agent: 0 }) ?? []
+    useQuery<Session>('sessions.recent', { limit: archivedQueried.current ? ARCHIVED : 0, hidden: 1, agent: 0 }) ?? []
   ).filter(s => matches(s.title, s.cwd))
   const agentChats = (
-    useQuery<Session>('sessions.recent', { limit: agentsShown ? ARCHIVED : 0, hidden: 1, agent: 1 }) ?? []
+    useQuery<Session>('sessions.recent', { limit: agentsQueried.current ? ARCHIVED : 0, hidden: 1, agent: 1 }) ?? []
   ).filter(s => matches(s.title, s.cwd))
   const dashboards = boards.filter(board => matches(board.title))
   const [showDoneProjects, setShowDoneProjects] = useState(false)
@@ -236,6 +246,114 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
   const openProjects = projects.filter(p => !p.done)
   const doneProjects = projects.filter(p => p.done)
   const doneShown = showDoneProjects || !!needle
+  const sessionLinks = useQuery<SessionLink>('workstreams_project_links', { kind: 'session' }) ?? []
+  const projectChats = (project: number) =>
+    sessions.filter(s => sessionLinks.some(l => l.project === project && l.ref === SESSION + s.id))
+  const nestedIds = new Set(openProjects.flatMap(p => projectChats(p.id)).map(s => s.id))
+  const ungrouped = sessions.filter(s => !nestedIds.has(s.id))
+  const [chatDrag, setChatDrag] = useState<ChatDrag | null>(null)
+  const dragged = useRef(false)
+  const [sectionDrag, setSectionDrag] = useState<SectionDrag | null>(null)
+  const [sectionOrderDraft, setSectionOrder] = useDraft('sidebar-sections')
+  const sectionOrder: string[] = sectionOrderDraft ? JSON.parse(sectionOrderDraft) : []
+  const followPointer = (
+    e: ReactPointerEvent<HTMLElement>,
+    move: (ev: PointerEvent) => void,
+    end: () => void,
+    drop: () => void,
+  ) => {
+    if (e.pointerType !== 'mouse' || e.button !== 0) return
+    const { clientX: startX, clientY: startY } = e
+    let moving = false
+    const onMove = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return
+      if (!moving) {
+        document.documentElement.toggleAttribute('data-dragging', true)
+        window.getSelection()?.removeAllRanges()
+      }
+      moving = true
+      move(ev)
+    }
+    const stop = (ev: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      document.documentElement.removeAttribute('data-dragging')
+      end()
+      if (!moving || ev.type === 'pointercancel') return
+      dragged.current = true
+      setTimeout(() => (dragged.current = false))
+      drop()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+  const startChatDrag = (e: ReactPointerEvent<HTMLElement>, session: Session, from?: number) => {
+    let drag: ChatDrag | null = null
+    followPointer(
+      e,
+      ev => {
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-project]')
+        drag = {
+          title: session.title,
+          from,
+          target: hit ? Number(hit.dataset.project) : undefined,
+          x: ev.clientX,
+          y: ev.clientY,
+        }
+        setChatDrag(drag)
+      },
+      () => setChatDrag(null),
+      () => {
+        if (!drag || drag.target === from) return
+        const ref = SESSION + session.id
+        const writes = [
+          ...sessionLinks
+            .filter(l => l.project === from && l.ref === ref)
+            .map(l => mutate('workstreams.link_remove', { item: l.item, ref })),
+          ...(drag.target === undefined
+            ? []
+            : [mutate('workstreams.link_add', { item: drag.target, ref, kind: 'session', label: '' })]),
+        ]
+        Promise.all(writes).catch(console.error)
+      },
+    )
+  }
+  const startSectionDrag = (e: ReactPointerEvent<HTMLElement>, section: Section) => {
+    if (needle) return
+    let drag: SectionDrag | null = null
+    followPointer(
+      e,
+      ev => {
+        const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('[data-section]')
+        const rect = hit?.getBoundingClientRect()
+        drag = {
+          title: section.title,
+          key: section.key,
+          target: hit ? hit.dataset.section : drag?.target,
+          after: rect ? ev.clientY > rect.top + rect.height / 2 : drag?.after,
+          x: ev.clientX,
+          y: ev.clientY,
+        }
+        setSectionDrag(drag)
+      },
+      () => setSectionDrag(null),
+      () => {
+        if (!drag?.target || drag.target === section.key) return
+        const keys = orderedSections.map(s => s.key).filter(key => key !== section.key)
+        keys.splice(keys.indexOf(drag.target) + (drag.after ? 1 : 0), 0, section.key)
+        setSectionOrder(JSON.stringify(keys))
+      },
+    )
+  }
+  const dragHint =
+    chatDrag &&
+    (chatDrag.target === chatDrag.from
+      ? undefined
+      : chatDrag.target !== undefined
+        ? `Add to ${projects.find(p => p.id === chatDrag.target)?.title ?? 'project'}`
+        : 'Remove from project')
   const pick = (write: string, args: Record<string, string | number>) => {
     mutate(write, args).catch(console.error)
     onPick()
@@ -248,7 +366,39 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
     run('term.open', { name, cwd, chat }).catch(console.error)
     pick('ui.open_terminal', { client, name })
   }
-  const sessionItem = (session: Session, isArchived: boolean) => {
+  const projectHeader = (p: ProjectItem, onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void) => (
+    <NavItem
+      key={p.id}
+      current={current === `project:${p.id}`}
+      project={p.id}
+      dropTarget={!!chatDrag && chatDrag.target === p.id && chatDrag.from !== p.id}
+      group
+      onPointerDown={onPointerDown}
+      onClick={() => !dragged.current && pick('ui.open_project', { client, project: p.id })}
+      title={p.folder ? `${p.title}\n${p.folder}` : p.title}
+      action={
+        !p.done && (
+          <button
+            title={`New chat in ${p.title}`}
+            aria-label={`New chat in ${p.title}`}
+            className="ghost icon small hover-action"
+            aria-pressed={chat === NEW_PROJECT_CHAT + p.id}
+            onClick={() => openChat(NEW_PROJECT_CHAT + p.id)}
+          >
+            <PlusIcon />
+          </button>
+        )
+      }
+    >
+      <span className="nav-icon">
+        <Icon name="briefcase" size={12} />
+      </span>
+      <span className="label" style={p.done ? { opacity: 0.6, textDecoration: 'line-through' } : undefined}>
+        {p.title}
+      </span>
+    </NavItem>
+  )
+  const sessionItem = (session: Session, isArchived: boolean, project?: number) => {
     const finished = new Date(session.updated.replace(' ', 'T'))
     const finishedLabel = ['working', 'waiting'].includes(session.status)
       ? ''
@@ -259,7 +409,10 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
       <NavItem
         key={session.id}
         current={chat === session.id}
-        onClick={() => openChat(session.id)}
+        project={project}
+        nested={project !== undefined}
+        onPointerDown={e => startChatDrag(e, session, project)}
+        onClick={() => !dragged.current && openChat(session.id)}
         title={`${session.title}\n${session.status.replace('_', ' ')} · ${session.cwd ?? 'No folder'} · ${session.updated}`}
         action={
           <button
@@ -295,6 +448,47 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
       </NavItem>
     )
   }
+
+  const sections = [
+    ...openProjects.map(p => {
+      const section: Section = {
+        key: `project:${p.id}`,
+        title: p.title,
+        header: projectHeader(p, e => startSectionDrag(e, section)),
+        items: projectChats(p.id).map(session => sessionItem(session, false, p.id)),
+      }
+      return section
+    }),
+    {
+      key: 'ungrouped',
+      title: 'Ungrouped',
+      header: (
+        <div
+          className="nav-group"
+          onPointerDown={e => startSectionDrag(e, sections[sections.length - 1])}
+          data-drop-target={chatDrag && chatDrag.from !== undefined && chatDrag.target === undefined ? '' : undefined}
+        >
+          <span className="nav-icon">
+            <Icon name="inbox" size={12} />
+          </span>
+          <span className="label">Ungrouped</span>
+          <button
+            title="New chat"
+            aria-label="New chat"
+            className="ghost icon small"
+            aria-pressed={chat === ''}
+            onClick={() => openChat('')}
+          >
+            <PlusIcon />
+          </button>
+        </div>
+      ),
+      items: ungrouped.map(session => sessionItem(session, false)),
+    },
+  ]
+  const orderedSections = [...sections].sort((a, b) => sectionOrder.indexOf(a.key) - sectionOrder.indexOf(b.key))
+  const ghost = chatDrag ?? sectionDrag
+  const ghostHint = chatDrag ? dragHint : undefined
 
   return (
     <nav className="sidebar" ref={panel} style={style}>
@@ -348,14 +542,14 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
         </div>
         <div className="sidebar-section">
           <div className="heading">
-            Projects
+            Chats
             <button
               title="New project"
               aria-label="New project"
               className="ghost icon small"
               onClick={() => setNaming(true)}
             >
-              <PlusIcon />
+              <Icon name="briefcase" size={12} />
             </button>
           </div>
           {naming && (
@@ -381,77 +575,63 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
               />
             </form>
           )}
-          {needle && projects.length === 0 && <span className="sub nav-note">No matches</span>}
-          {[...openProjects, ...(doneShown ? doneProjects : [])].map(p => (
-            <NavItem
-              key={p.id}
-              current={current === `project:${p.id}`}
-              onClick={() => pick('ui.open_project', { client, project: p.id })}
-              title={p.folder ? `${p.title}\n${p.folder}` : p.title}
-            >
-              <span className="nav-icon">
-                <Icon name="briefcase" size={12} />
-              </span>
-              <span className="label" style={p.done ? { opacity: 0.6, textDecoration: 'line-through' } : undefined}>
-                {p.title}
-                {p.folder && <span className="sub">{p.folder.split('/').pop()}</span>}
-              </span>
-            </NavItem>
-          ))}
-          {doneProjects.length > 0 && !needle && (
-            <NavItem current={false} onClick={() => setShowDoneProjects(!showDoneProjects)} title="Done projects">
-              <span className="nav-icon">
-                <ChevronIcon open={doneShown} />
-              </span>
-              <span className="label" style={{ opacity: 0.6 }}>
-                Done
-              </span>
-            </NavItem>
+          {needle && sessions.length === 0 && openProjects.length === 0 && (
+            <span className="sub nav-note">No matches</span>
+          )}
+          {orderedSections.map(
+            section =>
+              (section.header || section.items.length > 0) && (
+                <div
+                  key={section.key}
+                  className="nav-section"
+                  data-section={section.key}
+                  data-drop={
+                    sectionDrag?.target === section.key && sectionDrag.key !== section.key
+                      ? sectionDrag.after
+                        ? 'after'
+                        : 'before'
+                      : undefined
+                  }
+                >
+                  {section.header}
+                  {section.items}
+                </div>
+              ),
           )}
         </div>
-        <div className="sidebar-section">
-          <div className="heading">
-            Chats
-            <button
-              title="New chat"
-              aria-label="New chat"
-              className="ghost icon small"
-              aria-pressed={chat === ''}
-              onClick={() => openChat('')}
-            >
-              <PlusIcon />
-            </button>
-          </div>
-          {needle && sessions.length === 0 && <span className="sub nav-note">No matches</span>}
-          {sessions.map(session => sessionItem(session, false))}
-          <NavItem current={false} onClick={() => setShowArchived(!showArchived)} title="Archived chats">
-            <span className="nav-icon">
-              <ChevronIcon open={archivedShown} />
-            </span>
-            <span className="label" style={{ opacity: 0.6 }}>
-              Archived
-            </span>
-          </NavItem>
-          {archivedShown && archived.length === 0 && (
-            <span className="sub nav-note">{needle ? 'No matches' : 'No archived chats'}</span>
-          )}
-          {archivedShown && archived.map(session => sessionItem(session, true))}
-          <NavItem
-            current={false}
-            onClick={() => setShowAgents(!showAgents)}
-            title="Archived chats started by agents and automations"
+        <div className="sidebar-section sidebar-divider">
+          <Fold
+            label="Archived"
+            title="Archived chats"
+            open={archivedShown}
+            onToggle={() => setShowArchived(!showArchived)}
           >
-            <span className="nav-icon">
-              <ChevronIcon open={agentsShown} />
-            </span>
-            <span className="label" style={{ opacity: 0.6 }}>
-              Agents
-            </span>
-          </NavItem>
-          {agentsShown && agentChats.length === 0 && (
-            <span className="sub nav-note">{needle ? 'No matches' : 'No agent chats'}</span>
+            {archived.length === 0 && (
+              <span className="sub nav-note">{needle ? 'No matches' : 'No archived chats'}</span>
+            )}
+            {archived.map(session => sessionItem(session, true))}
+          </Fold>
+          <Fold
+            label="Agents"
+            title="Archived chats started by agents and automations"
+            open={agentsShown}
+            onToggle={() => setShowAgents(!showAgents)}
+          >
+            {agentChats.length === 0 && (
+              <span className="sub nav-note">{needle ? 'No matches' : 'No agent chats'}</span>
+            )}
+            {agentChats.map(session => sessionItem(session, true))}
+          </Fold>
+          {doneProjects.length > 0 && (
+            <Fold
+              label="Done projects"
+              title="Done projects"
+              open={doneShown}
+              onToggle={() => setShowDoneProjects(!showDoneProjects)}
+            >
+              {doneProjects.map(p => projectHeader(p))}
+            </Fold>
           )}
-          {agentsShown && agentChats.map(session => sessionItem(session, true))}
         </div>
         <div className="sidebar-section">
           <div className="heading">
@@ -505,6 +685,12 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
       <div className="sidebar-footer">
         <CardSlot component="Health" id="health" />
       </div>
+      {ghost && (
+        <div className="chat-drag" style={{ left: ghost.x + 12, top: ghost.y + 8 }}>
+          {ghost.title}
+          {ghostHint && <span className="sub">{ghostHint}</span>}
+        </div>
+      )}
     </nav>
   )
 }
@@ -515,17 +701,36 @@ type NavItemProps = {
   title: string
   action?: ReactNode
   children: ReactNode
+  project?: number
+  nested?: boolean
+  group?: boolean
+  dropTarget?: boolean
+  onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void
 }
 
 /** A row that acts as a button; `action` is a button of its own whose clicks don't reach the row. */
-function NavItem({ current, onClick, title, action, children }: NavItemProps) {
+function NavItem({
+  current,
+  onClick,
+  title,
+  action,
+  children,
+  project,
+  nested,
+  group,
+  dropTarget,
+  onPointerDown,
+}: NavItemProps) {
   const onKeyDown = (e: KeyboardEvent) => e.target === e.currentTarget && e.key === 'Enter' && onClick()
   return (
     <div
       role="button"
       tabIndex={0}
-      className="nav-item"
+      className={['nav-item', nested && 'nested', group && 'group'].filter(Boolean).join(' ')}
+      data-project={project}
       aria-current={current ? 'page' : undefined}
+      data-drop-target={dropTarget ? '' : undefined}
+      onPointerDown={onPointerDown}
       title={title}
       onClick={onClick}
       onKeyDown={onKeyDown}
@@ -533,6 +738,26 @@ function NavItem({ current, onClick, title, action, children }: NavItemProps) {
       {children}
       {action && <span onClick={e => e.stopPropagation()}>{action}</span>}
     </div>
+  )
+}
+
+type FoldProps = { label: string; title: string; open: boolean; onToggle: () => void; children: ReactNode }
+
+function Fold({ label, title, open, onToggle, children }: FoldProps) {
+  return (
+    <>
+      <NavItem current={false} onClick={onToggle} title={title}>
+        <span className="nav-icon">
+          <ChevronIcon open={open} />
+        </span>
+        <span className="label fold-label" data-open={open ? '' : undefined}>
+          {label}
+        </span>
+      </NavItem>
+      <div className="collapse" data-open={open ? '' : undefined}>
+        <div className="nav-list">{children}</div>
+      </div>
+    </>
   )
 }
 

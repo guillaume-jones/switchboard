@@ -1,0 +1,5 @@
+#!/bin/zsh
+# docs.delete {path}: moves the file or folder `path` to the Trash.
+path_=${SWB_ARG_PATH/#\~/$HOME}
+[[ -e $path_ || -L $path_ ]] || { print -u2 "no such path: $SWB_ARG_PATH"; exit 1 }
+if [[ $OSTYPE == darwin* ]]; then /usr/bin/trash $path_; else gio trash $path_; fi

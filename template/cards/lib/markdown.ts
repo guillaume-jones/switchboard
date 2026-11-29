@@ -4,13 +4,20 @@ import { OCTICONS, type Octicon } from './octicons'
 
 const escape = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const linkable = (href: string) => /^(https?:|mailto:)/i.test(href)
+const slug = (html: string) =>
+  html
+    .replace(/<[^>]+>|&[^;]+;/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-')
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i
-export const DOC = /\.(md|markdown|html?|txt)$/i
-export const HTML = /\.html?$/i
+export const DOC = /\.(md|markdown|txt)$/i
 export const TXT = /\.txt$/i
-const localFile = (href: string) => /^(~?\/|\.\.?\/)/.test(href) && (IMAGE.test(href) || DOC.test(href))
+export const localFile = (href: string) =>
+  !/^([a-z][a-z0-9+.-]*:|[#?])/i.test(href) && (IMAGE.test(href) || DOC.test(href))
 /**
- * A chip for a local file: an image, Markdown, HTML or .txt file's opens in the chat's preview, see `copyCode`, and an image's
+ * A chip for a local file: an image, Markdown or .txt file's opens in the chat's preview, see `copyCode`, and an image's
  * also shows it when hovered (tapped on phones outside a chat), see `ImagePeek`.
  */
 export const fileChip = (path: string, label = escape(path.split('/').pop()!)) =>
@@ -34,7 +41,8 @@ const marked = new Marked({
     image: ({ href, text }) => (localFile(href) ? fileChip(href, text ? escape(text) : undefined) : escape(text)),
     heading(token) {
       const { tokens, depth, section } = token as Tokens.Heading & { section: string }
-      return `<h${depth} data-section="${section}">${this.parser.parseInline(tokens)}${SECTION_ACTIONS}</h${depth}>\n`
+      const inline = this.parser.parseInline(tokens)
+      return `<h${depth} data-section="${section}" data-heading="${escape(slug(inline))}">${inline}${SECTION_ACTIONS}</h${depth}>\n`
     },
     paragraph(token) {
       const { tokens, section } = token as Tokens.Paragraph & { section?: string }
@@ -44,7 +52,10 @@ const marked = new Marked({
     },
     link({ href, tokens }) {
       const label = this.parser.parseInline(tokens)
-      if (localFile(href)) return fileChip(href, label)
+      const file = href.replace(/[?#].*/, '')
+      if (localFile(file)) return fileChip(file, label)
+      if (href.startsWith('#'))
+        return `<a href="${escape(href)}" data-anchor="${escape(href.slice(1).toLowerCase())}">${label}</a>`
       return linkable(href) ? `<a href="${escape(href)}" target="_blank" rel="noreferrer">${label}</a>` : label
     },
   },
@@ -148,9 +159,9 @@ export const renderMarkdown = (text: string, cache = true) => {
   return html
 }
 
-/** `path` with a leading `./` or `../` resolved against the folder `base`, if given. */
+/** A relative `path` resolved against the folder `base`, if given. */
 export const resolvePath = (path: string, base?: string) => {
-  if (!base || !/^\.\.?\//.test(path)) return path
+  if (!base || /^[~/]/.test(path)) return path
   const parts = base.replace(/\/$/, '').split('/')
   for (const part of path.split('/'))
     if (part === '..') parts.pop()
@@ -186,7 +197,7 @@ export const quote = (text: string, ref?: string) =>
 export const sendQuote = (from: Element, text: string) =>
   !from.dispatchEvent(new CustomEvent('quote', { bubbles: true, cancelable: true, detail: text }))
 
-/** Asks the chat around `from` to show the Markdown, HTML, .txt or image file `path` in its preview; false if none did. */
+/** Asks the chat around `from` to show the Markdown, .txt or image file `path` in its preview; false if none did. */
 export const sendOpenDoc = (from: Element, path: string) =>
   !from.dispatchEvent(new CustomEvent('open-doc', { bubbles: true, cancelable: true, detail: path }))
 
@@ -201,16 +212,25 @@ export const clickedCode = (target: EventTarget, selector: string) =>
   (target as Element).closest(selector)?.closest('.code-block')!.querySelector('pre')!.textContent ?? undefined
 
 /**
- * Click handler for markdown rendered from `source`: opens a clicked local path (a Markdown, HTML, .txt or image file in the chat's preview),
+ * Click handler for markdown rendered from `source`: scrolls to the heading of a clicked `#anchor` link, opens a clicked local path (a Markdown, .txt or image file in the chat's preview),
  * copies or quotes the section of a heading's button, or copies the code block whose Copy button was clicked. Quotes
  * from inside a `[data-doc-path]` element reference its lines in that file.
  */
-export const copyCode = ({ target }: { target: EventTarget }, source?: string) => {
+export const copyCode = (event: { target: EventTarget; preventDefault(): void }, source?: string) => {
+  const { target } = event
   const element = target as Element
+  const anchor = element.closest<HTMLElement>('a[data-anchor]')
+  if (anchor) {
+    event.preventDefault()
+    anchor
+      .closest('.message')
+      ?.querySelector(`[data-heading="${CSS.escape(anchor.dataset.anchor!)}"]`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   const chip = element.closest<HTMLElement>('[data-local]')
   const local = chip && resolvePath(chip.dataset.local!, chip.closest<HTMLElement>('[data-cwd]')?.dataset.cwd)
   if (local && !(chip!.matches('[data-doc], [data-image]') && sendOpenDoc(chip!, local)))
-    if (!document.documentElement.hasAttribute('data-mobile') && !/^\.\.?\//.test(local))
+    if (!document.documentElement.hasAttribute('data-mobile') && /^[~/]/.test(local))
       run('sessions.reveal', { path: local })
   const sectionButton = element.closest<HTMLElement>('.copy-section, .quote-section')
   const heading = sectionButton?.closest<HTMLElement>('[data-section]')

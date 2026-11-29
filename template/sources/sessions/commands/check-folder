@@ -1,0 +1,6 @@
+#!/bin/zsh
+# sessions.check-folder {path}: records in sessions_folder_checks whether `path` is an existing folder, resolved as sessions.start does (a bare name is under ~/Documents).
+path_=${SWB_ARG_PATH/#\~/$HOME}
+[[ $path_ != /* ]] && path_=$HOME/Documents/$path_
+[[ -d $path_ ]] && found=true || found=false
+jq -nc --arg path $SWB_ARG_PATH --argjson found $found '{path: $path, found: $found}' | "$SWB" write sessions.folder_checked >/dev/null

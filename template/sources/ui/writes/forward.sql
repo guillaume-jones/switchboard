@@ -1,9 +1,11 @@
 UPDATE ui.cursor SET seq = coalesce((
   SELECT min(h.seq) FROM ui.history h
   WHERE h.client = :client AND h.seq > ui.cursor.seq
-    AND (h.session = '' OR h.session IN (SELECT s.id FROM sessions_items s)
-      OR (h.session IS NULL AND h.board IN (SELECT b.id FROM ui.boards b
-        WHERE b.component <> 'Terminal' OR b.props ->> '$.name' IN (SELECT t.name FROM term_items t))))
+    AND NOT CASE WHEN h.session IS NULL
+      THEN h.board NOT IN (SELECT b.id FROM ui.boards b
+        WHERE b.component <> 'Terminal' OR b.props ->> '$.name' IN (SELECT t.name FROM term_items t))
+      ELSE h.session <> '' AND instr(h.session, ':') = 0 AND h.session NOT IN (SELECT s.id FROM sessions_items s)
+    END
 ), seq)
 WHERE client = :client;
 INSERT INTO ui.boards (id, title, component, props, position)

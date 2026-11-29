@@ -1,1 +1,1 @@
-{ "pty": ["watch"], "queue_expiry": { "save": 0 } }
+{ "pty": ["watch"], "queue_expiry": { "save": 0, "rename": 0, "delete": 0 } }

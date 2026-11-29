@@ -4,8 +4,9 @@ import { Actions } from './lib/actions'
 import { Doc } from './lib/doc'
 import { Icon } from './lib/icons'
 import { ImageView } from './lib/image'
-import { HTML, IMAGE, TXT } from './lib/markdown'
+import { IMAGE, TXT } from './lib/markdown'
 import { Preview } from './lib/preview'
+import { NEW_PROJECT_CHAT, useFolderMissing } from './lib/sessions'
 import { useMobile } from './lib/theme'
 
 type Item = {
@@ -38,6 +39,7 @@ type ProjectLink = {
 export default function Project({ project, layout }: CardProps<{ project: number; layout?: 'list' }>) {
   const items = useQuery<Item>('workstreams_items', { id: project })
   const item = items?.[0]
+  const folderMissing = useFolderMissing(item?.folder ?? '')
   const links = [...(useQuery<ProjectLink>('workstreams_project_links', { project }) ?? [])].sort(
     (a, b) => a.created_at - b.created_at,
   )
@@ -93,28 +95,8 @@ export default function Project({ project, layout }: CardProps<{ project: number
 
   if (!item) return items ? <div className="empty">This project no longer exists</div> : null
 
-  const newChat = async () => {
-    const shared = links
-      .filter(l => l.kind !== 'session')
-      .map(({ ref, kind, label, title }) => ({
-        ref,
-        kind,
-        label: label ?? title,
-      }))
-      .concat(item.scratch ? [{ ref: item.scratch, kind: 'scratch', label: 'Scratch folder' }] : [])
-    try {
-      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: item.description.trim() })
-      await mutate('sessions.draft_set', {
-        key: 'NewChat.links',
-        text: JSON.stringify([{ ref: `workstreams:${project}`, kind: 'project', label: item.title, links: shared }]),
-      })
-      await mutate('sessions.draft_set', { key: 'NewChat.todo', text: String(project) })
-      if (item.folder) await mutate('sessions.draft_set', { key: 'NewChat.cwd', text: item.folder })
-      await mutate('ui.open_chat', { client, session: '' })
-    } catch (e) {
-      fail(e as Error)
-    }
-  }
+  const openPrs = links.filter(l => l.kind === 'pr' && !['merged', 'closed'].includes(l.status ?? ''))
+  const newChat = () => mutate('ui.open_chat', { client, session: NEW_PROJECT_CHAT + project }).catch(fail)
 
   const remove = async () => {
     if (!(await window.confirm(`Delete the project “${item.title}”? Its to-dos stay, unlinked.`))) return
@@ -163,9 +145,15 @@ export default function Project({ project, layout }: CardProps<{ project: number
             defaultValue={item.folder ?? ''}
             placeholder="No folder"
             aria-label="Project folder"
-            title="Folder new chats start in"
+            title={folderMissing ? 'No such folder' : 'Folder new chats start in'}
+            aria-invalid={folderMissing}
             className="inline-edit ellipsis"
-            style={{ display: 'block', width: '100%', color: 'var(--muted)', fontSize: 12 }}
+            style={{
+              display: 'block',
+              width: '100%',
+              color: folderMissing ? 'var(--bad)' : 'var(--muted)',
+              fontSize: 12,
+            }}
             onKeyDown={e => {
               if (e.key === 'Enter') e.currentTarget.blur()
               if (e.key === 'Escape') {
@@ -183,6 +171,13 @@ export default function Project({ project, layout }: CardProps<{ project: number
         </div>
         <Actions
           actions={[
+            client === 'desktop' &&
+              (openPrs.length > 0 || !!item.folder) && {
+                label: 'Open the folder and latest PRs in Zed (primary checkouts)',
+                text: 'Open in Zed',
+                icon: <Icon name="code-square" size={14} />,
+                onClick: () => run('workstreams.open-repos', { project }).catch(fail),
+              },
             (previewTabs.length > 0 || !!lastClosed) && {
               label: previewOpen ? 'Hide preview' : 'Show preview',
               text: previewOpen ? (client === 'mobile' ? 'Back to project' : 'Hide preview') : 'Open preview',
@@ -225,9 +220,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
             key: tab,
             label: path.split('/').pop()!,
             title: path,
-            icon: (
-              <Icon name={image ? 'image' : HTML.test(path) ? 'file-code' : TXT.test(path) ? 'file' : 'markdown'} />
-            ),
+            icon: <Icon name={image ? 'image' : TXT.test(path) ? 'file' : 'markdown'} />,
             content: image ? (
               <ImageView key={tab} path={path} cwd={item.scratch} />
             ) : (

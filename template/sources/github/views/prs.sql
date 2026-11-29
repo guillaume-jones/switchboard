@@ -1,6 +1,6 @@
 SELECT p.url AS id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.new_comments, p.folder,
   p.raw ->> '$.autoMergeRequest.enabledAt' IS NOT NULL AS auto_merge, coalesce(p.raw ->> '$.isInMergeQueue', 0) AS queued,
-  p.created_at, p.closed_at, p.state = 'OPEN' AS is_open,
+  p.created_at, p.closed_at, p.state = 'OPEN' AS is_open, p.raw ->> '$.headRefName' AS branch, p.raw ->> '$.baseRefName' AS base,
   CASE
     WHEN p.state <> 'OPEN' THEN lower(p.state)
     WHEN p.draft THEN 'draft'

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { Icon } from './icons'
 import { Region, run, useQuery } from 'switchboard'
-import { copyCode, HTML, relativePath, renderMarkdown, TXT } from './markdown'
+import { copyCode, relativePath, renderMarkdown, TXT } from './markdown'
 import mermaid from './mermaid'
 import { DocPath, useDocWatch } from './doc-path'
 import { useDraft } from './sessions'
@@ -30,7 +30,7 @@ mermaid.initialize({
 let diagrams = 0
 
 /**
- * A Markdown file, an editable .txt file, or an HTML file rendered whole in a sandboxed frame, kept current by a `docs.watch` run (useDocWatch).
+ * A Markdown file or an editable .txt file, kept current by a `docs.watch` run (useDocWatch).
  * Markdown is edited as text from the pencil; edits save with the button, ⌘S or ⌘↩ (`docs.save`), and a Markdown file's
  * check button saves and shows it rendered. An unsaved edit is a draft (`useDraft`) holding the text it started from.
  * Its path (see `DocPath`), as `./…` inside `cwd`, prefixes quotes of its lines (`data-doc-path`); relative links in it
@@ -39,9 +39,8 @@ let diagrams = 0
 export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null; readOnly?: boolean }) {
   const row = useQuery<{ text: string | null; error: string | null }>('docs_files', { path })?.[0]
   const shown = relativePath(path, cwd)
-  const isHtml = HTML.test(path)
   const isText = TXT.test(path)
-  const isMarkdown = !isHtml && !isText
+  const isMarkdown = !isText
   const [editRequested, setEditing] = useState(false)
   const [draft, setDraft] = useDraft(`Doc.edit:${path}`)
   const edit: { text: string; base: string } | null = draft ? JSON.parse(draft) : null
@@ -70,7 +69,23 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
     [row?.text, isMarkdown, editing],
   )
 
+  const scrollKey = `Doc.scroll:${editing || isText ? 'text' : 'rendered'}:${path}`
+  const restoreScroll = useCallback(
+    (el: HTMLElement | null) => el && (el.scrollTop = Number(localStorage.getItem(scrollKey)) || 0),
+    [scrollKey],
+  )
+  const saveScroll = (e: UIEvent<HTMLElement>) => localStorage.setItem(scrollKey, String(e.currentTarget.scrollTop))
+
+  const folder = path.slice(0, path.lastIndexOf('/'))
+
   const rendered = useRef<HTMLDivElement>(null)
+  const showRendered = useCallback(
+    (el: HTMLDivElement | null) => {
+      rendered.current = el
+      restoreScroll(el)
+    },
+    [restoreScroll],
+  )
   useEffect(() => {
     let current = true
     rendered.current?.querySelectorAll('code.language-mermaid').forEach(code => {
@@ -130,6 +145,8 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
         ) : (isText || editing) && row?.text != null ? (
           <>
             <textarea
+              ref={restoreScroll}
+              onScroll={saveScroll}
               className="doc-text"
               aria-label={path}
               value={edit?.text ?? row.text}
@@ -151,14 +168,13 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
               </div>
             )}
           </>
-        ) : isHtml && row?.text != null ? (
-          <iframe className="doc-frame" title={shown} sandbox="allow-scripts" srcDoc={row.text} />
         ) : html !== false ? (
           <div
-            ref={rendered}
+            ref={showRendered}
+            onScroll={saveScroll}
             className="message"
             data-doc-path={shown}
-            data-cwd={path.slice(0, path.lastIndexOf('/'))}
+            data-cwd={folder}
             onClick={e => copyCode(e, row!.text!)}
             dangerouslySetInnerHTML={{ __html: html }}
           />

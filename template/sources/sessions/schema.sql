@@ -246,3 +246,10 @@ CREATE TABLE search_commands (
   command TEXT NOT NULL
 );
 CREATE INDEX search_commands_pending ON search_commands (at) WHERE parsed_at IS NULL;
+
+-- Whether a folder typed into a folder field exists, as last checked by sessions.check-folder.
+CREATE TABLE folder_checks (
+  path TEXT PRIMARY KEY, -- as given, e.g. ~/code/app
+  found INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL
+);

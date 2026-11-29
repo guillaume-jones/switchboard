@@ -6,9 +6,9 @@ FROM (VALUES
 UNION ALL
 SELECT 'project:' || p.id, t.column1, t.column2, json_object('project', p.id), t.column3, t.column4, t.column5, t.column6
 FROM workstreams_items p, (VALUES
-  ('todo', 'Todo', 0, 0, 12, 14),
-  ('links', 'ProjectLinks', 12, 0, 12, 14),
-  ('prs', 'PRs', 0, 14, 12, 8),
-  ('files', 'ProjectFiles', 12, 14, 12, 8)
+  ('todo', 'Todo', 0, 0, 12, 7),
+  ('prs', 'PRs', 12, 0, 12, 8),
+  ('files', 'ProjectFiles', 0, 7, 12, 8),
+  ('links', 'ProjectLinks', 12, 8, 12, 7)
 ) AS t
 WHERE p.list = 'projects'

@@ -1,9 +1,9 @@
 #!/bin/zsh
-# docs.read {path}: stages a Markdown, HTML or .txt file's text under its path as given, or why it can't be read.
+# docs.read {path}: stages a Markdown or .txt file's text under its path as given, or why it can't be read.
 zmodload zsh/stat
 path_=${SWB_ARG_PATH/#\~/$HOME}
 path_=${path_:A}
-if [[ ${path_:e:l} != (md|markdown|html|htm|txt) ]]; then error="not a Markdown, HTML or .txt file"
+if [[ ${path_:e:l} != (md|markdown|txt) ]]; then error="not a Markdown or .txt file"
 elif [[ ! -f $path_ ]]; then error="no such file"
 elif (( $(zstat +size $path_) > 16000000 )); then error="too large to preview"
 fi

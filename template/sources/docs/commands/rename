@@ -1,0 +1,19 @@
+#!/usr/bin/env -S python3 -I
+"""docs.rename {path, name}: renames the file or folder `path` to `name` within its folder."""
+import json, os, sys
+
+args = json.loads(sys.stdin.readline())
+path, name = args["path"], args["name"].strip()
+source = os.path.expanduser(path)
+target = os.path.join(os.path.dirname(source), name)
+if not name or "/" in name or name in (".", ".."):
+    failure = f"{name!r} is not a valid name"
+elif os.path.lexists(target):
+    failure = f"{name} already exists"
+else:
+    try:
+        os.rename(source, target)
+        failure = None
+    except OSError as error:
+        failure = f"Can't rename {path}: {error.strerror}"
+print(json.dumps({"outcome": "failure" if failure else "success", "summary": failure or f"renamed {path} to {name}"}))

@@ -39,7 +39,7 @@ const FILE_ICONS: [RegExp, IconName, string?][] = [
 
 /**
  * The project's scratch folder (`<folder>/temp/<title>`) as a tree, kept current by a `docs.watch` run. Files open in the
- * project's preview, or in their default app when they have none; documents can be pinned to the board as `ProjectDoc` tiles.
+ * project's preview, or in their default app when they have none, and can be renamed or moved to the Trash; documents can be pinned to the board as `ProjectDoc` tiles.
  */
 export default function ProjectFiles({ project }: CardProps<{ project: number }>) {
   const item = useQuery<{ title: string; folder: string | null; scratch: string | null }>('workstreams_items', {
@@ -53,8 +53,10 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
   const pinned = new Set((useQuery<{ id: string }>('ui.tiles', { grid }) ?? []).map(t => t.id))
   const [expanded, setExpanded] = useState(new Set<string>())
   const [error, setError] = useState('')
-  const [createRun, setCreateRun] = useState('')
-  const createFailure = useQuery<{ state: string; summary: string | null }>('core_runs', { id: createRun })?.find(
+  const [renaming, setRenaming] = useState('')
+  const [deleting, setDeleting] = useState('')
+  const [lastRun, setLastRun] = useState('')
+  const runFailure = useQuery<{ state: string; summary: string | null }>('core_runs', { id: lastRun })?.find(
     r => r.state === 'failure',
   )
   const mobile = useMobile()
@@ -76,7 +78,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
   const links = useMemo(() => new Set(JSON.parse(tree?.links ?? '[]') as string[]), [tree?.links])
 
   if (!item) return null
-  const shownError = error || (createFailure && (createFailure.summary || 'Creating the scratch folder failed'))
+  const shownError = error || (runFailure && (runFailure.summary || 'Failed'))
   if (!scratch)
     return (
       <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
@@ -84,7 +86,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
         {item.folder ? (
           <button
             title={`Create ${item.folder}/temp/… for plans, notes and agents' temporary files`}
-            onClick={() => run('workstreams.scratch-create', { project }).then(setCreateRun, fail)}
+            onClick={() => run('workstreams.scratch-create', { project }).then(setLastRun, fail)}
           >
             Create scratch folder
           </button>
@@ -112,6 +114,14 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
         })
     ).catch(fail)
   }
+  const act = (command: string, args: Record<string, string>) => {
+    setError('')
+    run(command, args).then(setLastRun, fail)
+  }
+  const rename = (node: Node, name: string) => {
+    setRenaming('')
+    if (name.trim() && name !== node.name) act('docs.rename', { path: `${scratch}/${node.path}`, name })
+  }
   const rows = (nodes: Node[]): ReactNode =>
     nodes.map(node => {
       const isOpen = expanded.has(node.path)
@@ -120,28 +130,70 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
       return (
         <div key={node.path}>
           <div className="file-row">
+            {renaming === node.path ? (
+              <input
+                className="file-rename"
+                aria-label={`Rename ${node.name}`}
+                defaultValue={node.name}
+                autoFocus
+                onFocus={e =>
+                  e.currentTarget.setSelectionRange(
+                    0,
+                    node.name.lastIndexOf('.') > 0 && !node.children ? node.name.lastIndexOf('.') : node.name.length,
+                  )
+                }
+                onKeyDown={e => {
+                  if (e.key === 'Escape') e.currentTarget.value = node.name
+                  if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+                }}
+                onBlur={e => rename(node, e.currentTarget.value)}
+              />
+            ) : (
+              <button
+                className="ghost"
+                title={node.path}
+                data-folder={node.children ? '' : undefined}
+                style={{ '--icon': color } as CSSProperties}
+                onClick={e =>
+                  node.children
+                    ? setExpanded(current => {
+                        const next = new Set(current)
+                        if (!next.delete(node.path)) next.add(node.path)
+                        return next
+                      })
+                    : open(e.currentTarget, node.path)
+                }
+              >
+                <Icon name={node.children ? (isOpen ? 'file-directory-open-fill' : 'file-directory-fill') : fileIcon} />
+                <span className="file-name">{node.name}</span>
+                {links.has(node.path) && (
+                  <span className="file-link" title="Symlink">
+                    <Icon name="link" size={10} />
+                  </span>
+                )}
+              </button>
+            )}
             <button
-              className="ghost"
-              title={node.path}
-              data-folder={node.children ? '' : undefined}
-              style={{ '--icon': color } as CSSProperties}
-              onClick={e =>
-                node.children
-                  ? setExpanded(current => {
-                      const next = new Set(current)
-                      if (!next.delete(node.path)) next.add(node.path)
-                      return next
-                    })
-                  : open(e.currentTarget, node.path)
-              }
+              className="ghost icon"
+              title="Rename"
+              aria-label={`Rename ${node.name}`}
+              onClick={() => setRenaming(node.path)}
             >
-              <Icon name={node.children ? (isOpen ? 'file-directory-open-fill' : 'file-directory-fill') : fileIcon} />
-              <span className="file-name">{node.name}</span>
-              {links.has(node.path) && (
-                <span className="file-link" title="Symlink">
-                  <Icon name="link" size={10} />
-                </span>
-              )}
+              <Icon name="pencil" />
+            </button>
+            <button
+              className={deleting === node.path ? 'danger icon' : 'ghost icon'}
+              title={deleting === node.path ? 'Click again to move to the Trash' : 'Move to the Trash'}
+              aria-label={`Delete ${node.name}`}
+              aria-pressed={deleting === node.path}
+              onClick={() => {
+                if (deleting !== node.path) return setDeleting(node.path)
+                setDeleting('')
+                act('docs.delete', { path: `${scratch}/${node.path}` })
+              }}
+              onBlur={() => setDeleting('')}
+            >
+              <Icon name="trash" />
             </button>
             {!node.children && DOC.test(node.name) && (
               <button

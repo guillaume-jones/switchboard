@@ -13,6 +13,7 @@ import {
   MessageBox,
   MODELS,
   ModelSelect,
+  NEW_PROJECT_CHAT,
   outboxText,
   QUEUE_BUTTON,
   QueuedMessage,
@@ -20,6 +21,7 @@ import {
   TONES,
   useArchive,
   useDraft,
+  useFolderMissing,
   useOutbox,
   usePending,
   setPending,
@@ -33,7 +35,7 @@ import {
 } from './lib/sessions'
 import { useMobile } from './lib/theme'
 import { ArchiveIcon, BellIcon, Icon, TerminalIcon } from './lib/icons'
-import { copyCode, HTML, IMAGE, renderMarkdown, TXT } from './lib/markdown'
+import { copyCode, IMAGE, renderMarkdown, TXT } from './lib/markdown'
 import { Actions } from './lib/actions'
 import { LinkChip, linkTone, type ChipLink } from './lib/links'
 import { Preview } from './lib/preview'
@@ -308,11 +310,12 @@ const writeDiff = byText(call => {
 const DENIED_MARK = <span style={{ color: 'var(--bad)', fontWeight: 700 }}>✗ </span>
 const toolSummary = (group: Message[]) => {
   const names = group.filter(isCall).map(call => {
-    const skill = toolName(call) === 'Skill' && inputOf(call)?.skill
-    return skill ? `Skill ${skill}` : toolName(call)
+    const input = inputOf(call)
+    if (input?.description) return input.description
+    return toolName(call) === 'Skill' && input?.skill ? `Skill ${input.skill}` : toolName(call)
   })
   if (names.length === 0) return 'Tool results'
-  return `${names.length} tool call${names.length === 1 ? '' : 's'} · ${[...new Set(names)].join(', ')}`
+  return `${names.length} tool call${names.length === 1 ? '' : 's'} · ${[...new Set(names)].join(' · ')}`
 }
 
 /**
@@ -322,10 +325,13 @@ const toolSummary = (group: Message[]) => {
  */
 export default function Transcript({ session, slot }: CardProps<{ session?: string | null }>) {
   if (!session) return <NewChat />
+  if (session.startsWith(NEW_PROJECT_CHAT))
+    return <NewChat key={session} project={Number(session.slice(NEW_PROJECT_CHAT.length))} />
   return <SessionTranscript key={session} id={session} slot={slot} />
 }
 
 type Run = { state: string; summary: string | null }
+type ProjectLink = { ref: string; kind: string; label: string | null; title: string }
 
 type ChatLink = { ref: string; kind: string; label: string | null; links?: ChatLink[] }
 const LINK_TONES: Record<string, string> = { pr: 'info', project: 'accent', scratch: 'folder' }
@@ -344,15 +350,16 @@ const short = (path: string) => tilde(path).replace(/^~\/Documents\//, '')
  * A blank chat: its first message starts a session (`sessions.start`) in the folder above the box (by default the most
  * recent session's), and the chat board then follows that session.
  */
-function NewChat() {
+function NewChat({ project }: { project?: number }) {
   const client = useMobile() ? 'mobile' : 'desktop'
-  const [prompt, setPrompt] = useDraft('NewChat.prompt')
-  const [files, setFiles] = useDraft('NewChat.files')
-  const [stash, setStash] = useDraft('NewChat.stash')
-  const [todo, setTodo] = useDraft('NewChat.todo')
-  const [pinned, setPinned] = useDraft('NewChat.cwd')
+  const scope = project ? `NewChat.${project}.` : 'NewChat.'
+  const [prompt, setPrompt] = useDraft(`${scope}prompt`)
+  const [files, setFiles] = useDraft(`${scope}files`)
+  const [stash, setStash] = useDraft(`${scope}stash`)
+  const [todo, setTodo] = useDraft(`${scope}todo`)
+  const [pinned, setPinned] = useDraft(`${scope}cwd`)
   const [model, setModel] = useDraft('NewChat.model')
-  const [linksDraft, setLinks] = useDraft('NewChat.links')
+  const [linksDraft, setLinks] = useDraft(`${scope}links`)
   const links: ChatLink[] = linksDraft ? JSON.parse(linksDraft) : []
   const [expanded, setExpanded] = useState(false)
   const prRefs = [...links.filter(l => l.kind === 'pr').map(l => l.ref), ...(prompt.match(PR_URL) ?? [])]
@@ -370,6 +377,28 @@ function NewChat() {
   const shortId = started?.state === 'success' ? started.summary?.match(/^started (\w+)/)?.[1] : undefined
   const session = useQuery<Session>('sessions_items', { short_id: shortId ?? '' })?.[0]
   const queued = !!runId && !started && !navigator.onLine
+  const seededKey = `${scope}seeded`
+  const seeded = useQuery<{ text: string }>('sessions_drafts', { key: project ? seededKey : '' })
+  const projectItem = useQuery<{ title: string; description: string; folder: string | null; scratch: string | null }>(
+    'workstreams_items',
+    { id: project ?? 0 },
+  )?.[0]
+  const projectLinks = useQuery<ProjectLink>('workstreams_project_links', { project: project ?? 0 })
+
+  useEffect(() => {
+    if (!project || !seeded || seeded[0]?.text || !projectItem || !projectLinks) return
+    const shared = projectLinks
+      .filter(l => l.kind !== 'session')
+      .map(({ ref, kind, label, title }) => ({ ref, kind, label: label ?? title }))
+      .concat(projectItem.scratch ? [{ ref: projectItem.scratch, kind: 'scratch', label: 'Scratch folder' }] : [])
+    setPrompt(projectItem.description.trim())
+    setLinks(
+      JSON.stringify([{ ref: `workstreams:${project}`, kind: 'project', label: projectItem.title, links: shared }]),
+    )
+    setTodo(String(project))
+    if (projectItem.folder) setPinned(projectItem.folder)
+    mutate('sessions.draft_set', { key: seededKey, text: '1' }).catch(console.error)
+  }, [!seeded, seeded?.[0]?.text, !projectItem, !projectLinks])
 
   useEffect(() => {
     if (started?.state !== 'failure') return
@@ -384,6 +413,7 @@ function NewChat() {
     setPinned('')
     setLinks('')
     if (!session) return
+    if (project) mutate('sessions.draft_set', { key: seededKey, text: '' }).catch(console.error)
     if (todoId) {
       mutate('workstreams.link_add', {
         item: todoId,
@@ -441,7 +471,7 @@ function NewChat() {
       }}
     >
       <div className="board-header">
-        <span style={{ flex: 1, fontWeight: 600 }}>New chat</span>
+        <span style={{ flex: 1, fontWeight: 600 }}>{projectItem ? `New chat · ${projectItem.title}` : 'New chat'}</span>
         {dirty ? (
           <button
             type="button"
@@ -530,8 +560,8 @@ function NewChat() {
         </div>
         <div className="composer-row">
           <MessageBox
-            draft="NewChat.prompt"
-            files="NewChat.files"
+            draft={`${scope}prompt`}
+            files={`${scope}files`}
             placeholder={cwd.trim() ? 'Ask Claude' : 'Ask Claude to change this app'}
             onSend={start}
             onError={setError}
@@ -556,6 +586,7 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (cwd: stri
   const needle = filter?.trim().toLowerCase() ?? ''
   const matches = folders.map(f => short(f.cwd)).filter(f => f.toLowerCase().includes(needle))
   const open = filter !== undefined && matches.length > 0
+  const missing = useFolderMissing(value)
   const pick = (cwd: string) => {
     onChange(cwd)
     setFilter(undefined)
@@ -591,6 +622,8 @@ function FolderPicker({ value, onChange }: { value: string; onChange: (cwd: stri
         }}
         placeholder="Folder (empty: this app)"
         aria-label="Folder"
+        aria-invalid={missing}
+        title={missing ? 'No such folder' : undefined}
         role="combobox"
         aria-expanded={open}
         autoComplete="off"
@@ -631,7 +664,7 @@ const DRAW_BATCH = 20
 const DRAW_PAUSE = 150
 
 /**
- * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, HTML, .txt or image file, or an unsent image), and those closed, latest
+ * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, .txt or image file, or an unsent image), and those closed, latest
  * last. On phones, `shown` false shows the chat.
  */
 type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed: string[] }
@@ -1267,9 +1300,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             key: tab,
             label: name,
             title: unsent ? name : path,
-            icon: (
-              <Icon name={image ? 'image' : HTML.test(path) ? 'file-code' : TXT.test(path) ? 'file' : 'markdown'} />
-            ),
+            icon: <Icon name={image ? 'image' : TXT.test(path) ? 'file' : 'markdown'} />,
             content: image ? <ImageView key={tab} path={path} cwd={cwd} /> : <Doc key={tab} path={path} cwd={cwd} />,
           }
         })}

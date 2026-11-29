@@ -3,7 +3,7 @@
 human code comments posted after the latest commit, and the local checkout among your chats' and projects' folders."""
 import datetime, json, os, re, shutil, subprocess, sys
 
-COMMON = "url headRefName number title state isDraft createdAt closedAt repository { nameWithOwner }"
+COMMON = "url headRefName baseRefName number title state isDraft createdAt closedAt repository { nameWithOwner }"
 OPEN = COMMON + """ reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
   latestOpinionatedReviews(last: 20) { nodes { state } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }

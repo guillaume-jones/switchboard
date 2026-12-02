@@ -575,9 +575,13 @@ async function shrink(file: File): Promise<{ name: string; blob: Blob }> {
     file.type.startsWith('image/') && file.type !== 'image/gif' ? await createImageBitmap(file).catch(() => null) : null
   if (!bitmap) return { name: file.name, blob: file }
   const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height))
-  if (scale === 1 && READABLE.includes(file.type)) return { name: file.name, blob: file }
+  if (scale === 1 && READABLE.includes(file.type)) {
+    bitmap.close()
+    return { name: file.name, blob: file }
+  }
   const canvas = new OffscreenCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale))
   canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  bitmap.close()
   const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg'
   const blob = await canvas.convertToBlob({ type, quality: 0.9 })
   return { name: `${file.name.replace(/\.[^.]*$/, '') || 'image'}.${type.split('/')[1]}`, blob }

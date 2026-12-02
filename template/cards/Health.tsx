@@ -163,10 +163,14 @@ export default function Health() {
         )}
         {failures > 0 && <span style={{ color: 'var(--bad)' }}>▲ {failures}</span>}
       </button>
-      <div className="backdrop" data-closed={!open || undefined} onClick={() => setOpen(false)} />
-      <div className="modal" data-closed={!open || undefined} role="dialog" aria-label="Health">
-        {details}
-      </div>
+      {open && (
+        <>
+          <div className="backdrop" onClick={() => setOpen(false)} />
+          <div className="modal" role="dialog" aria-label="Health">
+            {details}
+          </div>
+        </>
+      )}
     </>
   )
 }

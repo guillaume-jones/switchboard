@@ -420,7 +420,6 @@ button.health .dot { width: .5em; height: .5em; }
 }
 .modal, .backdrop:has(+ .modal) { transition: opacity .15s ease-out, visibility .15s; }
 @starting-style { .modal, .backdrop:has(+ .modal) { opacity: 0; } }
-.modal[data-closed], .backdrop[data-closed] { opacity: 0; visibility: hidden; }
 .backdrop:has(+ .modal) { z-index: 20; }
 .chat-options { display: flex; gap: 6px; margin-bottom: 6px; }
 .chat-options > button { border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; }

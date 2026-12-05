@@ -2,6 +2,7 @@
 //! tables they read and write, and to enforce that a source's tables are only touched from inside it.
 
 use super::authorizer::{Authorizer, Policy, Prepared, ResultColumn};
+use super::modules::Naming;
 use super::schema::Schemas;
 use super::sql_text::{code_only, mentions_word, reads_current_time, selects_star, split_statements};
 use super::{Diagnostics, Select, SourceFiles, Statement, Writer};
@@ -40,7 +41,7 @@ pub(super) struct Checked {
     pub nested_views: BTreeSet<String>,
 }
 
-pub(super) fn check(sources: &[SourceFiles], schemas: &Schemas, diags: &mut Diagnostics) -> Checked {
+pub(super) fn check(sources: &[SourceFiles], schemas: &Schemas, naming: &Naming, diags: &mut Diagnostics) -> Checked {
     let mut files = collect(sources, diags);
     let checker = Connection::open_in_memory().and_then(|mut conn| {
         let authorizer = Authorizer::install(&mut conn, Policy::Statements)?;
@@ -67,6 +68,7 @@ pub(super) fn check(sources: &[SourceFiles], schemas: &Schemas, diags: &mut Diag
 
     let mut context = Context {
         schemas,
+        naming,
         sources: sources.iter().map(|s| s.name.as_str()).collect(),
         views: files.iter().filter(|f| f.kind == Kind::View).map(|f| (f.name.clone(), f.source)).collect(),
         failed_views: BTreeSet::new(),
@@ -131,7 +133,7 @@ pub(super) fn check(sources: &[SourceFiles], schemas: &Schemas, diags: &mut Diag
 
 fn collect<'a>(sources: &'a [SourceFiles], diags: &mut Diagnostics) -> Vec<SqlFile<'a>> {
     let mut out = Vec::new();
-    for SourceFiles { name: source, dir, files } in sources {
+    for SourceFiles { name: source, dir, files, .. } in sources {
         for (rel, sql) in files {
             let (kind, file) = match rel.split_once('/') {
                 Some(("views", f)) => (Kind::View, f),
@@ -278,6 +280,8 @@ fn statement_problems(kind: Kind, source: &str, prepared: &Prepared, sql: &str, 
     for read in &prepared.reads {
         let (db, table) = (read.db.as_str(), read.table.as_str());
         if db == "temp" {
+            let module = context.naming.module_of_source(source).unwrap_or_default();
+            problems.extend(context.naming.problem(module, table));
             continue;
         }
         if db == source {
@@ -339,6 +343,7 @@ fn statement_problems(kind: Kind, source: &str, prepared: &Prepared, sql: &str, 
 
 struct Context<'a> {
     schemas: &'a Schemas,
+    naming: &'a Naming,
     sources: BTreeSet<&'a str>,
     /// Every view file's name → its source, whether or not it loaded.
     views: BTreeMap<String, &'a str>,

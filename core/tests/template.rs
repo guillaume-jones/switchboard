@@ -121,11 +121,12 @@ fn attention_is_raised_for_blocked_firings() {
     write(
         &dir.path().join("home"),
         &[
-            ("sources/t/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n"),
-            ("sources/t/views/items.sql", "SELECT id FROM t.items"),
-            ("sources/t/writes/add.sql", "INSERT INTO t.items (id) VALUES (:id)"),
+            ("modules/t/module.json", r#"{"requires": {"base": ""}}"#),
+            ("modules/t/sources/t/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n"),
+            ("modules/t/sources/t/views/items.sql", "SELECT id FROM t.items"),
+            ("modules/t/sources/t/writes/add.sql", "INSERT INTO t.items (id) VALUES (:id)"),
             (
-                "rules/t.json",
+                "modules/t/rules/t.json",
                 r#"{"id": "t", "when": {"view": "t_items"}, "key": "{id}", "into": "attention.raise", "args": {"ref": "t:{id}", "title": "", "reason": "x", "level": 1}, "max_per_hour": 1}"#,
             ),
         ],
@@ -133,7 +134,7 @@ fn attention_is_raised_for_blocked_firings() {
     until(&engine, "core_rules", json!({"rule": "t"}), 5, |r| r.len() == 1);
     engine.write("t.add", json!({"id": 1}), card()).unwrap();
     engine.write("t.add", json!({"id": 2}), card()).unwrap();
-    let raised = until(&engine, "attention_open", json!({"ref": "core:t"}), 5, |r| r.len() == 1);
+    let raised = until(&engine, "attention_open", json!({"ref": "rule:t"}), 5, |r| r.len() == 1);
     assert_eq!(raised[0]["reason"], "max_per_hour 1 exceeded; blocked firing 2");
     assert_eq!(raised[0]["level"], 2);
     assert_eq!(notified(&rx, Duration::from_millis(500)).len(), 1);
@@ -216,7 +217,12 @@ fn sessions_keep_the_last_message_and_pending_decisions() {
         (Some("working"), true, true)
     );
     let recent = |hidden: i64| {
-        engine.query("sessions.recent", json!({"limit": 10, "hidden": hidden, "agent": 0})).unwrap().as_array().unwrap().len()
+        engine
+            .query("sessions.recent", json!({"limit": 10, "hidden": hidden, "agent": 0}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
     };
     assert_eq!((recent(0), recent(1)), (1, 0));
     engine.write("sessions.hide", json!({"id": "s1"}), card()).unwrap();
@@ -283,4 +289,18 @@ fn transcripts_keep_messages_of_open_sessions_only() {
     let messages = engine.query("sessions.transcript", json!({"session": "s1", "limit": 10})).unwrap();
     let texts: Vec<&str> = messages.as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
     assert_eq!(texts, ["hello", "Hi\n\n→ Bash {\"command\":\"ls\"}", "[image]\n\n← shot [image]"]);
+}
+
+#[test]
+fn ref_types_are_seeded_once_from_modules() {
+    let (dir, engine, _rx) = template_home();
+    let rows = until(&engine, "core_ref_types", json!({"type": "session"}), 5, |r| r.len() == 1);
+    assert_eq!((rows[0]["module"].as_str(), rows[0]["renderer"].as_str()), (Some("chat"), Some("chat/SessionRef")));
+    let set = json!({"type": "session", "module": "chat", "renderer": "chat/Other", "label": "Chats", "pattern": null,
+        "view": "sessions_ref_details", "grouped": 1, "sort": 10, "inherits": 0});
+    engine.write("core.ref_type_set", set, card()).unwrap();
+    write(&dir.path().join("home"), &[("modules/base/cards/Extra.tsx", "export default () => null\n")]);
+    until(&engine, "core_ref_types", json!({"type": "session", "renderer": "chat/Other"}), 5, |r| r.len() == 1);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(engine.query("core_ref_types", json!({"type": "session"})).unwrap()[0]["renderer"], "chat/Other");
 }

@@ -39,19 +39,28 @@ const CHATS: &str = r#"{
 
 const FILES: &[(&str, &str)] = &[
     (
-        "sources/chats/schema.sql",
+        "modules/shell/sources/chats/schema.sql",
         "CREATE TABLE turns (\n  id TEXT NOT NULL,\n  n INTEGER NOT NULL,\n  text TEXT NOT NULL,\n  at INTEGER NOT NULL,\n  PRIMARY KEY (id, n)\n);\nCREATE TABLE titles (\n  id TEXT PRIMARY KEY,\n  title TEXT NOT NULL\n);\nCREATE TABLE files (\n  id TEXT NOT NULL,\n  path TEXT NOT NULL,\n  PRIMARY KEY (id, path)\n);\nCREATE TABLE links (\n  id TEXT PRIMARY KEY,\n  project TEXT NOT NULL\n);\n",
     ),
     (
-        "sources/chats/views/docs.sql",
+        "modules/shell/sources/chats/views/docs.sql",
         "SELECT t.id, (SELECT title FROM chats.titles WHERE id = t.id) AS title, group_concat(t.text, char(10)) AS transcript, (SELECT json_group_array(path) FROM chats.files WHERE id = t.id) AS files, (SELECT project FROM chats.links WHERE id = t.id) AS project, coalesce((SELECT project FROM chats.links WHERE id = t.id), '') AS projects, count(*) AS turns, max(t.at) AS at FROM chats.turns t GROUP BY t.id",
     ),
-    ("sources/chats/writes/turn.sql", "INSERT INTO chats.turns (id, n, text, at) VALUES (:id, :n, :text, :at)"),
-    ("sources/chats/writes/title.sql", "INSERT OR REPLACE INTO chats.titles (id, title) VALUES (:id, :title)"),
-    ("sources/chats/writes/file.sql", "INSERT OR IGNORE INTO chats.files (id, path) VALUES (:id, :path)"),
-    ("sources/chats/writes/link.sql", "INSERT OR REPLACE INTO chats.links (id, project) VALUES (:id, :project)"),
-    ("sources/chats/writes/forget.sql", "DELETE FROM chats.turns WHERE id = :id"),
-    ("sources/chats/indexes/search.json", CHATS),
+    (
+        "modules/shell/sources/chats/writes/turn.sql",
+        "INSERT INTO chats.turns (id, n, text, at) VALUES (:id, :n, :text, :at)",
+    ),
+    (
+        "modules/shell/sources/chats/writes/title.sql",
+        "INSERT OR REPLACE INTO chats.titles (id, title) VALUES (:id, :title)",
+    ),
+    ("modules/shell/sources/chats/writes/file.sql", "INSERT OR IGNORE INTO chats.files (id, path) VALUES (:id, :path)"),
+    (
+        "modules/shell/sources/chats/writes/link.sql",
+        "INSERT OR REPLACE INTO chats.links (id, project) VALUES (:id, :project)",
+    ),
+    ("modules/shell/sources/chats/writes/forget.sql", "DELETE FROM chats.turns WHERE id = :id"),
+    ("modules/shell/sources/chats/indexes/search.json", CHATS),
 ];
 
 fn open(home: &Path) -> (Engine, Receiver<(String, Value)>) {
@@ -131,11 +140,17 @@ fn index_definitions_are_checked() {
         ),
     ];
     for (json, expected) in bad {
-        write(dir.path(), &[("sources/chats/indexes/search.json", json)]);
+        write(dir.path(), &[("modules/shell/sources/chats/indexes/search.json", json)]);
         let errors = load(dir.path(), Mode::Check).unwrap_err();
         assert!(errors.iter().any(|e| e.message.contains(expected)), "{expected}: {errors:?}");
     }
-    write(dir.path(), &[("sources/chats/indexes/search.json", CHATS), ("sources/chats/indexes/turn.json", CHATS)]);
+    write(
+        dir.path(),
+        &[
+            ("modules/shell/sources/chats/indexes/search.json", CHATS),
+            ("modules/shell/sources/chats/indexes/turn.json", CHATS),
+        ],
+    );
     let errors = load(dir.path(), Mode::Check).unwrap_err();
     assert!(errors.iter().any(|e| e.message.contains("already a query, writer or command")), "{errors:?}");
 }
@@ -229,7 +244,7 @@ fn subscriptions_are_pushed_after_a_sync_and_indexes_survive_a_restart() {
         .collect();
     assert_eq!(indexes, ["chats.search"]);
     let renamed = CHATS.replace("\"show\": \"full\"", "\"show\": \"snippet\"");
-    write(dir.path(), &[("sources/chats/indexes/search.json", &renamed)]);
+    write(dir.path(), &[("modules/shell/sources/chats/indexes/search.json", &renamed)]);
     let (engine, _rx) = open(dir.path());
     let hits = search_until(&engine, json!({"q": "release"}), |h| keys(h) == ["b"]);
     assert_eq!(hits[0]["title"], "**Release** notes", "a changed field rebuilds the index: {hits}");

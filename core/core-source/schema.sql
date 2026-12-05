@@ -51,3 +51,16 @@ CREATE INDEX events_at ON events (at);
 CREATE INDEX events_kind ON events (kind, id);
 CREATE INDEX events_run ON events (run_id);
 CREATE INDEX events_name ON events (name, id);
+
+-- How refs of each type (`<type>:<id>`) render: defaults come from modules' module.json, then core.ref_type_set.
+CREATE TABLE ref_types (
+  type TEXT PRIMARY KEY,
+  module TEXT NOT NULL,
+  renderer TEXT,
+  label TEXT,
+  pattern TEXT,
+  view TEXT,
+  grouped INTEGER NOT NULL DEFAULT 0,
+  sort INTEGER NOT NULL DEFAULT 0,
+  inherits INTEGER NOT NULL DEFAULT 0
+);

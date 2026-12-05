@@ -1,6 +1,6 @@
 //! The folder's housekeeping: first-run setup, the pre-commit hook, snapshots, restores and orphaned databases.
 
-use crate::loader::Loaded;
+use crate::loader::{Loaded, ModuleOrigin};
 use crate::{DAY_MS, millis, now_ms, sorted_entries};
 use anyhow::{Result, anyhow, bail};
 use include_dir::{Dir, include_dir};
@@ -18,7 +18,11 @@ static TEMPLATE: Dir = include_dir!("$CARGO_MANIFEST_DIR/../template");
 const HOOK_MARKER: &str = "switchboard pre-commit hook";
 const TRASH_RETENTION_MS: i64 = 30 * DAY_MS;
 
-const IGNORED: &str = "data/\ncards/switchboard.d.ts\n";
+const IGNORED: &str = "data/\nswitchboard.d.ts\n";
+/// Where the bundled modules come from, recorded in their `.origin` so `swb module pull` can update them.
+pub const BUNDLED_URL: &str = "https://github.com/guillaume-jones/switchboard.git";
+/// The commit this binary was built from.
+pub const BUILD_COMMIT: &str = env!("SWITCHBOARD_COMMIT");
 
 /// Where `init` takes the folder from.
 pub enum Template<'a> {
@@ -53,12 +57,21 @@ pub fn init(home: &Path, template: Template, force: bool) -> Result<()> {
         Template::BuiltIn => {
             fs::create_dir_all(&staging)?;
             TEMPLATE.extract(&staging)?;
-            for (_, source) in sorted_entries(&staging.join("sources")) {
-                let scripts = sorted_entries(&source.join("files"))
-                    .into_iter()
-                    .filter(|(_, file)| fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"#!")));
-                for (_, command) in sorted_entries(&source.join("commands")).into_iter().chain(scripts) {
-                    fs::set_permissions(command, fs::Permissions::from_mode(0o755))?;
+            for (name, module) in sorted_entries(&staging.join("modules")) {
+                let origin = ModuleOrigin {
+                    url: BUNDLED_URL.into(),
+                    path: format!("template/modules/{name}"),
+                    sha: BUILD_COMMIT.into(),
+                    r#ref: "main".into(),
+                };
+                fs::write(module.join(".origin"), origin.to_json())?;
+                for (_, source) in sorted_entries(&module.join("sources")) {
+                    let scripts = sorted_entries(&source.join("files"))
+                        .into_iter()
+                        .filter(|(_, file)| fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"#!")));
+                    for (_, command) in sorted_entries(&source.join("commands")).into_iter().chain(scripts) {
+                        fs::set_permissions(command, fs::Permissions::from_mode(0o755))?;
+                    }
                 }
             }
             for (_, hook) in sorted_entries(&staging.join(".githooks")) {

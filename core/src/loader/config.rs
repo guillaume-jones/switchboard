@@ -1,5 +1,6 @@
 //! The JSON files: `settings.json`, `source.json`, rules and `keymap.json`.
 
+use super::modules::Naming;
 use super::{BUILTINS, Diagnostics, SHELL_COMMANDS, Select, Writer, template_vars};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -138,7 +139,7 @@ impl Settings {
             snapshot_retention,
             retention,
             depth_cap,
-            root: text("root", "Root"),
+            root: text("root", "shell/Root"),
             terminal: text("terminal", "Terminal"),
             hotkey: text("hotkey", "cmd-shift-space"),
             badge: text("badge", ""),
@@ -164,8 +165,6 @@ impl Settings {
 /// `source.json`.
 #[derive(Clone, Debug, Default)]
 pub struct SourceConfig {
-    /// The card that renders this source's refs.
-    pub item_card: Option<String>,
     pub snapshot_interval: Option<Duration>,
     pub snapshot_retention: Option<Duration>,
     /// Command name (without the source prefix) → timeout.
@@ -183,12 +182,12 @@ pub struct SourceConfig {
 impl SourceConfig {
     pub(super) fn parse(
         source: &str,
+        dir: &str,
         json: &Value,
-        cards: &BTreeSet<&str>,
         commands: &BTreeMap<String, PathBuf>,
         diags: &mut Diagnostics,
     ) -> SourceConfig {
-        let path = format!("sources/{source}/source.json");
+        let path = format!("{dir}/source.json");
         let mut config = SourceConfig::default();
         let fields = match json {
             Value::Object(fields) => fields,
@@ -201,8 +200,8 @@ impl SourceConfig {
         for (key, value) in fields {
             let valid = match key.as_str() {
                 "item_card" => {
-                    config.item_card = value.as_str().filter(|c| cards.contains(c)).map(String::from);
-                    config.item_card.is_some()
+                    diags.error(&path, "item_card is gone: declare the ref type in module.json ref_types, with this card as its renderer");
+                    continue;
                 }
                 "snapshot_interval" => {
                     config.snapshot_interval = positive_integer(value).map(Duration::from_secs);
@@ -252,7 +251,7 @@ impl SourceConfig {
                     diags.error(
                         &path,
                         format!(
-                            "unknown field {key} (expected item_card, snapshot_interval, snapshot_retention, timeouts, queue_expiry, long_running, pty)"
+                            "unknown field {key} (expected snapshot_interval, snapshot_retention, timeouts, queue_expiry, long_running, pty)"
                         ),
                     );
                     continue;
@@ -260,7 +259,6 @@ impl SourceConfig {
             };
             if !valid {
                 let expected = match key.as_str() {
-                    "item_card" => "the name of a card in cards/",
                     "timeouts" => "an object mapping this source's command names to seconds",
                     "queue_expiry" => "an object mapping this source's command names to seconds (0 for never)",
                     "long_running" | "pty" => "an array of this source's command names",
@@ -414,6 +412,12 @@ pub(super) struct RuleContext<'a> {
     pub views: &'a BTreeMap<String, Select>,
     pub writers: &'a BTreeMap<String, Writer>,
     pub commands: &'a BTreeMap<String, PathBuf>,
+    pub naming: &'a Naming,
+}
+
+/// The module of a file under `modules/<module>/`.
+fn module_of(path: &str) -> Option<&str> {
+    path.strip_prefix("modules/")?.split('/').next()
 }
 
 const RULE_FIELDS: [&str; 9] = ["id", "when", "key", "run", "into", "args", "max_per_hour", "timeout", "log"];
@@ -522,6 +526,13 @@ pub(super) fn parse_rule(
         }
         _ => {}
     }
+    if let Some(module) = module_of(path) {
+        let named = [&view, &run, &into].into_iter().flatten().map(String::as_str);
+        let arg_names = args.values().filter_map(Value::as_str).filter(|a| {
+            context.writers.contains_key(*a) || context.commands.contains_key(*a) || context.views.contains_key(*a)
+        });
+        problems.extend(named.chain(arg_names).filter_map(|name| context.naming.problem(module, name)));
+    }
     let trigger_vars = trigger.as_ref().map_or(&[][..], Trigger::vars);
     let templates = key.iter().map(String::as_str).chain(args.values().filter_map(Value::as_str));
     for var in templates.flat_map(template_vars) {
@@ -594,23 +605,34 @@ pub(super) fn parse_rule(
 
 const BINDING_FIELDS: [&str; 6] = ["key", "context", "command", "write", "action", "args"];
 
-/// `json` is the parsed file, or `Null` when it is absent or invalid.
+/// `json` is the parsed file at `file`, or `Null` when it is absent or invalid. A module's bindings get its cards'
+/// qualified names.
 pub(super) fn parse_keymap(
     json: Value,
-    commands: &BTreeMap<String, PathBuf>,
-    writers: &BTreeMap<String, Writer>,
+    file: &str,
+    module: Option<&str>,
+    context: &RuleContext,
     diags: &mut Diagnostics,
 ) -> Vec<Value> {
-    let bindings = match json {
+    let (commands, writers) = (context.commands, context.writers);
+    let mut bindings = match json {
         Value::Array(bindings) => bindings,
         Value::Null => return Vec::new(),
         _ => {
-            diags.error("keymap.json", "must be an array of bindings");
+            diags.error(file, "must be an array of bindings");
             return Vec::new();
         }
     };
-    for (i, binding) in bindings.iter().enumerate() {
-        let path = format!("keymap.json[{i}]");
+    for (i, binding) in bindings.iter_mut().enumerate() {
+        let path = format!("{file}[{i}]");
+        if let Some(module) = module {
+            super::modules::qualify_binding(module, binding);
+            for target in ["command", "write"].iter().filter_map(|t| binding.get(*t)?.as_str()) {
+                if let Some(problem) = context.naming.problem(module, target) {
+                    diags.error(&path, problem);
+                }
+            }
+        }
         let Some(fields) = binding.as_object() else {
             diags.error(path, "a binding must be an object like {\"key\": \"cmd-k\", \"command\": \"palette.open\"}");
             continue;

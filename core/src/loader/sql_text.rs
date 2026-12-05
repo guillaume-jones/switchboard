@@ -228,3 +228,26 @@ pub(super) fn location(path: &str, text: &str, offset: usize) -> String {
     let column = before[before.rfind('\n').map_or(0, |i| i + 1)..].chars().count() + 1;
     format!("{path}:{line}:{column}")
 }
+
+/// Each one-line string literal in a card's code (`'…'`, `"…"` or `` `…` ``), with its byte offset.
+pub(super) fn string_literals(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut rest = text.char_indices().peekable();
+    std::iter::from_fn(move || {
+        while let Some((start, quote)) = rest.next() {
+            if !matches!(quote, '\'' | '"' | '`') {
+                continue;
+            }
+            let mut escaped = false;
+            for (i, c) in rest.by_ref() {
+                match c {
+                    '\n' => break,
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    c if c == quote => return Some((start, &text[start + 1..i])),
+                    _ => {}
+                }
+            }
+        }
+        None
+    })
+}

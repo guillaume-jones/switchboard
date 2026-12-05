@@ -29,7 +29,7 @@ impl Emitter for Pushes {
 fn generate(home: &Path) {
     for i in 0..SOURCES {
         let s = format!("s{i}");
-        let dir = home.join("sources").join(&s);
+        let dir = home.join("modules/shell/sources").join(&s);
         for sub in ["views", "queries", "writes"] {
             fs::create_dir_all(dir.join(sub)).unwrap();
         }
@@ -147,20 +147,26 @@ fn main() {
             })
             .collect(),
     );
-    fs::create_dir_all(home.join("cards/lib")).unwrap();
+    fs::create_dir_all(home.join("modules/shell/cards/lib")).unwrap();
     for i in 0..10 {
         let lib = format!(
             "export const plural{i} = (n: number, word: string): string => `${{n}} ${{word}}${{n === 1 ? \"\" : \"s\"}}`\n"
         );
-        fs::write(home.join(format!("cards/lib/f{i}.ts")), lib).unwrap();
+        fs::write(home.join(format!("modules/shell/cards/lib/f{i}.ts")), lib).unwrap();
     }
+    let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../template/modules");
+    fs::create_dir_all(home.join("modules/base/cards/lib")).unwrap();
+    for lib in ["icons.tsx", "octicons.js", "octicons.d.ts"] {
+        fs::copy(template.join("base/cards/lib").join(lib), home.join("modules/base/cards/lib").join(lib)).unwrap();
+    }
+    fs::write(home.join("modules/shell/module.json"), r#"{ "requires": { "base": "" } }"#).unwrap();
     for i in 0..50 {
         let card = format!(
             "import {{ plural{0} }} from \"./lib/f{0}\"\n{1}",
             i % 10,
-            include_str!("../../template/cards/Health.tsx")
+            include_str!("../../template/modules/shell/cards/Health.tsx")
         );
-        fs::write(home.join(format!("cards/C{i}.tsx")), card).unwrap();
+        fs::write(home.join(format!("modules/shell/cards/C{i}.tsx")), card).unwrap();
     }
     stats(
         "load(Check), + 50 cards and 10 lib files",
@@ -174,10 +180,10 @@ fn main() {
     );
     let big: String =
         (0..20_000).map(|i| format!("export const v{i} = {{ id: {i}, label: \"value {i}\" }}\n")).collect();
-    fs::write(home.join("cards/lib/big.js"), big).unwrap();
+    fs::write(home.join("modules/shell/cards/lib/big.js"), big).unwrap();
     for i in 0..3 {
         let card = format!("import {{ v1 }} from \"./lib/big\"\nexport default () => v1.label + {i}\n");
-        fs::write(home.join(format!("cards/B{i}.tsx")), card).unwrap();
+        fs::write(home.join(format!("modules/shell/cards/B{i}.tsx")), card).unwrap();
     }
     let previous = load(&home, Mode::Apply).unwrap();
     stats(
@@ -197,7 +203,8 @@ fn main() {
         println!("load(Check) of {folder}: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
         card_payload(&folder, &loaded);
     }
-    fs::remove_dir_all(home.join("cards")).unwrap();
+    fs::remove_dir_all(home.join("modules/shell/cards")).unwrap();
+    fs::remove_dir_all(home.join("modules/base")).unwrap();
     stats(
         "Engine::open             target < 300 ms",
         (0..10)
@@ -318,18 +325,22 @@ fn main() {
     drop(engine);
 
     for (rel, text) in [
-        ("sources/s0/views/hot.sql", "SELECT id, n FROM s0.t0 WHERE id <= 50"),
-        ("sources/s0/writes/note.sql", "INSERT INTO s0.t3 (title) VALUES (:key)"),
-        ("sources/s1/commands/noop", "#!/bin/sh\n"),
+        ("modules/shell/sources/s0/views/hot.sql", "SELECT id, n FROM s0.t0 WHERE id <= 50"),
+        ("modules/shell/sources/s0/writes/note.sql", "INSERT INTO s0.t3 (title) VALUES (:key)"),
+        ("modules/shell/sources/s1/commands/noop", "#!/bin/sh\n"),
         (
-            "rules/hot.json",
+            "modules/shell/rules/hot.json",
             r#"{"id": "hot", "when": {"view": "s0_hot"}, "key": "{id}@{n}", "into": "s0.note", "args": {"key": "{id}@{n}"}, "max_per_hour": 100000000}"#,
         ),
     ] {
         fs::create_dir_all(home.join(rel).parent().unwrap()).unwrap();
         fs::write(home.join(rel), text).unwrap();
     }
-    std::process::Command::new("chmod").arg("+x").arg(home.join("sources/s1/commands/noop")).status().unwrap();
+    std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(home.join("modules/shell/sources/s1/commands/noop"))
+        .status()
+        .unwrap();
     let (tx, rx) = channel();
     let engine = Engine::open(&home, Pushes(Mutex::new(tx))).unwrap();
     thread::sleep(Duration::from_millis(500));
@@ -425,8 +436,11 @@ fn main() {
     for k in 0..10 {
         while rx.try_recv().is_ok() {}
         let start = Instant::now();
-        fs::write(home.join("sources/s1/views/extra.sql"), format!("SELECT id, title FROM s1.t0 WHERE id > {k}"))
-            .unwrap();
+        fs::write(
+            home.join("modules/shell/sources/s1/views/extra.sql"),
+            format!("SELECT id, title FROM s1.t0 WHERE id > {k}"),
+        )
+        .unwrap();
         reloads.extend(wait(&rx, vec![RELOADED], start).into_iter().map(|(_, d)| d));
     }
     stats("folder edit -> reload applied (100 ms debounce)", reloads);

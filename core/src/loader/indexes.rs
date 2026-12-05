@@ -1,5 +1,6 @@
 //! `indexes/*.json`: search indexes mirroring a view, kept in sync by the engine and searched like a query.
 
+use super::modules::Naming;
 use super::{Diagnostics, Select, SourceFiles, template_vars};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,10 +123,11 @@ pub(super) fn check(
     sources: &[SourceFiles],
     views: &BTreeMap<String, Select>,
     taken: &BTreeSet<&str>,
+    naming: &Naming,
     diags: &mut Diagnostics,
 ) -> BTreeMap<String, Index> {
     let mut indexes = BTreeMap::new();
-    for SourceFiles { name: source, dir, files } in sources {
+    for SourceFiles { name: source, module, dir, files } in sources {
         for (rel, text) in files.iter().filter(|(rel, _)| rel.starts_with("indexes/")) {
             let path = format!("{dir}/{rel}");
             let stem = rel.strip_prefix("indexes/").and_then(|f| f.strip_suffix(".json")).filter(|s| {
@@ -146,6 +148,9 @@ pub(super) fn check(
                 continue;
             }
             let mut problems = Vec::new();
+            if let Some(problem) = json.get("view").and_then(Value::as_str).and_then(|v| naming.problem(module, v)) {
+                problems.push(problem);
+            }
             if let Some(index) = parse(source, &path, &json, views, &mut problems) {
                 indexes.insert(name, index);
             }

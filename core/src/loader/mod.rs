@@ -5,6 +5,7 @@ mod authorizer;
 mod cards;
 mod config;
 mod indexes;
+mod modules;
 mod schema;
 mod sql_files;
 mod sql_text;
@@ -12,6 +13,8 @@ mod sql_text;
 pub use cards::{CardBundle, CardCode};
 pub use config::{Action, FileWatch, Rule, Settings, SourceConfig, SystemEvent, Trigger, Watch};
 pub use indexes::{FieldKind, Index, IndexField, Recency, Show};
+pub(crate) use modules::ref_type_defaults;
+pub use modules::{Module, ModuleOrigin, RefType, SettingField, modules};
 
 use config::RuleContext;
 use include_dir::{Dir, include_dir};
@@ -91,6 +94,8 @@ impl fmt::Display for Diagnostic {
 
 #[derive(Debug)]
 pub struct Loaded {
+    /// In dependency order.
+    pub modules: Vec<Module>,
     pub sources: BTreeMap<String, Source>,
     /// By view name, `<source>_<file>`.
     pub views: BTreeMap<String, Select>,
@@ -107,6 +112,8 @@ pub struct Loaded {
     compilations: cards::Compilations,
     pub rules: BTreeMap<String, Rule>,
     pub keymap: Vec<Value>,
+    /// Every module's `styles.css`, in dependency order.
+    pub styles: String,
     pub settings: Settings,
     /// The folder's git `HEAD`, recorded with runs, firings and events.
     pub commit: Option<String>,
@@ -129,6 +136,7 @@ impl Loaded {
 
 #[derive(Debug)]
 pub struct Source {
+    pub module: String,
     /// `data/<source>.db`, for a source with a `schema.sql`.
     pub db: Option<PathBuf>,
     pub config: SourceConfig,
@@ -210,6 +218,7 @@ impl Diagnostics {
 /// A source's files by path relative to its folder; of `files/`, only the top level, to find views its scripts query.
 struct SourceFiles {
     name: String,
+    module: String,
     /// Shown in diagnostics.
     dir: String,
     files: BTreeMap<String, String>,
@@ -248,15 +257,34 @@ fn load_scoped(
         Scope::CoreOnly => None,
     };
 
-    let source_files = read_sources(home, scope, &mut diags);
+    let modules = match scope {
+        Scope::Folder => modules::read(home, mode, &mut diags),
+        Scope::CoreOnly => Vec::new(),
+    };
+    let mut naming = modules::Naming::new(&modules);
+    let mut source_files = read_sources(home, &modules, &mut diags);
+    for source in &source_files {
+        naming.add_source(&source.name, &source.module);
+    }
+    let view_files: BTreeSet<String> = source_files
+        .iter()
+        .flat_map(|s| {
+            s.files
+                .keys()
+                .filter_map(|rel| Some(format!("{}_{}", s.name, rel.strip_prefix("views/")?.strip_suffix(".sql")?)))
+        })
+        .collect();
+    let ref_details = modules::ref_details_view(&modules, |v| view_files.contains(v), &mut diags);
+    source_files[0].files.insert("views/ref_details.sql".into(), ref_details);
+    source_files[0].files.insert("views/settings.sql".into(), modules::settings_view(&modules));
     let commands = collect_commands(home, &source_files, &mut diags);
     let schemas = schema::check(&source_files, &data, &mut diags);
     let sql_files::Checked { views, queries, writers, nested_views } =
-        sql_files::check(&source_files, &schemas, &mut diags);
+        sql_files::check(&source_files, &schemas, &naming, &mut diags);
 
     let taken: BTreeSet<&str> =
         queries.keys().chain(writers.keys()).chain(commands.keys()).map(String::as_str).collect();
-    let indexes = indexes::check(&source_files, &views, &taken, &mut diags);
+    let indexes = indexes::check(&source_files, &views, &taken, &naming, &mut diags);
 
     let settings_text = folder_file("settings.json");
     let settings_json = settings_text.as_deref().map_or(Value::Null, |t| diags.parse_json("settings.json", t));
@@ -269,47 +297,104 @@ fn load_scoped(
     }
 
     let card_modules = match scope {
-        Scope::Folder => cards::read(home),
+        Scope::Folder => cards::read(home, &modules),
         Scope::CoreOnly => BTreeMap::new(),
     };
-    let (cards, card_code, compilations) = cards::bundle(&card_modules, previous, mode, &mut diags);
-    let card_names: BTreeSet<&str> = cards.keys().map(String::as_str).collect();
-
-    let mut sources = BTreeMap::new();
-    for SourceFiles { name, dir, files } in &source_files {
-        let json = files.get("source.json").map_or(Value::Null, |t| diags.parse_json(&format!("{dir}/source.json"), t));
-        let config = SourceConfig::parse(name, &json, &card_names, &commands, &mut diags);
-        sources.insert(name.clone(), Source { db: schemas.databases.get(name).cloned(), config });
+    let (cards, card_code, compilations) = cards::bundle(&card_modules, previous, &naming, mode, &mut diags);
+    if mode == Mode::Check {
+        let names: BTreeSet<&str> = (views.keys().chain(queries.keys()).chain(writers.keys()))
+            .chain(commands.keys().chain(indexes.keys()).chain(cards.keys()))
+            .map(String::as_str)
+            .collect();
+        for (rel, text) in card_modules.iter().filter(|(rel, _)| !rel.ends_with(".js")) {
+            let module = rel.split('/').next().unwrap_or_default();
+            for (offset, literal) in sql_text::string_literals(text).filter(|(_, l)| names.contains(l)) {
+                if let Some(problem) = naming.problem(module, literal) {
+                    diags.error(sql_text::location(&cards::path(rel), text, offset), problem);
+                }
+            }
+        }
+        let source_texts =
+            source_files.iter().flat_map(|s| s.files.iter().map(move |(rel, t)| (format!("{}/{rel}", s.dir), t)));
+        let card_texts = card_modules.iter().map(|(rel, text)| (cards::path(rel), text));
+        for (path, text) in source_texts.chain(card_texts) {
+            if let Some(line) = modules::conflict_line(text) {
+                diags.error(format!("{path}:{line}"), "unresolved merge conflict: resolve it, then commit");
+            }
+        }
     }
 
-    let folder_rules: Vec<(String, String)> = match scope {
-        Scope::Folder => crate::sorted_entries(&home.join("rules"))
-            .into_iter()
-            .filter(|(file, _)| file.ends_with(".json"))
-            .map(|(file, path)| (format!("rules/{file}"), read_lossy(&path)))
-            .collect(),
-        Scope::CoreOnly => Vec::new(),
-    };
+    let mut sources = BTreeMap::new();
+    for SourceFiles { name, module, dir, files } in &source_files {
+        let json = files.get("source.json").map_or(Value::Null, |t| diags.parse_json(&format!("{dir}/source.json"), t));
+        let config = SourceConfig::parse(name, dir, &json, &commands, &mut diags);
+        sources
+            .insert(name.clone(), Source { module: module.clone(), db: schemas.databases.get(name).cloned(), config });
+    }
+
+    let module_rules: Vec<(String, String)> = modules
+        .iter()
+        .flat_map(|m| crate::sorted_entries(&home.join("modules").join(&m.name).join("rules")))
+        .filter(|(file, _)| file.ends_with(".json"))
+        .map(|(_, path)| (path.strip_prefix(home).unwrap_or(&path).to_string_lossy().into_owned(), read_lossy(&path)))
+        .collect();
     let source_rules = source_files.iter().flat_map(|s| {
         s.files
             .iter()
             .filter(|(rel, _)| rel.starts_with("rules/") && rel.ends_with(".json"))
             .map(|(rel, text)| (format!("{}/{rel}", s.dir), text.as_str()))
     });
-    let rule_context = RuleContext { views: &views, writers: &writers, commands: &commands };
+    let rule_context = RuleContext { views: &views, writers: &writers, commands: &commands, naming: &naming };
     let mut rule_ids = BTreeSet::new();
     let mut rules = BTreeMap::new();
-    for (path, text) in source_rules.chain(folder_rules.iter().map(|(p, t)| (p.clone(), t.as_str()))) {
+    for (path, text) in source_rules.chain(module_rules.iter().map(|(p, t)| (p.clone(), t.as_str()))) {
         let json = diags.parse_json(&path, text);
         if let Some(rule) = config::parse_rule(&path, &json, &rule_context, &mut rule_ids, &mut diags) {
             rules.insert(rule.id.clone(), rule);
         }
     }
 
-    let keymap_text = folder_file("keymap.json");
-    let keymap_json = keymap_text.as_deref().map_or(Value::Null, |t| diags.parse_json("keymap.json", t));
-    let keymap = config::parse_keymap(keymap_json, &commands, &writers, &mut diags);
+    let fragments: Vec<(String, Option<&str>, String)> = modules
+        .iter()
+        .filter_map(|m| {
+            let path = format!("modules/{}/keymap.json", m.name);
+            Some((read_text(home, &path)?, Some(m.name.as_str()), path))
+        })
+        .chain(folder_file("keymap.json").map(|t| (t, None, "keymap.json".into())))
+        .collect();
+    let mut keymap = Vec::new();
+    let mut bound: BTreeMap<(String, String), &str> = BTreeMap::new();
+    for (text, module, path) in &fragments {
+        let json = diags.parse_json(path, text);
+        let bindings = config::parse_keymap(json, path, *module, &rule_context, &mut diags);
+        for binding in module.iter().flat_map(|module| bindings.iter().map(move |b| (module, b))) {
+            let key = |k: &str| binding.1.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+            if let Some(other) = bound.insert((key("key"), key("context")), binding.0).filter(|o| o != binding.0) {
+                diags.warn(
+                    path,
+                    format!("{} in context \"{}\" is also bound by module {other}", key("key"), key("context")),
+                );
+            }
+        }
+        keymap.extend(bindings);
+    }
 
+    let mut styles = String::new();
+    let mut classes: BTreeMap<String, &str> = BTreeMap::new();
+    for module in &modules {
+        let path = format!("modules/{}/styles.css", module.name);
+        let Some(css) = read_text(home, &path) else { continue };
+        for class in modules::top_level_classes(&css) {
+            if let Some(other) = classes.insert(class.clone(), &module.name) {
+                diags.warn(&path, format!("{class} is also defined by module {other}"));
+            }
+        }
+        styles += &css;
+        styles.push('\n');
+    }
+
+    let manifests: Vec<String> =
+        modules.iter().filter_map(|m| read_text(home, &format!("modules/{}/module.json", m.name))).collect();
     let mentioning_texts: Vec<&str> = source_files
         .iter()
         .flat_map(|s| s.files.iter())
@@ -323,8 +408,9 @@ fn load_scoped(
         .map(|(_, text)| text.as_str())
         .chain(settings_text.as_deref())
         .chain(card_modules.values().map(String::as_str))
-        .chain(folder_rules.iter().map(|(_, text)| text.as_str()))
-        .chain(keymap_text.as_deref())
+        .chain(module_rules.iter().map(|(_, text)| text.as_str()))
+        .chain(fragments.iter().map(|(text, ..)| text.as_str()))
+        .chain(manifests.iter().map(String::as_str))
         .collect();
     let mut mentioned = HashSet::new();
     mentioning_texts.iter().for_each(|text| sql_text::add_words(text, &mut mentioned));
@@ -336,8 +422,11 @@ fn load_scoped(
     }
     if scope == Scope::Folder && !cards.contains_key(&settings.root) {
         diags.warn(
-            "cards",
-            format!("the root card cards/{}.tsx does not exist, so the app shows nothing", settings.root),
+            "settings.json",
+            format!(
+                "the root card {} does not exist, so the app shows nothing",
+                cards::path(&format!("{}.tsx", settings.root))
+            ),
         );
     }
 
@@ -351,6 +440,7 @@ fn load_scoped(
         }
     }
     Ok(Loaded {
+        modules,
         sources,
         views,
         queries,
@@ -362,6 +452,7 @@ fn load_scoped(
         compilations,
         rules,
         keymap,
+        styles,
         settings,
         commit: git_commit(home),
         warnings: diags.0,
@@ -371,53 +462,68 @@ fn load_scoped(
 const SOURCE_ENTRIES: [&str; 9] =
     ["source.json", "schema.sql", "views", "queries", "writes", "indexes", "commands", "rules", "files"];
 
-fn read_sources(home: &Path, scope: Scope, diags: &mut Diagnostics) -> Vec<SourceFiles> {
+fn read_text(home: &Path, rel: &str) -> Option<String> {
+    fs::read_to_string(home.join(rel)).ok()
+}
+
+fn read_sources(home: &Path, modules: &[Module], diags: &mut Diagnostics) -> Vec<SourceFiles> {
     let core_files = CORE_FILES
         .files()
         .chain(CORE_FILES.dirs().flat_map(|d| d.files()))
         .map(|f| (f.path().to_string_lossy().into_owned(), f.contents_utf8().unwrap_or_default().to_string()))
         .collect();
-    let mut sources = vec![SourceFiles { name: CORE_SOURCE.into(), dir: "(embedded core)".into(), files: core_files }];
-    if scope == Scope::CoreOnly {
-        return sources;
-    }
-    for (name, path) in crate::sorted_entries(&home.join("sources")).into_iter().filter(|(_, p)| p.is_dir()) {
-        let dir = format!("sources/{name}");
-        if [CORE_SOURCE, "main", "temp"].contains(&name.as_str()) {
-            diags.error(dir, format!("source name {name} is reserved"));
-            continue;
-        }
-        if !name.starts_with(|c: char| c.is_ascii_lowercase())
-            || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        {
-            diags.error(dir, "source names must match [a-z][a-z0-9]*: views are named <source>_<file>, so a source name cannot contain '_'");
-            continue;
-        }
-        for (entry, _) in
-            crate::sorted_entries(&path).into_iter().filter(|(e, _)| !SOURCE_ENTRIES.contains(&e.as_str()))
-        {
-            diags.error(format!("{dir}/{entry}"), "unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, indexes/, commands/, rules/ and files/ (for anything else its commands need)");
-        }
-        let mut files = BTreeMap::new();
-        for rel in ["schema.sql", "source.json"] {
-            let file = path.join(rel);
-            if file.is_file() {
-                files.insert(rel.to_string(), read_lossy(&file));
+    let mut sources = vec![SourceFiles {
+        name: CORE_SOURCE.into(),
+        module: CORE_SOURCE.into(),
+        dir: "(embedded core)".into(),
+        files: core_files,
+    }];
+    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    for module in modules {
+        let sources_dir = home.join("modules").join(&module.name).join("sources");
+        for (name, path) in crate::sorted_entries(&sources_dir).into_iter().filter(|(_, p)| p.is_dir()) {
+            let dir = format!("modules/{}/sources/{name}", module.name);
+            if [CORE_SOURCE, "main", "temp"].contains(&name.as_str()) {
+                diags.error(dir, format!("source name {name} is reserved"));
+                continue;
             }
-        }
-        for sub in ["views", "queries", "writes", "indexes", "rules", "commands", "files"] {
-            for (file, file_path) in crate::sorted_entries(&path.join(sub)).into_iter().filter(|(_, p)| p.is_file()) {
-                files.insert(format!("{sub}/{file}"), read_lossy(&file_path));
+            if !name.starts_with(|c: char| c.is_ascii_lowercase())
+                || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            {
+                diags.error(dir, "source names must match [a-z][a-z0-9]*: views are named <source>_<file>, so a source name cannot contain '_'");
+                continue;
             }
+            if let Some(other) = owners.insert(name.clone(), module.name.clone()) {
+                diags.error(dir, format!("module {other} also defines source {name}: source names are global"));
+                continue;
+            }
+            for (entry, _) in
+                crate::sorted_entries(&path).into_iter().filter(|(e, _)| !SOURCE_ENTRIES.contains(&e.as_str()))
+            {
+                diags.error(format!("{dir}/{entry}"), "unknown entry: a source folder may contain only source.json, schema.sql, views/, queries/, writes/, indexes/, commands/, rules/ and files/ (for anything else its commands need)");
+            }
+            let mut files = BTreeMap::new();
+            for rel in ["schema.sql", "source.json"] {
+                let file = path.join(rel);
+                if file.is_file() {
+                    files.insert(rel.to_string(), read_lossy(&file));
+                }
+            }
+            for sub in ["views", "queries", "writes", "indexes", "rules", "commands", "files"] {
+                for (file, file_path) in crate::sorted_entries(&path.join(sub)).into_iter().filter(|(_, p)| p.is_file())
+                {
+                    files.insert(format!("{sub}/{file}"), read_lossy(&file_path));
+                }
+            }
+            sources.push(SourceFiles { name, module: module.name.clone(), dir, files });
         }
-        sources.push(SourceFiles { name, dir, files });
     }
     sources
 }
 
 fn collect_commands(home: &Path, sources: &[SourceFiles], diags: &mut Diagnostics) -> BTreeMap<String, PathBuf> {
     let mut commands = BTreeMap::new();
-    for SourceFiles { name, dir, files } in sources {
+    for SourceFiles { name, dir, files, .. } in sources {
         for file in files.keys().filter_map(|rel| rel.strip_prefix("commands/")) {
             let path = format!("{dir}/commands/{file}");
             let stem = file.split('.').next().unwrap_or(file);

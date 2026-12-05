@@ -43,9 +43,9 @@ fn warnings(home: &Path) -> String {
 }
 
 const PRS: &[(&str, &str)] = &[
-    ("sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT\n);\n"),
-    ("sources/prs/views/items.sql", "SELECT id, title FROM prs.items"),
-    ("sources/prs/writes/add.sql", "INSERT OR IGNORE INTO prs.items (id, title) VALUES (:id, :title)"),
+    ("modules/shell/sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT\n);\n"),
+    ("modules/shell/sources/prs/views/items.sql", "SELECT id, title FROM prs.items"),
+    ("modules/shell/sources/prs/writes/add.sql", "INSERT OR IGNORE INTO prs.items (id, title) VALUES (:id, :title)"),
 ];
 
 fn with_prs(extra: &[(&str, &str)]) -> tempfile::TempDir {
@@ -59,8 +59,8 @@ fn with_prs(extra: &[(&str, &str)]) -> tempfile::TempDir {
 #[test]
 fn ownership_writer_cannot_write_other_source_via_subselect() {
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/writes/bad.sql", "INSERT INTO prs.items (id, title) VALUES (:id, 'x')"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        ("modules/shell/sources/board/writes/bad.sql", "INSERT INTO prs.items (id, title) VALUES (:id, 'x')"),
     ]);
     let e = errors(d.path());
     assert!(e.contains("prs.items") && e.contains("own source"), "writer wrote another source: {e:?}");
@@ -69,8 +69,11 @@ fn ownership_writer_cannot_write_other_source_via_subselect() {
 #[test]
 fn ownership_view_cannot_read_other_source_table_via_scalar_subquery() {
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/views/leak.sql", "SELECT pr, (SELECT title FROM prs.items LIMIT 1) AS t FROM board.pins"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        (
+            "modules/shell/sources/board/views/leak.sql",
+            "SELECT pr, (SELECT title FROM prs.items LIMIT 1) AS t FROM board.pins",
+        ),
     ]);
     let e = errors(d.path());
     assert!(e.contains("prs.items") && e.contains("private table"), "scalar subquery leaked another source: {e:?}");
@@ -79,8 +82,11 @@ fn ownership_view_cannot_read_other_source_table_via_scalar_subquery() {
 #[test]
 fn ownership_view_cannot_read_other_source_table_via_cte() {
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/views/leak.sql", "WITH x AS (SELECT id, title FROM prs.items) SELECT id, title FROM x"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        (
+            "modules/shell/sources/board/views/leak.sql",
+            "WITH x AS (SELECT id, title FROM prs.items) SELECT id, title FROM x",
+        ),
     ]);
     let e = errors(d.path());
     assert!(e.contains("prs.items"), "CTE leaked another source: {e:?}");
@@ -89,8 +95,11 @@ fn ownership_view_cannot_read_other_source_table_via_cte() {
 #[test]
 fn ownership_view_cannot_read_other_source_table_via_union() {
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/views/leak.sql", "SELECT pr AS id FROM board.pins UNION ALL SELECT id FROM prs.items"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        (
+            "modules/shell/sources/board/views/leak.sql",
+            "SELECT pr AS id FROM board.pins UNION ALL SELECT id FROM prs.items",
+        ),
     ]);
     let e = errors(d.path());
     assert!(e.contains("prs.items"), "UNION leaked another source: {e:?}");
@@ -100,8 +109,8 @@ fn ownership_view_cannot_read_other_source_table_via_union() {
 fn ownership_pragma_table_valued_function_cannot_leak_other_source_schema() {
     // pragma_* table functions can read another source's schema; the authorizer should deny them.
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/views/leak.sql", "SELECT name AS id FROM pragma_table_info('items', 'prs')"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        ("modules/shell/sources/board/views/leak.sql", "SELECT name AS id FROM pragma_table_info('items', 'prs')"),
     ]);
     let e = errors(d.path());
     assert!(!e.is_empty(), "pragma_table_info over another source loaded cleanly (schema leak): {e:?}");
@@ -112,7 +121,7 @@ fn ownership_pragma_table_valued_function_cannot_leak_other_source_schema() {
 #[test]
 fn classification_writer_cannot_attach_database() {
     let d = with_prs(&[(
-        "sources/prs/writes/evil.sql",
+        "modules/shell/sources/prs/writes/evil.sql",
         "ATTACH DATABASE 'x.db' AS x;\nINSERT INTO prs.items (id, title) VALUES (:id, 't')",
     )]);
     assert!(!errors(d.path()).is_empty(), "ATTACH in a writer was accepted");
@@ -120,13 +129,16 @@ fn classification_writer_cannot_attach_database() {
 
 #[test]
 fn classification_view_cannot_run_pragma() {
-    let d = with_prs(&[("sources/prs/views/p.sql", "SELECT 1 AS id WHERE (PRAGMA journal_mode) IS NOT NULL")]);
+    let d = with_prs(&[(
+        "modules/shell/sources/prs/views/p.sql",
+        "SELECT 1 AS id WHERE (PRAGMA journal_mode) IS NOT NULL",
+    )]);
     assert!(!errors(d.path()).is_empty(), "PRAGMA in a view was accepted");
 }
 
 #[test]
 fn classification_query_cannot_do_ddl() {
-    let d = with_prs(&[("sources/prs/queries/q.sql", "CREATE TABLE prs.sneaky (x) ")]);
+    let d = with_prs(&[("modules/shell/sources/prs/queries/q.sql", "CREATE TABLE prs.sneaky (x) ")]);
     assert!(!errors(d.path()).is_empty(), "DDL in a query was accepted");
 }
 
@@ -136,7 +148,10 @@ fn classification_query_cannot_do_ddl() {
 fn additive_drop_column_refused() {
     let d = home(PRS);
     load(d.path(), Mode::Apply).unwrap();
-    write(d.path(), &[("sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n")]);
+    write(
+        d.path(),
+        &[("modules/shell/sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n")],
+    );
     assert!(errors(d.path()).contains("removed or renamed"), "dropping a column was allowed");
 }
 
@@ -144,10 +159,10 @@ fn additive_drop_column_refused() {
 fn additive_deprecated_column_read_refused() {
     let d = with_prs(&[
         (
-            "sources/prs/schema.sql",
+            "modules/shell/sources/prs/schema.sql",
             "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT,\n  old TEXT -- @deprecated gone\n);\n",
         ),
-        ("sources/prs/views/bad.sql", "SELECT id, old FROM prs.items"),
+        ("modules/shell/sources/prs/views/bad.sql", "SELECT id, old FROM prs.items"),
     ]);
     assert!(errors(d.path()).contains("deprecated"), "reading a @deprecated column was allowed");
 }
@@ -157,9 +172,9 @@ fn additive_deprecated_column_read_refused() {
 #[test]
 fn classification_now_view_via_unixepoch_is_detected_as_time_dependent() {
     let d = with_prs(&[
-        ("sources/prs/views/fresh.sql", "SELECT id, title FROM prs.items WHERE id > unixepoch() - 60"),
+        ("modules/shell/sources/prs/views/fresh.sql", "SELECT id, title FROM prs.items WHERE id > unixepoch() - 60"),
         (
-            "rules/r.json",
+            "modules/shell/rules/r.json",
             r#"{"id":"r","when":{"view":"prs_fresh"},"key":"{id}","into":"prs.add","args":{"id":"{id}","title":"{title}"}}"#,
         ),
     ]);
@@ -170,9 +185,9 @@ fn classification_now_view_via_unixepoch_is_detected_as_time_dependent() {
 #[test]
 fn classification_now_view_via_bare_date_is_detected_as_time_dependent() {
     let d = with_prs(&[
-        ("sources/prs/views/fresh.sql", "SELECT id, title FROM prs.items WHERE title > date()"),
+        ("modules/shell/sources/prs/views/fresh.sql", "SELECT id, title FROM prs.items WHERE title > date()"),
         (
-            "rules/r.json",
+            "modules/shell/rules/r.json",
             r#"{"id":"r","when":{"view":"prs_fresh"},"key":"{id}","into":"prs.add","args":{"id":"{id}","title":"{title}"}}"#,
         ),
     ]);
@@ -185,7 +200,7 @@ fn classification_now_view_via_bare_date_is_detected_as_time_dependent() {
 #[test]
 fn malformed_binary_schema_does_not_panic() {
     let d = home(PRS);
-    fs::write(d.path().join("sources/prs/schema.sql"), [0u8, 159, 146, 150, 0, 255, 200]).unwrap();
+    fs::write(d.path().join("modules/shell/sources/prs/schema.sql"), [0u8, 159, 146, 150, 0, 255, 200]).unwrap();
     let _ = load(d.path(), Mode::Check); // must return, not panic
 }
 
@@ -193,22 +208,22 @@ fn malformed_binary_schema_does_not_panic() {
 fn malformed_huge_token_does_not_panic() {
     let d = home(PRS);
     let big = format!("SELECT id, title, '{}' AS x FROM prs.items", "a".repeat(2_000_000));
-    write(d.path(), &[("sources/prs/views/big.sql", &big)]);
+    write(d.path(), &[("modules/shell/sources/prs/views/big.sql", &big)]);
     let _ = load(d.path(), Mode::Check);
 }
 
 #[test]
 fn malformed_rule_json_binary_does_not_panic() {
     let d = home(PRS);
-    fs::create_dir_all(d.path().join("rules")).unwrap();
-    fs::write(d.path().join("rules/x.json"), [0xffu8, 0x00, 0x80, b'{']).unwrap();
+    fs::create_dir_all(d.path().join("modules/shell/rules")).unwrap();
+    fs::write(d.path().join("modules/shell/rules/x.json"), [0xffu8, 0x00, 0x80, b'{']).unwrap();
     let _ = load(d.path(), Mode::Check);
 }
 
 #[test]
 fn malformed_symlinked_schema_does_not_panic() {
     let d = home(PRS);
-    let target = d.path().join("sources/prs/schema.sql");
+    let target = d.path().join("modules/shell/sources/prs/schema.sql");
     fs::remove_file(&target).unwrap();
     std::os::unix::fs::symlink("/dev/null", &target).unwrap();
     let _ = load(d.path(), Mode::Check);
@@ -249,10 +264,13 @@ fn until(engine: &Engine, name: &str, params: Value, secs: u64, done: impl Fn(&[
 #[test]
 fn invalidation_reaches_subscription_through_two_nested_views() {
     let d = with_prs(&[
-        ("sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
-        ("sources/board/views/pinned.sql", "SELECT i.id, i.title FROM board.pins p JOIN prs_items i ON i.id = p.pr"),
-        ("sources/board/writes/pin.sql", "INSERT OR IGNORE INTO board.pins (pr) VALUES (:pr)"),
-        ("sources/feed/views/top.sql", "SELECT id, title FROM board_pinned"),
+        ("modules/shell/sources/board/schema.sql", "CREATE TABLE pins (pr INTEGER PRIMARY KEY);\n"),
+        (
+            "modules/shell/sources/board/views/pinned.sql",
+            "SELECT i.id, i.title FROM board.pins p JOIN prs_items i ON i.id = p.pr",
+        ),
+        ("modules/shell/sources/board/writes/pin.sql", "INSERT OR IGNORE INTO board.pins (pr) VALUES (:pr)"),
+        ("modules/shell/sources/feed/views/top.sql", "SELECT id, title FROM board_pinned"),
     ]);
     let (engine, rx) = open(d.path());
     let (sub, rows) = engine.subscribe("feed_top", json!({})).unwrap();
@@ -295,10 +313,10 @@ fn spool_writes_replay_in_order_on_start() {
 // ---- Rule limits under concurrent writers (added in the final core pass) ----
 
 const LIMITS: &[(&str, &str)] = &[
-    ("sources/prs/views/next.sql", "SELECT id, id + 1 AS next FROM prs.items"),
-    ("sources/log/schema.sql", "CREATE TABLE notes (\n  id INTEGER PRIMARY KEY,\n  key TEXT\n);\n"),
-    ("sources/log/views/notes.sql", "SELECT id, key FROM log.notes"),
-    ("sources/log/writes/note.sql", "INSERT INTO log.notes (key) VALUES (:key)"),
+    ("modules/shell/sources/prs/views/next.sql", "SELECT id, id + 1 AS next FROM prs.items"),
+    ("modules/shell/sources/log/schema.sql", "CREATE TABLE notes (\n  id INTEGER PRIMARY KEY,\n  key TEXT\n);\n"),
+    ("modules/shell/sources/log/views/notes.sql", "SELECT id, key FROM log.notes"),
+    ("modules/shell/sources/log/writes/note.sql", "INSERT INTO log.notes (key) VALUES (:key)"),
 ];
 
 fn hammer(engine: &Engine, threads: i64, per: i64, write: impl Fn(&Engine, i64) + Sync) {
@@ -328,7 +346,7 @@ fn limits_rate_limit_is_exact_under_concurrent_writes() {
     write(
         d.path(),
         &[(
-            "rules/cap.json",
+            "modules/shell/rules/cap.json",
             r#"{"id": "cap", "when": {"view": "prs_items"}, "key": "{id}", "into": "log.note", "args": {"key": "{id}"}, "max_per_hour": 10}"#,
         )],
     );
@@ -351,7 +369,7 @@ fn limits_depth_limit_is_exact_with_unrelated_concurrent_writes() {
         &[
             ("settings.json", r#"{"max_depth": 3}"#),
             (
-                "rules/chain.json",
+                "modules/shell/rules/chain.json",
                 r#"{"id": "chain", "when": {"view": "prs_next"}, "key": "{id}", "into": "prs.add", "args": {"id": "{next}", "title": "chain"}}"#,
             ),
         ],
@@ -384,7 +402,7 @@ fn limits_depth_is_never_bypassed_by_concurrent_chains() {
         &[
             ("settings.json", r#"{"max_depth": 3, "max_per_hour": 1000}"#),
             (
-                "rules/chain.json",
+                "modules/shell/rules/chain.json",
                 r#"{"id": "chain", "when": {"view": "prs_next"}, "key": "{id}", "into": "prs.add", "args": {"id": "{next}", "title": "chain"}}"#,
             ),
         ],

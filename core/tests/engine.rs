@@ -23,25 +23,31 @@ fn write(home: &Path, files: &[(&str, &str)]) {
 }
 
 const FILES: &[(&str, &str)] = &[
-    ("sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT,\n  state TEXT\n);\n"),
-    ("sources/prs/views/items.sql", "SELECT id, title, state FROM prs.items"),
     (
-        "sources/prs/writes/upsert.sql",
+        "modules/shell/sources/prs/schema.sql",
+        "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT,\n  state TEXT\n);\n",
+    ),
+    ("modules/shell/sources/prs/views/items.sql", "SELECT id, title, state FROM prs.items"),
+    (
+        "modules/shell/sources/prs/writes/upsert.sql",
         "INSERT INTO prs.items (id, title, state) VALUES (:id, :title, :state)\nON CONFLICT (id) DO UPDATE SET title = excluded.title, state = excluded.state",
     ),
-    ("sources/prs/queries/search.sql", "SELECT id, title FROM prs.items WHERE title LIKE :text ORDER BY id"),
     (
-        "sources/board/schema.sql",
+        "modules/shell/sources/prs/queries/search.sql",
+        "SELECT id, title FROM prs.items WHERE title LIKE :text ORDER BY id",
+    ),
+    (
+        "modules/shell/sources/board/schema.sql",
         "CREATE TABLE pins (\n  pr INTEGER PRIMARY KEY\n);\nCREATE TABLE notes (\n  id INTEGER PRIMARY KEY,\n  body TEXT\n);\n",
     ),
     (
-        "sources/board/views/pinned.sql",
+        "modules/shell/sources/board/views/pinned.sql",
         "WITH p AS (SELECT pr FROM board.pins) SELECT i.id, i.title FROM p JOIN prs_items i ON i.id = p.pr",
     ),
-    ("sources/board/views/notes.sql", "SELECT id, body FROM board.notes"),
-    ("sources/board/writes/pin.sql", "INSERT OR IGNORE INTO board.pins (pr) VALUES (:pr)"),
-    ("sources/board/writes/note.sql", "INSERT INTO board.notes (body) VALUES (:body)"),
-    ("sources/feed/views/top.sql", "SELECT id, title FROM board_pinned"),
+    ("modules/shell/sources/board/views/notes.sql", "SELECT id, body FROM board.notes"),
+    ("modules/shell/sources/board/writes/pin.sql", "INSERT OR IGNORE INTO board.pins (pr) VALUES (:pr)"),
+    ("modules/shell/sources/board/writes/note.sql", "INSERT INTO board.notes (body) VALUES (:body)"),
+    ("modules/shell/sources/feed/views/top.sql", "SELECT id, title FROM board_pinned"),
 ];
 
 fn open() -> (tempfile::TempDir, Engine, Receiver<(String, Value)>) {
@@ -159,27 +165,27 @@ fn editing_a_lib_file_reloads_every_card_that_imports_it() {
     write(
         dir.path(),
         &[
-            ("cards/A.tsx", "import { n } from \"./lib/n\"\nexport default () => n\n"),
-            ("cards/B.tsx", "import { m } from \"./lib/m\"\nexport default () => m\n"),
-            ("cards/C.tsx", "export default () => 0\n"),
-            ("cards/lib/m.ts", "export { n as m } from \"./n\"\n"),
-            ("cards/lib/n.ts", "export const n = 1\n"),
+            ("modules/shell/cards/A.tsx", "import { n } from \"./lib/n\"\nexport default () => n\n"),
+            ("modules/shell/cards/B.tsx", "import { m } from \"./lib/m\"\nexport default () => m\n"),
+            ("modules/shell/cards/C.tsx", "export default () => 0\n"),
+            ("modules/shell/cards/lib/m.ts", "export { n as m } from \"./n\"\n"),
+            ("modules/shell/cards/lib/n.ts", "export const n = 1\n"),
         ],
     );
     let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && !engine.config()["cards"].as_array().unwrap().contains(&json!("C")) {
+    while Instant::now() < deadline && !engine.config()["cards"].as_array().unwrap().contains(&json!("shell/C")) {
         std::thread::sleep(Duration::from_millis(20));
     }
     pushes(&rx, Duration::from_millis(300));
-    write(dir.path(), &[("cards/lib/n.ts", "export const n = 2\n")]);
+    write(dir.path(), &[("modules/shell/cards/lib/n.ts", "export const n = 2\n")]);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut cards = Vec::new();
     while Instant::now() < deadline && cards.len() < 2 {
         cards.extend(pushes(&rx, Duration::from_millis(300)).into_iter().filter(|(e, _)| e == "card").map(|(_, p)| p));
     }
-    assert_eq!(cards, [json!({"name": "A"}), json!({"name": "B"})]);
-    for card in ["A", "B"] {
-        assert!(engine.card(card).unwrap()["lib/n.ts"].as_str().unwrap().contains('2'), "{card} is stale");
+    assert_eq!(cards, [json!({"name": "shell/A"}), json!({"name": "shell/B"})]);
+    for card in ["shell/A", "shell/B"] {
+        assert!(engine.card(card).unwrap()["shell/lib/n.ts"].as_str().unwrap().contains('2'), "{card} is stale");
     }
 }
 
@@ -188,7 +194,7 @@ fn broken_edit_keeps_last_good_state_and_fix_reloads() {
     let (dir, engine, rx) = open();
     engine.write("prs.upsert", json!({"id": 1, "title": "x", "state": "open"}), card()).unwrap();
     let (id, _) = engine.subscribe("prs_items", json!({})).unwrap();
-    write(dir.path(), &[("sources/prs/views/items.sql", "SELECT id, title, state, nope FROM prs.items")]);
+    write(dir.path(), &[("modules/shell/sources/prs/views/items.sql", "SELECT id, title, state, nope FROM prs.items")]);
     let deadline = Instant::now() + Duration::from_secs(5);
     let errors = loop {
         let errors = engine.config()["errors"].clone();
@@ -201,7 +207,7 @@ fn broken_edit_keeps_last_good_state_and_fix_reloads() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["path"].as_str().unwrap().starts_with("sources/prs/views/items.sql:"))
+        .find(|e| e["path"].as_str().unwrap().starts_with("modules/shell/sources/prs/views/items.sql:"))
         .expect("error for the edited file");
     assert!(error["message"].as_str().unwrap().contains("no such column: nope"), "{errors}");
     assert_eq!(engine.query("prs_items", json!({})).unwrap(), json!([{"id": 1, "title": "x", "state": "open"}]));
@@ -211,10 +217,10 @@ fn broken_edit_keeps_last_good_state_and_fix_reloads() {
         dir.path(),
         &[
             (
-                "sources/prs/schema.sql",
+                "modules/shell/sources/prs/schema.sql",
                 "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT,\n  state TEXT,\n  url TEXT\n);\n",
             ),
-            ("sources/prs/views/items.sql", "SELECT id, title, state, url FROM prs.items"),
+            ("modules/shell/sources/prs/views/items.sql", "SELECT id, title, state, url FROM prs.items"),
         ],
     );
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -235,10 +241,10 @@ fn edits_wait_for_agent_turns_in_the_folder_to_end() {
     write(
         dir.path(),
         &[
-            ("sources/agents/schema.sql", "CREATE TABLE turns (\n  cwd TEXT\n);\n"),
-            ("sources/agents/views/editing.sql", "SELECT cwd FROM agents.turns"),
-            ("sources/agents/writes/start.sql", "INSERT INTO agents.turns (cwd) VALUES (:cwd)"),
-            ("sources/agents/writes/stop.sql", "DELETE FROM agents.turns"),
+            ("modules/shell/sources/agents/schema.sql", "CREATE TABLE turns (\n  cwd TEXT\n);\n"),
+            ("modules/shell/sources/agents/views/editing.sql", "SELECT cwd FROM agents.turns"),
+            ("modules/shell/sources/agents/writes/start.sql", "INSERT INTO agents.turns (cwd) VALUES (:cwd)"),
+            ("modules/shell/sources/agents/writes/stop.sql", "DELETE FROM agents.turns"),
             ("settings.json", r#"{"editing": "agents_editing"}"#),
         ],
     );
@@ -248,9 +254,9 @@ fn edits_wait_for_agent_turns_in_the_folder_to_end() {
         std::thread::sleep(Duration::from_millis(20));
     }
     engine.write("prs.upsert", json!({"id": 1, "title": "x", "state": "open"}), card()).unwrap();
-    engine.write("agents.start", json!({"cwd": format!("{home}/sources")}), card()).unwrap();
+    engine.write("agents.start", json!({"cwd": format!("{home}/modules")}), card()).unwrap();
 
-    write(dir.path(), &[("sources/prs/views/items.sql", "SELECT id, title FROM prs.items")]);
+    write(dir.path(), &[("modules/shell/sources/prs/views/items.sql", "SELECT id, title FROM prs.items")]);
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(engine.query("prs_items", json!({})).unwrap(), json!([{"id": 1, "title": "x", "state": "open"}]));
 
@@ -270,7 +276,10 @@ fn a_slow_read_of_core_events_is_reported_once_per_slow_streak() {
         "(WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 800000) SELECT count(*) FROM k)";
     write(
         dir.path(),
-        &[("sources/prs/views/slow.sql", &format!("SELECT count(*) AS n, {work} AS work FROM core_events"))],
+        &[(
+            "modules/shell/sources/prs/views/slow.sql",
+            &format!("SELECT count(*) AS n, {work} AS work FROM core_events"),
+        )],
     );
     let (tx, _rx) = channel();
     let engine = Engine::open(dir.path(), Events(Mutex::new(tx))).unwrap();
@@ -293,7 +302,10 @@ fn writes_do_not_wait_for_slow_reads_and_pushes_end_on_the_latest_result() {
         "(WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < 800000) SELECT count(*) FROM k)";
     write(
         dir.path(),
-        &[("sources/prs/views/slow.sql", &format!("SELECT count(*) AS n, {work} AS work FROM prs.items"))],
+        &[(
+            "modules/shell/sources/prs/views/slow.sql",
+            &format!("SELECT count(*) AS n, {work} AS work FROM prs.items"),
+        )],
     );
     let (tx, rx) = channel();
     let engine = Engine::open(dir.path(), Events(Mutex::new(tx))).unwrap();

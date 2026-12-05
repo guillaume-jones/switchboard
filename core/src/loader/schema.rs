@@ -44,7 +44,7 @@ pub(super) fn check(sources: &[SourceFiles], data: &Path, diags: &mut Diagnostic
     static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
     let scratch_prefix = format!("{}-{}", std::process::id(), NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed));
     let mut schemas = Schemas::default();
-    for SourceFiles { name, dir, files } in sources {
+    for SourceFiles { name, dir, files, .. } in sources {
         let db = data.join(format!("{name}.db"));
         let path = format!("{dir}/schema.sql");
         let Some(schema) = files.get("schema.sql") else {

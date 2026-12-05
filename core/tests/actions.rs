@@ -27,15 +27,21 @@ fn write(home: &Path, files: &[(&str, &str)]) {
 }
 
 const BASE: &[(&str, &str)] = &[
-    ("sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT\n);\n"),
-    ("sources/prs/views/items.sql", "SELECT id, title FROM prs.items"),
-    ("sources/prs/views/next.sql", "SELECT id, id + 1 AS next FROM prs.items"),
-    ("sources/prs/writes/add.sql", "INSERT OR IGNORE INTO prs.items (id, title) VALUES (:id, 'item ' || :id)"),
-    ("sources/log/schema.sql", "CREATE TABLE notes (\n  id INTEGER PRIMARY KEY,\n  key TEXT,\n  run_id TEXT\n);\n"),
-    ("sources/log/views/notes.sql", "SELECT id, key, run_id FROM log.notes"),
-    ("sources/log/writes/note.sql", "INSERT INTO log.notes (key, run_id) VALUES (:key, :run_id)"),
+    ("modules/shell/sources/prs/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY,\n  title TEXT\n);\n"),
+    ("modules/shell/sources/prs/views/items.sql", "SELECT id, title FROM prs.items"),
+    ("modules/shell/sources/prs/views/next.sql", "SELECT id, id + 1 AS next FROM prs.items"),
     (
-        "sources/log/writes/notes.sql",
+        "modules/shell/sources/prs/writes/add.sql",
+        "INSERT OR IGNORE INTO prs.items (id, title) VALUES (:id, 'item ' || :id)",
+    ),
+    (
+        "modules/shell/sources/log/schema.sql",
+        "CREATE TABLE notes (\n  id INTEGER PRIMARY KEY,\n  key TEXT,\n  run_id TEXT\n);\n",
+    ),
+    ("modules/shell/sources/log/views/notes.sql", "SELECT id, key, run_id FROM log.notes"),
+    ("modules/shell/sources/log/writes/note.sql", "INSERT INTO log.notes (key, run_id) VALUES (:key, :run_id)"),
+    (
+        "modules/shell/sources/log/writes/notes.sql",
         "INSERT INTO log.notes (key, run_id) SELECT value, :run_id FROM json_each(:payload)",
     ),
 ];
@@ -83,7 +89,7 @@ fn until(engine: &Engine, name: &str, params: Value, secs: u64, done: impl Fn(&[
 #[test]
 fn writer_rule_fires_once_per_key_across_restarts() {
     let h = home(&[(
-        "rules/note.json",
+        "modules/shell/rules/note.json",
         r#"{"id": "note", "when": {"view": "prs_items"}, "key": "{id}", "into": "log.note", "args": {"key": "{title}"}}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -106,7 +112,7 @@ fn depth_limit_blocks_and_consumes_the_key() {
     let h = home(&[
         ("settings.json", r#"{"max_depth": 3}"#),
         (
-            "rules/chain.json",
+            "modules/shell/rules/chain.json",
             r#"{"id": "chain", "when": {"view": "prs_next"}, "key": "{id}", "into": "prs.add", "args": {"id": "{next}"}}"#,
         ),
     ]);
@@ -129,7 +135,7 @@ fn depth_limit_blocks_and_consumes_the_key() {
 #[test]
 fn rate_limit_blocks_and_disables_until_enabled() {
     let h = home(&[(
-        "rules/note.json",
+        "modules/shell/rules/note.json",
         r#"{"id": "note", "when": {"view": "prs_items"}, "key": "{id}", "into": "log.note", "args": {"key": "{title}"}, "max_per_hour": 2}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -158,9 +164,9 @@ fn rate_limit_blocks_and_disables_until_enabled() {
 fn concurrency_limit_queues_rule_runs() {
     let h = home(&[
         ("settings.json", r#"{"max_concurrency": 1}"#),
-        ("sources/prs/commands/work.sh", "#!/bin/sh\nsleep 0.3\n"),
+        ("modules/shell/sources/prs/commands/work.sh", "#!/bin/sh\nsleep 0.3\n"),
         (
-            "rules/work.json",
+            "modules/shell/rules/work.json",
             r#"{"id": "work", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.work", "args": {"pr": "{id}"}}"#,
         ),
     ]);
@@ -187,9 +193,9 @@ fn concurrency_limit_queues_rule_runs() {
 #[test]
 fn into_receives_stdout_and_args_reach_the_command() {
     let h = home(&[
-        ("sources/prs/commands/fetch", "#!/bin/sh\nread args\necho \"[\\\"$SWB_ARG_PR\\\", $args]\"\n"),
+        ("modules/shell/sources/prs/commands/fetch", "#!/bin/sh\nread args\necho \"[\\\"$SWB_ARG_PR\\\", $args]\"\n"),
         (
-            "rules/fetch.json",
+            "modules/shell/rules/fetch.json",
             r#"{"id": "fetch", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.fetch", "args": {"pr": "{id}"}, "into": "log.notes"}"#,
         ),
     ]);
@@ -207,13 +213,13 @@ fn into_receives_stdout_and_args_reach_the_command() {
 #[test]
 fn final_stdout_line_refines_state_and_finish_closes_open_runs() {
     let h = home(&[(
-        "sources/prs/commands/launch",
+        "modules/shell/sources/prs/commands/launch",
         "#!/bin/sh\necho working\necho \"{\\\"outcome\\\": \\\"open\\\", \\\"summary\\\": \\\"agent detached from $SOURCE_DIR\\\"}\"\n",
     )]);
     let (engine, _rx) = open(h.path());
     let id = engine.run("prs.launch", json!({}), card()).unwrap();
     let run = until(&engine, "core_runs", json!({"id": id}), 5, |r| r[0]["state"] == "open");
-    let source = h.path().canonicalize().unwrap().join("sources/prs");
+    let source = h.path().canonicalize().unwrap().join("modules/shell/sources/prs");
     assert_eq!(run[0]["summary"], format!("agent detached from {}", source.display()));
     engine.finish_run(&id, true, Some("merged")).unwrap();
     let run = engine.query("core_runs", json!({"id": id})).unwrap();
@@ -223,7 +229,7 @@ fn final_stdout_line_refines_state_and_finish_closes_open_runs() {
 
 #[test]
 fn a_run_sent_twice_with_its_id_starts_once() {
-    let h = home(&[("sources/prs/commands/launch", "#!/bin/sh\n")]);
+    let h = home(&[("modules/shell/sources/prs/commands/launch", "#!/bin/sh\n")]);
     let (engine, _rx) = open(h.path());
     let id = "7f6c2a8e-34d1-4b8e-9a51-0c2e9d1f6b3a";
     assert_eq!(engine.run_as(id, "prs.launch", json!({}), card()).unwrap(), id);
@@ -241,8 +247,11 @@ fn uuid_like(id: &str) -> bool {
 #[test]
 fn timeout_kills_the_process_group() {
     let h = home(&[
-        ("sources/prs/source.json", r#"{"timeouts": {"slow": 2}}"#),
-        ("sources/prs/commands/slow", "#!/bin/sh\nsleep 30 &\necho $! > \"$SWITCHBOARD_HOME/child.pid\"\nwait\n"),
+        ("modules/shell/sources/prs/source.json", r#"{"timeouts": {"slow": 2}}"#),
+        (
+            "modules/shell/sources/prs/commands/slow",
+            "#!/bin/sh\nsleep 30 &\necho $! > \"$SWITCHBOARD_HOME/child.pid\"\nwait\n",
+        ),
     ]);
     let (engine, _rx) = open(h.path());
     let start = Instant::now();
@@ -282,7 +291,7 @@ fn running_rows_whose_process_is_gone_become_unknown_on_start() {
 #[test]
 fn schedule_fires_once_per_slot_and_once_for_missed_slots() {
     let h = home(&[(
-        "rules/beat.json",
+        "modules/shell/rules/beat.json",
         r#"{"id": "beat", "when": {"schedule": "*/5 * * * *"}, "into": "log.note", "args": {"key": "beat"}}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -351,15 +360,15 @@ fn snapshot_and_restore() {
 
 #[test]
 fn degraded_start_exposes_errors_and_recovers() {
-    let h = home(&[("sources/prs/views/broken.sql", "SELECT nope FROM prs.items")]);
+    let h = home(&[("modules/shell/sources/prs/views/broken.sql", "SELECT nope FROM prs.items")]);
     let (engine, rx) = open(h.path());
     let config = engine.config();
-    assert_eq!(config["errors"][0]["path"], "sources/prs/views/broken.sql:1:8", "{config}");
+    assert_eq!(config["errors"][0]["path"], "modules/shell/sources/prs/views/broken.sql:1:8", "{config}");
     assert!(engine.query("prs_items", json!({})).is_err(), "only core is loaded");
     until(&engine, "core_events", json!({"kind": "error"}), 5, |r| {
         r.iter().any(|e| e["name"].as_str().unwrap().contains("broken.sql"))
     });
-    fs::remove_file(h.path().join("sources/prs/views/broken.sql")).unwrap();
+    fs::remove_file(h.path().join("modules/shell/sources/prs/views/broken.sql")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while engine.query("prs_items", json!({})).is_err() {
         assert!(Instant::now() < deadline, "did not recover");
@@ -373,7 +382,7 @@ fn degraded_start_exposes_errors_and_recovers() {
 #[test]
 fn ref_ids_as_strings_match_integer_and_untyped_columns() {
     let h = home(&[(
-        "sources/prs/views/raw.sql",
+        "modules/shell/sources/prs/views/raw.sql",
         "SELECT id, json_object('id', id) ->> '$.id' AS rid, CAST(id AS TEXT) AS sid FROM prs.items",
     )]);
     let (engine, _rx) = open(h.path());
@@ -395,26 +404,27 @@ fn first_run_creates_a_git_folder_from_the_template() {
     let dir = tempfile::tempdir().unwrap();
     let h = dir.path().join("home");
     let (engine, _rx) = open(&h);
-    assert!(h.join("cards/Root.tsx").exists());
+    assert!(h.join("modules/shell/cards/Root.tsx").exists());
+    assert!(fs::read_to_string(h.join("modules/base/.origin")).unwrap().contains("template/modules/base"));
     assert!(!h.join("data/spool").exists());
     assert_eq!(engine.query("ui.boards", json!({"client": "desktop"})).unwrap(), json!([]));
-    assert_eq!(fs::read_to_string(h.join(".gitignore")).unwrap(), "data/\ncards/switchboard.d.ts\n");
+    assert_eq!(fs::read_to_string(h.join(".gitignore")).unwrap(), "data/\nswitchboard.d.ts\n");
     let hook = fs::read_to_string(h.join(".git/hooks/pre-commit")).unwrap();
     assert!(hook.contains("exec \"$SWB\" check"), "{hook}");
     let log = std::process::Command::new("git").current_dir(&h).args(["log", "--oneline"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&log.stdout).lines().count(), 1);
     let config = engine.config();
-    assert_eq!(config["root"], "Root");
+    assert_eq!(config["root"], "shell/Root");
     assert_eq!(config["depth_cap"], 20);
-    assert!(config["cards"].as_array().unwrap().contains(&json!("Health")));
+    assert!(config["cards"].as_array().unwrap().contains(&json!("shell/Health")));
     assert!(config["commands"].as_array().unwrap().contains(&json!("core.snapshot")));
     assert!(config["writers"].as_array().unwrap().contains(&json!("core.rule_enable")));
     let git = |args: &[&str]| std::process::Command::new("git").current_dir(&h).args(args).output().unwrap();
-    fs::write(h.join("cards/Root.tsx"), "export default function Root() { return null }\n").unwrap();
+    fs::write(h.join("modules/shell/cards/Root.tsx"), "export default function Root() { return null }\n").unwrap();
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "edit", "--no-verify"]);
     engine.revert_last_commit().unwrap();
     assert_ne!(
-        fs::read_to_string(h.join("cards/Root.tsx")).unwrap(),
+        fs::read_to_string(h.join("modules/shell/cards/Root.tsx")).unwrap(),
         "export default function Root() { return null }\n"
     );
 }
@@ -443,16 +453,16 @@ fn report_error_and_orphans() {
 fn cards_are_served_and_recompiles_are_announced() {
     let h = home(&[
         (
-            "cards/Root.tsx",
+            "modules/shell/cards/Root.tsx",
             "import { label } from \"./lib/label\"\nexport default function Root() { return <div>{label}</div> }\n",
         ),
-        ("cards/Plain.tsx", "export default function Plain() { return <div>plain</div> }\n"),
-        ("cards/lib/label.ts", "export const label = \"one\"\n"),
+        ("modules/shell/cards/Plain.tsx", "export default function Plain() { return <div>plain</div> }\n"),
+        ("modules/shell/cards/lib/label.ts", "export const label = \"one\"\n"),
     ]);
     let (engine, rx) = open(h.path());
-    assert!(engine.card("Root").unwrap()["lib/label.ts"].as_str().unwrap().contains("`one`"));
+    assert!(engine.card("shell/Root").unwrap()["shell/lib/label.ts"].as_str().unwrap().contains("`one`"));
     assert!(engine.card("Nope").is_err());
-    write(h.path(), &[("cards/switchboard.d.ts", "declare module \"switchboard\" {}\n")]);
+    write(h.path(), &[("switchboard.d.ts", "declare module \"switchboard\" {}\n")]);
     std::thread::sleep(Duration::from_millis(400));
     assert!(!rx.try_iter().any(|(e, _)| e == "config"), "switchboard.d.ts is ignored by the watcher");
     let changed = |file: &str, text: &str| {
@@ -469,10 +479,13 @@ fn cards_are_served_and_recompiles_are_announced() {
         }
         cards
     };
-    assert_eq!(changed("cards/lib/label.ts", "export const label = \"two\"\n"), ["Root"]);
-    assert!(engine.card("Root").unwrap()["lib/label.ts"].as_str().unwrap().contains("`two`"));
-    assert_eq!(changed("cards/Plain.tsx", "export default function Plain() { return <div>three</div> }\n"), ["Plain"]);
-    assert!(engine.card("Plain").unwrap()["Plain.tsx"].as_str().unwrap().contains("three"));
+    assert_eq!(changed("modules/shell/cards/lib/label.ts", "export const label = \"two\"\n"), ["shell/Root"]);
+    assert!(engine.card("shell/Root").unwrap()["shell/lib/label.ts"].as_str().unwrap().contains("`two`"));
+    assert_eq!(
+        changed("modules/shell/cards/Plain.tsx", "export default function Plain() { return <div>three</div> }\n"),
+        ["shell/Plain"]
+    );
+    assert!(engine.card("shell/Plain").unwrap()["shell/Plain.tsx"].as_str().unwrap().contains("three"));
 }
 
 fn now_ms() -> i64 {
@@ -494,7 +507,10 @@ fn count(dir: &Path) -> usize {
 
 #[test]
 fn stderr_is_truncated_at_one_megabyte_and_empty_output_is_not_kept() {
-    let h = home(&[("sources/prs/commands/noisy", "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\n")]);
+    let h = home(&[(
+        "modules/shell/sources/prs/commands/noisy",
+        "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\n",
+    )]);
     let (engine, _rx) = open(h.path());
     let id = engine.run("prs.noisy", json!({}), card()).unwrap();
     until(&engine, "core_runs", json!({"id": id}), 10, |r| r[0]["state"] == "success");
@@ -557,7 +573,7 @@ fn snapshots_skip_unchanged_databases_and_keep_the_newest() {
 
 #[test]
 fn queued_runs_resume_after_restart() {
-    let h = home(&[("sources/prs/commands/work", "#!/bin/sh\n")]);
+    let h = home(&[("modules/shell/sources/prs/commands/work", "#!/bin/sh\n")]);
     drop(open(h.path()));
     let db = rusqlite::Connection::open(h.path().join("data/core.db")).unwrap();
     db.execute(
@@ -573,9 +589,9 @@ fn queued_runs_resume_after_restart() {
 #[test]
 fn rule_with_view_and_schedule_re_evaluates_on_its_schedule() {
     let h = home(&[
-        ("sources/prs/views/due.sql", "SELECT id, title FROM prs.items WHERE id <= unixepoch()"),
+        ("modules/shell/sources/prs/views/due.sql", "SELECT id, title FROM prs.items WHERE id <= unixepoch()"),
         (
-            "rules/due.json",
+            "modules/shell/rules/due.json",
             r#"{"id": "due", "when": {"view": "prs_due", "schedule": "* * * * *"}, "key": "{id}", "into": "log.note", "args": {"key": "{title}"}}"#,
         ),
     ]);
@@ -601,12 +617,12 @@ fn rule_with_view_and_schedule_re_evaluates_on_its_schedule() {
 fn failing_into_write_fails_the_run_without_partial_writes() {
     let h = home(&[
         (
-            "sources/log/writes/bad.sql",
+            "modules/shell/sources/log/writes/bad.sql",
             "INSERT INTO log.notes (key) SELECT value FROM json_each(:payload);\nINSERT INTO log.notes (id, key) VALUES (1, 'x');",
         ),
-        ("sources/prs/commands/emit", "#!/bin/sh\necho '[\"a\", \"b\"]'\n"),
+        ("modules/shell/sources/prs/commands/emit", "#!/bin/sh\necho '[\"a\", \"b\"]'\n"),
         (
-            "rules/emit.json",
+            "modules/shell/rules/emit.json",
             r#"{"id": "emit", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.emit", "into": "log.bad"}"#,
         ),
     ]);
@@ -623,7 +639,7 @@ fn failing_into_write_fails_the_run_without_partial_writes() {
 #[test]
 fn reload_with_a_changed_rule_definition_evaluates_the_new_one() {
     let h = home(&[(
-        "rules/note.json",
+        "modules/shell/rules/note.json",
         r#"{"id": "note", "when": {"view": "prs_items"}, "key": "{id}", "into": "log.note", "args": {"key": "v1 {title}"}}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -632,7 +648,7 @@ fn reload_with_a_changed_rule_definition_evaluates_the_new_one() {
     write(
         h.path(),
         &[(
-            "rules/note.json",
+            "modules/shell/rules/note.json",
             r#"{"id": "note", "when": {"view": "prs_items"}, "key": "{id}-v2", "into": "log.note", "args": {"key": "v2 {title}"}}"#,
         )],
     );
@@ -643,16 +659,16 @@ fn reload_with_a_changed_rule_definition_evaluates_the_new_one() {
 #[test]
 fn removing_a_rule_with_the_view_it_watches_reports_no_error() {
     let h = home(&[
-        ("sources/prs/views/open.sql", "SELECT id, title FROM prs.items"),
+        ("modules/shell/sources/prs/views/open.sql", "SELECT id, title FROM prs.items"),
         (
-            "rules/note.json",
+            "modules/shell/rules/note.json",
             r#"{"id": "note", "when": {"view": "prs_open"}, "key": "{id}", "into": "log.note", "args": {"key": "{title}"}}"#,
         ),
     ]);
     let (engine, _rx) = open(h.path());
     until(&engine, "core_rules", json!({"rule": "note"}), 5, |r| !r.is_empty());
-    fs::remove_file(h.path().join("rules/note.json")).unwrap();
-    fs::remove_file(h.path().join("sources/prs/views/open.sql")).unwrap();
+    fs::remove_file(h.path().join("modules/shell/rules/note.json")).unwrap();
+    fs::remove_file(h.path().join("modules/shell/sources/prs/views/open.sql")).unwrap();
     until(&engine, "core_rules", json!({"rule": "note"}), 5, |r| r.is_empty());
     assert_eq!(engine.query("core_events", json!({"kind": "error"})).unwrap(), json!([]));
 }
@@ -660,7 +676,7 @@ fn removing_a_rule_with_the_view_it_watches_reports_no_error() {
 #[test]
 fn a_command_outlives_the_engine_and_the_next_engine_records_its_exit() {
     let h = home(&[(
-        "sources/prs/commands/wait",
+        "modules/shell/sources/prs/commands/wait",
         "#!/bin/sh\necho $$ > \"$SWITCHBOARD_HOME/child.pid\"\nwhile [ ! -e \"$SWITCHBOARD_HOME/go\" ]; do sleep 0.05; done\necho '[\"after restart\"]'\n",
     )]);
     let (engine, _rx) = open(h.path());
@@ -689,11 +705,11 @@ fn a_command_outlives_the_engine_and_the_next_engine_records_its_exit() {
 fn a_rule_run_adopted_after_a_restart_still_writes_into() {
     let h = home(&[
         (
-            "sources/prs/commands/wait",
+            "modules/shell/sources/prs/commands/wait",
             "#!/bin/sh\ntouch \"$SWITCHBOARD_HOME/started\"\nwhile [ ! -e \"$SWITCHBOARD_HOME/go\" ]; do sleep 0.05; done\necho '[\"after restart\"]'\n",
         ),
         (
-            "rules/wait.json",
+            "modules/shell/rules/wait.json",
             r#"{"id": "wait", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.wait", "into": "log.notes"}"#,
         ),
     ]);
@@ -711,7 +727,7 @@ fn a_rule_run_adopted_after_a_restart_still_writes_into() {
 #[test]
 fn stop_ends_a_run_and_its_process_group_as_stopped() {
     let h = home(&[(
-        "sources/prs/commands/hang",
+        "modules/shell/sources/prs/commands/hang",
         "#!/bin/sh\nsleep 30 &\necho $! > \"$SWITCHBOARD_HOME/child.pid\"\nwait\n",
     )]);
     let (engine, _rx) = open(h.path());
@@ -730,17 +746,20 @@ fn stop_ends_a_run_and_its_process_group_as_stopped() {
 fn long_running_commands_read_input_lines_and_do_not_count_against_concurrency() {
     let h = home(&[
         ("settings.json", r#"{"max_concurrency": 1}"#),
-        ("sources/prs/source.json", r#"{"long_running": ["serve"]}"#),
+        ("modules/shell/sources/prs/source.json", r#"{"long_running": ["serve"]}"#),
         (
-            "sources/prs/commands/serve",
+            "modules/shell/sources/prs/commands/serve",
             "#!/bin/sh\nwhile read -r line; do \"$SWB\" write log.note key=\"$line\"; done\n",
         ),
-        ("sources/prs/commands/quick", "#!/bin/sh\n"),
+        ("modules/shell/sources/prs/commands/quick", "#!/bin/sh\n"),
         (
-            "rules/serve.json",
+            "modules/shell/rules/serve.json",
             r#"{"id": "serve", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.serve", "args": {"id": "{id}"}}"#,
         ),
-        ("rules/quick.json", r#"{"id": "quick", "when": {"view": "prs_next"}, "key": "{id}", "run": "prs.quick"}"#),
+        (
+            "modules/shell/rules/quick.json",
+            r#"{"id": "quick", "when": {"view": "prs_next"}, "key": "{id}", "run": "prs.quick"}"#,
+        ),
     ]);
     let (engine, _rx) = open(h.path());
     engine.write("prs.add", json!({"id": 1}), card()).unwrap();
@@ -791,7 +810,7 @@ fn a_rule_added_by_reload_fires_at_its_next_slot() {
     write(
         h.path(),
         &[(
-            "rules/beat.json",
+            "modules/shell/rules/beat.json",
             r#"{"id": "beat", "when": {"schedule": "*/5 * * * *"}, "into": "log.note", "args": {"key": "beat"}}"#,
         )],
     );
@@ -805,12 +824,12 @@ fn a_rule_added_by_reload_fires_at_its_next_slot() {
 fn stdout_is_bounded_tail_without_into_and_capped_with_into() {
     let h = home(&[
         (
-            "sources/prs/commands/chatty",
+            "modules/shell/sources/prs/commands/chatty",
             "#!/bin/sh\nhead -c 5000000 /dev/zero | tr '\\0' x\necho\necho '{\"outcome\": \"open\", \"summary\": \"tail kept\"}'\n",
         ),
-        ("sources/prs/commands/flood", "#!/bin/sh\nhead -c 17000000 /dev/zero | tr '\\0' x\n"),
+        ("modules/shell/sources/prs/commands/flood", "#!/bin/sh\nhead -c 17000000 /dev/zero | tr '\\0' x\n"),
         (
-            "rules/flood.json",
+            "modules/shell/rules/flood.json",
             r#"{"id": "flood", "when": {"view": "prs_items"}, "key": "{id}", "run": "prs.flood", "into": "log.notes"}"#,
         ),
     ]);
@@ -828,7 +847,7 @@ fn stdout_is_bounded_tail_without_into_and_capped_with_into() {
 #[test]
 fn schedule_only_writer_rules_skip_the_rate_limit_and_record_no_runs() {
     let h = home(&[(
-        "rules/beat.json",
+        "modules/shell/rules/beat.json",
         r#"{"id": "beat", "when": {"schedule": "* * * * *"}, "into": "log.note", "args": {"key": "beat"}}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -888,13 +907,13 @@ fn file_rules_fire_on_changes_and_on_appended_matching_lines() {
     let pattern = watched.path().join("*.log").display().to_string();
     let h = home(&[
         (
-            "rules/changed.json",
+            "modules/shell/rules/changed.json",
             &format!(
                 r#"{{"id": "changed", "when": {{"files": "{pattern}"}}, "into": "log.note", "args": {{"key": "changed"}}}}"#
             ),
         ),
         (
-            "rules/errors.json",
+            "modules/shell/rules/errors.json",
             &format!(
                 r#"{{"id": "errors", "when": {{"files": "{pattern}", "line_contains": "ERROR"}}, "into": "log.note", "args": {{"key": "{{line}}"}}}}"#
             ),
@@ -927,12 +946,12 @@ fn line_rules_keep_lines_appended_just_before_a_reload() {
             r#"{{"id": "{id}", "when": {{"files": "{pattern}", "line_contains": "ERROR"}}, "into": "log.note", "args": {{"key": "{id} {{line}}"}}}}"#
         )
     };
-    let h = home(&[("rules/errors.json", &rule("errors"))]);
+    let h = home(&[("modules/shell/rules/errors.json", &rule("errors"))]);
     let (engine, _rx) = open(h.path());
     until(&engine, "core_rules", json!({"rule": "errors"}), 5, |r| r.len() == 1);
     std::thread::sleep(Duration::from_millis(300));
     std::io::Write::write_all(&mut fs::OpenOptions::new().append(true).open(&log).unwrap(), b"ERROR one\n").unwrap();
-    write(h.path(), &[("rules/other.json", &rule("other"))]);
+    write(h.path(), &[("modules/shell/rules/other.json", &rule("other"))]);
     until(&engine, "core_rules", json!({"rule": "other"}), 5, |r| r.len() == 1);
     let notes = until(&engine, "log_notes", json!({}), 5, |r| !r.is_empty());
     assert!(notes.iter().any(|n| n["key"] == "errors ERROR one"), "{notes:?}");
@@ -945,7 +964,7 @@ fn line_rules_fire_while_a_file_is_appended_to_continuously() {
     fs::write(&log, "").unwrap();
     let pattern = watched.path().join("*.log").display().to_string();
     let h = home(&[(
-        "rules/errors.json",
+        "modules/shell/rules/errors.json",
         &format!(
             r#"{{"id": "errors", "when": {{"files": "{pattern}", "line_contains": "ERROR"}}, "into": "log.note", "args": {{"key": "{{line}}"}}}}"#
         ),
@@ -976,9 +995,9 @@ fn system_rules_fire_and_offline_waits_for_its_debounce() {
     let (wake, offline, online) = (rule("wake"), rule("offline"), rule("online"));
     let h = home(&[
         ("settings.json", r#"{"offline_debounce": 1}"#),
-        ("rules/wake.json", &wake),
-        ("rules/offline.json", &offline),
-        ("rules/online.json", &online),
+        ("modules/shell/rules/wake.json", &wake),
+        ("modules/shell/rules/offline.json", &offline),
+        ("modules/shell/rules/online.json", &online),
     ]);
     let (engine, _rx) = open(h.path());
     let keys = || -> Vec<String> {
@@ -1005,7 +1024,7 @@ fn system_rules_fire_and_offline_waits_for_its_debounce() {
 #[test]
 fn unlogged_schedule_rules_fire_once_per_slot_without_firings_or_write_events() {
     let h = home(&[(
-        "rules/beat.json",
+        "modules/shell/rules/beat.json",
         r#"{"id": "beat", "when": {"schedule": "*/5 * * * *"}, "into": "log.note", "args": {"key": "beat"}, "log": false}"#,
     )]);
     let (engine, _rx) = open(h.path());
@@ -1032,7 +1051,7 @@ fn unlogged_file_rules_with_runs_are_rate_limited_by_their_runs() {
     let rule = format!(
         r#"{{"id": "errors", "when": {{"files": "{pattern}", "line_contains": "ERROR"}}, "run": "core.notify", "args": {{"title": "{{line}}", "body": ""}}, "max_per_hour": 2, "log": false}}"#
     );
-    let h = home(&[("rules/errors.json", &rule)]);
+    let h = home(&[("modules/shell/rules/errors.json", &rule)]);
     let (engine, _rx) = open(h.path());
     until(&engine, "core_rules", json!({"rule": "errors"}), 5, |r| r.len() == 1);
     std::thread::sleep(Duration::from_millis(300));

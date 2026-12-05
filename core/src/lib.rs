@@ -8,10 +8,10 @@ mod socket;
 pub use engine::{Emitter, Engine, Origin};
 pub use loader::{
     Action, BUILTINS, CardBundle, CardCode, Diagnostic, FieldKind, FileWatch, Index, IndexField, Level, Loaded, Mode,
-    Recency, Rule, SHELL_COMMANDS, Select, Settings, Show, Source, SourceConfig, Statement, SystemEvent, Trigger,
-    Watch, Writer, load, reload,
+    Module, ModuleOrigin, Recency, RefType, Rule, SHELL_COMMANDS, Select, SettingField, Settings, Show, Source,
+    SourceConfig, Statement, SystemEvent, Trigger, Watch, Writer, load, modules, reload,
 };
-pub use maintenance::{Template, init};
+pub use maintenance::{BUILD_COMMIT, BUNDLED_URL, Template, init};
 pub use pty::Pty;
 
 use std::path::{Path, PathBuf};

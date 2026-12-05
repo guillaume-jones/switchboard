@@ -311,13 +311,15 @@ impl Shared {
         }
         if self.folder_loaded.load(SeqCst) {
             let rules: Vec<&String> = loaded.rules.keys().collect();
-            let params = json!({ "payload": rules });
-            let _ = self.tx.send(Message::Write {
-                name: "core.rules_sync".into(),
-                params,
-                origin: Origin::engine(),
-                reply: None,
-            });
+            let seeds = [
+                ("core.rules_sync", json!(rules)),
+                ("core.ref_types_seed", crate::loader::ref_type_defaults(&loaded.modules)),
+            ];
+            for (name, payload) in seeds {
+                let params = json!({ "payload": payload });
+                let _ =
+                    self.tx.send(Message::Write { name: name.into(), params, origin: Origin::engine(), reply: None });
+            }
         }
         let refreshes = self.watch_rule_views(loaded);
         self.refresh(refreshes);
@@ -413,7 +415,7 @@ impl Engine {
         let listener = UnixListener::bind(&socket).with_context(|| format!("cannot bind {}", socket.display()))?;
 
         let (changed, changes) = channel();
-        let ignored = [home.join("data"), home.join(".git"), home.join("cards/switchboard.d.ts")];
+        let ignored = [home.join("data"), home.join(".git"), home.join("switchboard.d.ts")];
         let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             // inotify also reports reads, such as the engine's own while loading.
             let changed_paths = event.is_ok_and(|e| {
@@ -551,11 +553,6 @@ impl Engine {
     /// What the shell needs to render: the root card, the palette entries, key bindings and load errors.
     pub fn config(&self) -> Value {
         let loaded = self.shared.loaded();
-        let sources: Map<String, Value> = loaded
-            .sources
-            .iter()
-            .map(|(name, source)| (name.clone(), json!({ "item_card": source.config.item_card })))
-            .collect();
         let errors: Vec<Value> = self
             .shared
             .load_errors
@@ -583,7 +580,7 @@ impl Engine {
             "reconnect_timeout": loaded.settings.reconnect_timeout.as_secs(),
             "connect_timeout": loaded.settings.connect_timeout.as_secs(),
             "queue_expiry": queue_expiry,
-            "sources": sources,
+            "styles": loaded.styles,
             "cards": loaded.cards.keys().collect::<Vec<_>>(),
             "commands": loaded.commands.keys().map(String::as_str).chain(BUILTINS).collect::<Vec<_>>(),
             "writers": loaded.writers.keys().collect::<Vec<_>>(),
@@ -592,7 +589,7 @@ impl Engine {
         })
     }
 
-    /// The card's modules, by path relative to `cards/` → their code.
+    /// The card's modules, by id (`<module>/<path relative to its cards/>`) → their code.
     pub fn card(&self, name: &str) -> Result<Value> {
         let loaded = self.shared.loaded();
         let Some(bundle) = loaded.cards.get(name) else { bail!("no card named {name}") };
@@ -601,7 +598,7 @@ impl Engine {
         Ok(json!(modules))
     }
 
-    /// Every card's modules, by path relative to `cards/` → the hash of their code, and the code whose hash is not in
+    /// Every card's modules, by id → the hash of their code, and the code whose hash is not in
     /// `have`.
     pub fn cards(&self, have: &HashSet<&str>) -> Value {
         let loaded = self.shared.loaded();

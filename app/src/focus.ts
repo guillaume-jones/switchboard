@@ -11,7 +11,7 @@ let lastClaim: Event | null = null
 const frameByElement = new WeakMap<Element, SlotFrame>()
 
 /** The card a frame is, or is a region of. */
-const cardOf = (frame: SlotFrame | null) => {
+export const cardOf = (frame: SlotFrame | null) => {
   while (frame?.region) frame = frame.parent
   return frame
 }

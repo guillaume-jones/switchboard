@@ -70,7 +70,7 @@ export async function prepareCards(cards: Record<string, CardModules>): Promise<
   }
 }
 
-/** Every card gets its own instances of the `cards/lib` helpers it imports. */
+/** Every card gets its own instances of the `lib` helpers it imports. */
 async function instantiate(name: string, modules: CardModules): Promise<CardComponent> {
   const instances: Record<string, object> = { react: React, 'react/jsx-runtime': jsxRuntime, switchboard }
   const importModule = async (id: string) => {
@@ -90,7 +90,7 @@ async function instantiate(name: string, modules: CardModules): Promise<CardComp
       '__vite_ssr_import__',
       '__vite_ssr_exports__',
       '__vite_ssr_exportAll__',
-      `${code}\n//# sourceURL=cards/${id}`,
+      `${code}\n//# sourceURL=modules/${id.replace('/', '/cards/')}`,
     )
     await evaluate(importModule, exports, exportAll)
     return exports

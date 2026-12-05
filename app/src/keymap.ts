@@ -50,9 +50,9 @@ export function variable(stack: Frame[], index: number, name: string): unknown {
   }
 }
 
-const CARD_ACTION = /^([A-Z][\w-]*)\.(.+)$/
+const CARD_ACTION = /^((?:[a-z][\w-]*\/)?[A-Z][\w-]*)\.(.+)$/
 
-/** Resolves action `name`, or `Card.name` for a capitalized card name, from frame `index` outwards. */
+/** Resolves action `name`, or `Card.name` for a capitalized (optionally qualified) card name, from frame `index` outwards. */
 export function cardAction(stack: Frame[], index: number, name: string): ActionHandler | undefined {
   const [, card, action] = CARD_ACTION.exec(name) ?? [undefined, null, name]
   for (let i = index; i >= 0; i--) {

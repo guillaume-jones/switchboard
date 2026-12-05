@@ -348,7 +348,7 @@ fn main() {
             let home = switchboard_core::home();
             let opened = Engine::open(&home, Forward(handle.clone())).map_err(|e| format!("{e:#}"));
             if opened.is_ok() {
-                let _ = fs::write(home.join("cards/switchboard.d.ts"), include_str!("../../switchboard.d.ts"));
+                let _ = fs::write(home.join("switchboard.d.ts"), include_str!("../../switchboard.d.ts"));
                 let tsconfig = home.join("tsconfig.json");
                 if !tsconfig.exists() {
                     let _ = fs::write(tsconfig, include_str!("../../../template/tsconfig.json"));

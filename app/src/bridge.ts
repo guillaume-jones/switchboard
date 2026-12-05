@@ -23,14 +23,15 @@ export type Config = {
   reconnect_timeout: number
   /** Seconds another device waits for a stream to say hello before opening another alongside it. */
   connect_timeout: number
-  sources: Record<string, { item_card?: string | null }>
+  /** Every module's styles.css, in dependency order. */
+  styles: string
   cards: string[]
   commands: string[]
   writers: string[]
   keymap: Binding[]
   errors: { path: string; message: string }[]
 }
-/** Module id (`Root.tsx`, `lib/format.ts`) to code compiled into Vite's module-runner format. */
+/** Module id (`base/Grid.tsx`, `base/lib/format.ts`) to code compiled into Vite's module-runner format. */
 export type CardModules = Record<string, string>
 
 type NoArgs = Record<string, never>

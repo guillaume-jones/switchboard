@@ -6,33 +6,33 @@ import type { Backend, Binding, CardModules, Commands, Events, Params, Row } fro
 type Args = Record<string, any>
 
 const templateCards = Object.fromEntries(
-  Object.entries(import.meta.glob<ComponentType>('../../template/cards/*.tsx', { import: 'default' })).map(
-    ([path, load]) => [path.slice(path.lastIndexOf('/') + 1, -'.tsx'.length), load],
+  Object.entries(import.meta.glob<ComponentType>('../../template/modules/*/cards/*.tsx', { import: 'default' })).map(
+    ([path, load]) => [path.replace(/^.*\/modules\/([^/]+)\/cards\/(.+)\.tsx$/, '$1/$2'), load],
   ),
 )
 /** Template cards are bundled by Vite; the code `card` returns reads them from here. */
 const bundledCards: Record<string, ComponentType> = {}
 
-/** Cards for the mock `prs` source, which the template doesn't have, written in the loader's compiled format. */
+/** Cards of a mock module over the mock `prs` source, which the template doesn't have, in the loader's compiled format. */
 const INLINE_CARDS: Record<string, string> = {
-  PRList: `
+  'mock/PRList': `
 const { jsx } = await __vite_ssr_import__("react/jsx-runtime")
 const { useState } = await __vite_ssr_import__("react")
-const { useQuery, useExpose, Item } = await __vite_ssr_import__("switchboard")
+const { useQuery, useExpose, Ref } = await __vite_ssr_import__("switchboard")
 __vite_ssr_exports__.default = function PRList() {
   const rows = useQuery("prs_items") ?? []
   const [selected, setSelected] = useState(null)
   useExpose({ selected })
   return jsx("div", { style: { padding: 4 }, children: rows.map(r => {
-    const ref = "prs:" + r.id
+    const ref = "pr:" + r.id
     return jsx("div", {
       onClick: () => setSelected(ref),
       style: { padding: "2px 4px", borderRadius: 3, background: ref === selected ? "var(--panel)" : undefined },
-      children: jsx(Item, { ref }),
+      children: jsx(Ref, { ref }),
     }, r.id)
   }) })
 }`,
-  PRItem: `
+  'mock/PRItem': `
 const { jsxs } = await __vite_ssr_import__("react/jsx-runtime")
 const { useQuery } = await __vite_ssr_import__("switchboard")
 __vite_ssr_exports__.default = function PRItem({ ref, size }) {
@@ -57,11 +57,11 @@ const db = {
     { id: 4820, title: 'Retry webhook sender on 502', ci: 'running', dismissed: false },
   ],
   boards: [
-    { id: 'main', title: 'Main', component: 'Grid', props: '{"grid":"main"}' },
-    { id: 'prs', title: 'PRs', component: 'PRList', props: '{}' },
+    { id: 'main', title: 'Main', component: 'base/Grid', props: '{"grid":"main"}' },
+    { id: 'prs', title: 'PRs', component: 'mock/PRList', props: '{}' },
   ],
   currentBoard: 'main',
-  tiles: [{ grid: 'main', id: 'prs', component: 'PRList', props: '{}', x: 0, y: 0, w: 7, h: 6 }] as Tile[],
+  tiles: [{ grid: 'main', id: 'prs', component: 'mock/PRList', props: '{}', x: 0, y: 0, w: 7, h: 6 }] as Tile[],
   sessions: [
     { id: 'a1b2', title: 'Refactor sync worker', status: 'needs_input', run_id: null, cwd: '~/src/sync' },
   ] as Session[],
@@ -76,19 +76,21 @@ const db = {
       time: now(),
       kind: 'error',
       name: 'loader',
-      message: 'sources/jira/views/open.sql: no such column: priority',
+      message: 'modules/jira/sources/jira/views/open.sql: no such column: priority',
       run_id: null,
     },
   ],
   attention: [
-    { id: 1, ref: 'prs:4812', reason: 'CI failed', level: 2, created: now() },
-    { id: 2, ref: 'sessions:a1b2', reason: 'needs input', level: 1, created: now() },
+    { id: 1, ref: 'pr:4812', reason: 'CI failed', level: 2, created: now() },
+    { id: 2, ref: 'session:a1b2', reason: 'needs input', level: 1, created: now() },
   ],
 }
 
 const hiddenSessions = new Set<string>()
 let errorsClearedThrough = 0
-const defaultTiles: Tile[] = [{ grid: 'main', id: 'todo', component: 'Todo', props: '{}', x: 0, y: 0, w: 24, h: 14 }]
+const defaultTiles: Tile[] = [
+  { grid: 'main', id: 'todo', component: 'projects/Todo', props: '{}', x: 0, y: 0, w: 24, h: 14 },
+]
 
 const VIEWS: Record<string, () => Row[]> = {
   prs_items: () => db.prs.filter(pr => !pr.dismissed).map(({ id, title, ci }) => ({ id, title, ci })),
@@ -96,6 +98,19 @@ const VIEWS: Record<string, () => Row[]> = {
   attention_open: () => db.attention,
   core_runs: () => db.runs,
   core_rules: () => db.rules,
+  core_ref_types: () => [
+    {
+      type: 'pr',
+      module: 'mock',
+      renderer: 'mock/PRItem',
+      label: 'PRs',
+      pattern: null,
+      view: null,
+      grouped: 0,
+      sort: 0,
+      inherits: 0,
+    },
+  ],
   ui_defaults: () => defaultTiles,
   attention_errors_cleared: () => [{ through: errorsClearedThrough }],
 }
@@ -128,7 +143,7 @@ const WRITERS: Record<string, (params: Args) => void> = {
   'sessions.hide': ({ id }) => void hiddenSessions.add(String(id)),
   'sessions.unhide': ({ id }) => void hiddenSessions.delete(String(id)),
   'prs.dismiss': ({ ref }) => {
-    for (const pr of db.prs) if (`prs:${pr.id}` === ref) pr.dismissed = true
+    for (const pr of db.prs) if (`pr:${pr.id}` === ref) pr.dismissed = true
   },
   'ui.set_board': ({ id }) => {
     db.currentBoard = id
@@ -210,12 +225,12 @@ const KEYMAP: Binding[] = [
   { key: 'cmd-shift-k', command: 'keymap.context' },
   { key: 'alt-j', command: 'card.focus_next' },
   { key: 'alt-k', command: 'card.focus_prev' },
-  { key: 'ctrl-tab', context: 'card:Boards', write: 'ui.next_board' },
-  { key: 'ctrl-shift-tab', context: 'card:Boards', write: 'ui.prev_board' },
-  { key: 'x', context: 'card:Boards', write: 'ui.next_board' },
-  { key: 'x', context: 'card:Health', write: null },
-  { key: 'f', context: 'card:PRList && selected', command: 'prs.fix-ci', args: { pr: '{selected}' } },
-  { key: 'd', context: 'card:PRList', write: 'prs.dismiss', args: { ref: '{selected}' } },
+  { key: 'ctrl-tab', context: 'card:shell/Boards', write: 'ui.next_board' },
+  { key: 'ctrl-shift-tab', context: 'card:shell/Boards', write: 'ui.prev_board' },
+  { key: 'x', context: 'card:shell/Boards', write: 'ui.next_board' },
+  { key: 'x', context: 'card:base/Health', write: null },
+  { key: 'f', context: 'card:mock/PRList && selected', command: 'prs.fix-ci', args: { pr: '{selected}' } },
+  { key: 'd', context: 'card:mock/PRList', write: 'prs.dismiss', args: { ref: '{selected}' } },
 ]
 
 const listeners: { [E in keyof Events]: ((payload: Events[E]) => void)[] } = {
@@ -230,7 +245,7 @@ const emit = <E extends keyof Events>(event: E, payload: Events[E]) => {
 const subscriptions = new Map<number, { name: string; params: Params; json: string }>()
 let nextSubscriptionId = 1
 
-/** Debugging handles for the devtools console, e.g. `__mockEmit('card', { name: 'Grid' })`. */
+/** Debugging handles for the devtools console, e.g. `__mockEmit('card', { name: 'base/Grid' })`. */
 Object.assign(globalThis, { __mockCards: bundledCards, __mockEmit: emit, __mockSubscriptions: subscriptions })
 
 function read(name: string, params: Params): Row[] {
@@ -266,19 +281,19 @@ type Handlers = {
 
 const handlers: Handlers = {
   config: () => ({
-    root: 'Root',
+    root: 'shell/Root',
     depth_cap: 20,
     queue_run_expiry: 3600,
     reconnect_timeout: 10,
     connect_timeout: 3,
     queue_expiry: {},
-    sources: {
-      prs: { item_card: 'PRItem' },
-      sessions: {},
-      core: {},
-      ui: {},
-      attention: {},
-    },
+    styles: Object.values(
+      import.meta.glob<string>('../../template/modules/*/styles.css', {
+        query: '?raw',
+        import: 'default',
+        eager: true,
+      }),
+    ).join('\n'),
     cards: [...Object.keys(templateCards), ...Object.keys(INLINE_CARDS)],
     commands: COMMANDS,
     writers: Object.keys(WRITERS),

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { renderMarkdown } from '../../template/cards/lib/markdown'
+import { renderMarkdown } from '../../template/modules/base/cards/lib/markdown'
 
 vi.mock('switchboard', () => ({ run: vi.fn() }))
 

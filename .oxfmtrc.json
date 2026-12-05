@@ -7,9 +7,9 @@
   "ignorePatterns": [
     "app/src-tauri/gen",
     "app/package-lock.json",
-    "template/cards/lib/marked.*",
-    "template/cards/lib/mermaid.*",
-    "template/cards/lib/octicons.*",
-    "template/cards/lib/xterm*"
+    "template/modules/*/cards/lib/marked.*",
+    "template/modules/*/cards/lib/mermaid.*",
+    "template/modules/*/cards/lib/octicons.*",
+    "template/modules/*/cards/lib/xterm*"
   ]
 }

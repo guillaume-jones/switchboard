@@ -103,6 +103,7 @@ function LoadedShell({ config }: { config: Config }) {
 
   return (
     <>
+      <style>{config.styles}</style>
       <CardSlot component={config.root} id="root" />
       {overlay?.kind === 'palette' && (
         <Palette config={config} bindings={bindings} stack={overlay.stack} close={close} execute={execute} />

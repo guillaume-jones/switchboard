@@ -38,7 +38,7 @@ declare module 'switchboard' {
    * shows the last data seen, as of `asOf` (ms since epoch), and queues writes and runs.
    */
   export function useConnection(): { state: 'online' | 'reconnecting' | 'offline'; asOf: number | undefined }
-  /** Names of every card in `cards/`, updated when cards are added or removed. */
+  /** Qualified names (`<module>/<Card>`) of every card, updated when cards are added or removed. */
   export function useCards(): string[]
   /** Sets this card's context variables, read by key bindings (`{selected}`). null or undefined means missing. */
   export function useExpose(vars: Record<string, unknown>): void
@@ -59,8 +59,14 @@ declare module 'switchboard' {
     actions?: Record<string, (args: Params, event?: KeyboardEvent | MouseEvent) => void>
     children: ReactNode
   }): ReactElement
-  /** The only way to render another card. `id` keys per-slot state such as grid geometry; the card receives it as `slot`. */
+  /**
+   * The only way to render another card. `component` is `<module>/<Card>`; a short name resolves within the calling card's
+   * module. `id` keys per-slot state such as grid geometry; the card receives it as `slot`.
+   */
   export function CardSlot(props: { component: string; props?: Params; size?: Size; id?: string }): ReactNode
-  /** Renders a ref (`prs:4812`) with its source's item_card (which receives `ref` and `size`), else the raw ref. */
-  export function Item(props: { ref: string; size?: Size }): ReactElement
+  /**
+   * Renders a ref (`<type>:<id>`, e.g. `pr:4812`) with the renderer card of its type in `core_ref_types`, which receives
+   * `ref`, `context` and `label`; else shows `label` or the raw ref.
+   */
+  export function Ref(props: { ref: string; context?: string; label?: string; size?: Size }): ReactElement
 }

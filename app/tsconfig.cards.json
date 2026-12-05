@@ -11,9 +11,16 @@
     "types": [],
     "paths": {
       "react": ["./node_modules/@types/react/index.d.ts"],
-      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"]
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime.d.ts"],
+      "base/lib/*": ["../template/modules/base/cards/lib/*"],
+      "term/lib/*": ["../template/modules/term/cards/lib/*"],
+      "docs/lib/*": ["../template/modules/docs/cards/lib/*"],
+      "chat/lib/*": ["../template/modules/chat/cards/lib/*"],
+      "projects/lib/*": ["../template/modules/projects/cards/lib/*"],
+      "github/lib/*": ["../template/modules/github/cards/lib/*"],
+      "shell/lib/*": ["../template/modules/shell/cards/lib/*"]
     }
   },
   "files": ["switchboard.d.ts"],
-  "include": ["../template/cards/*.tsx"]
+  "include": ["../template/modules/*/cards/*.tsx"]
 }

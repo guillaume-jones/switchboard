@@ -19,7 +19,7 @@ import * as bridge from './bridge'
 import type { Params, Row, Size } from './bridge'
 import { loadCard, watchCards, type CardComponent } from './cards'
 import { useLoadedConfig } from './config'
-import { claimFocus, mountSlot, releaseFocus, type SlotFrame } from './focus'
+import { cardOf, claimFocus, mountSlot, releaseFocus, type SlotFrame } from './focus'
 import type { ActionHandler } from './keymap'
 import { subscription } from './subscriptions'
 import { useRemoteStatus } from './remote'
@@ -73,8 +73,15 @@ export function useActions(actions: Record<string, ActionHandler>) {
 
 type SlotProps = { component: string; props?: Params; size?: Size; id?: string }
 
-export const CardSlot = memo(function CardSlot({ component, props, size = 'full', id }: SlotProps) {
+/** A short name (`Todo`) is a card of the calling card's module. */
+const qualify = (component: string, parent: SlotFrame | null) => {
+  const caller = cardOf(parent)?.card
+  return component.includes('/') || !caller?.includes('/') ? component : `${caller.split('/')[0]}/${component}`
+}
+
+export const CardSlot = memo(function CardSlot({ component: name, props, size = 'full', id }: SlotProps) {
   const parent = useContext(FrameContext)
+  const component = qualify(name, parent)
   const { depth_cap } = useLoadedConfig()
   const card = useSyncExternalStore(watchCards, () => loadCard(component))
   const [frame] = useState((): SlotFrame => ({
@@ -165,10 +172,18 @@ function Card({ component, props }: { component: Promise<CardComponent>; props: 
   return <Component {...props} />
 }
 
-export function Item({ ref, size = 'compact' }: { ref: string; size?: Size }) {
-  const { sources } = useLoadedConfig()
-  const [source] = ref.split(':', 1)
-  const itemCard = sources[source]?.item_card
-  const props = useMemo(() => ({ ref }), [ref])
-  return itemCard ? <CardSlot component={itemCard} props={props} size={size} /> : <span>{ref}</span>
+type RefProps = { ref: string; context?: string; label?: string; size?: Size }
+
+export function Ref({ ref, context, label, size = 'compact' }: RefProps) {
+  const { cards } = useLoadedConfig()
+  const [type] = ref.split(':', 1)
+  const renderer = useQuery<{ type: string; renderer: string | null }>('core_ref_types')?.find(
+    t => t.type === type,
+  )?.renderer
+  const props = useMemo(() => ({ ref, context, label }), [ref, context, label])
+  return renderer && cards.includes(renderer) ? (
+    <CardSlot component={renderer} props={props} size={size} />
+  ) : (
+    <span>{label ?? ref}</span>
+  )
 }

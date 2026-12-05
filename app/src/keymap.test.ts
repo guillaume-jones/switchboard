@@ -101,13 +101,14 @@ test('actions: nearest registered wins, explicit form, unregistered is missing',
   const calls: string[] = []
   const handler = (name: string) => () => void calls.push(name)
   const frames: Frame[] = [
-    { ...frame('Boards'), actions: { find: handler('boards.find') } },
+    { ...frame('shell/Boards'), actions: { find: handler('boards.find') } },
     { ...frame('Transcript'), actions: { find: handler('transcript.find'), send: handler('send') } },
     frame('Terminal'),
   ]
   cardAction(frames, 2, 'find')?.({})
-  cardAction(frames, 2, 'Boards.find')?.({})
+  cardAction(frames, 2, 'shell/Boards.find')?.({})
   expect(calls).toEqual(['transcript.find', 'boards.find'])
+  expect(cardAction(frames, 2, 'Boards.find')).toBeUndefined()
   expect(cardAction(frames, 0, 'send')).toBeUndefined()
   const bindings: Binding[] = [
     { key: 'cmd-enter', context: 'card:Transcript', action: 'save' },

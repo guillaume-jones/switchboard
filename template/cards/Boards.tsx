@@ -19,7 +19,7 @@ type Terminal = { name: string; cwd: string | null; chat: string | null }
 type SessionLink = { project: number; ref: string; item: number }
 type ChatDrag = { title: string; from?: number; target?: number; x: number; y: number }
 type SectionDrag = { title: string; key: string; target?: string; after?: boolean; x: number; y: number }
-type Section = { key: string; title: string; header: ReactNode; items: ReactNode }
+type Section = { key: string; title: string; header: ReactNode; items: ReactNode[] }
 
 /** Shown until the first board is added with `ui.add_board`. */
 const IMPLICIT_MAIN: Board = { id: 'main', title: 'Main', component: 'Grid', props: '{"grid":"main"}', current: 1 }

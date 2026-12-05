@@ -71,7 +71,9 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
 
   const scrollKey = `Doc.scroll:${editing || isText ? 'text' : 'rendered'}:${path}`
   const restoreScroll = useCallback(
-    (el: HTMLElement | null) => el && (el.scrollTop = Number(localStorage.getItem(scrollKey)) || 0),
+    (el: HTMLElement | null) => {
+      if (el) el.scrollTop = Number(localStorage.getItem(scrollKey)) || 0
+    },
     [scrollKey],
   )
   const saveScroll = (e: UIEvent<HTMLElement>) => localStorage.setItem(scrollKey, String(e.currentTarget.scrollTop))

@@ -38,7 +38,8 @@ const USAGE: &str = "usage:
       Local changes since the module's base, or upstream changes with --upstream.
   swb module pull <name>... | --all
       Merge upstream changes into each module (and the modules it requires from the same repo), and commit.
-      On conflicts the files are left with markers: resolve and commit, or git checkout -- modules/<name>.
+      On conflicts the files are left staged with markers: resolve and commit,
+      or undo with git restore --staged --worktree modules/<name>.
   swb module push <name> [--to <url> [--path <p>]] [--branch <b>]
       Push the module's local changes upstream, or publish it with --to.
 

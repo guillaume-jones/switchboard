@@ -280,8 +280,7 @@ fn statement_problems(kind: Kind, source: &str, prepared: &Prepared, sql: &str, 
     for read in &prepared.reads {
         let (db, table) = (read.db.as_str(), read.table.as_str());
         if db == "temp" {
-            let module = context.naming.module_of_source(source).unwrap_or_default();
-            problems.extend(context.naming.problem(module, table));
+            problems.extend(context.naming.module_of_source(source).and_then(|m| context.naming.problem(m, table)));
             continue;
         }
         if db == source {

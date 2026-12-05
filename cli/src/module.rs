@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
-use switchboard_core::{Module, ModuleOrigin, modules};
+use switchboard_core::{Module, ModuleOrigin, modules, valid_name};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -41,12 +41,12 @@ pub fn main(home: &Path, args: &[&str]) -> Option<ExitCode> {
 
 fn git_command(home: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
-    command.current_dir(home).args(args);
+    command.current_dir(home).args(args).stdin(Stdio::null());
     command
 }
 
 fn run(mut command: Command) -> Result<String> {
-    let out = command.stdin(Stdio::null()).output().map_err(|e| format!("git: {e}"))?;
+    let out = command.output().map_err(|e| format!("git: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -58,7 +58,7 @@ fn git(home: &Path, args: &[&str]) -> Result<String> {
 }
 
 /// `git` with a temporary index, removed afterwards.
-fn with_index<T>(home: &Path, work: impl Fn(&dyn Fn(&[&str]) -> Result<String>) -> Result<T>) -> Result<T> {
+fn with_index<T>(home: &Path, work: impl FnOnce(&dyn Fn(&[&str]) -> Result<String>) -> Result<T>) -> Result<T> {
     let index = std::env::temp_dir().join(format!("swb-module-{}.index", std::process::id()));
     let _ = fs::remove_file(&index);
     let result = work(&|args| {
@@ -74,8 +74,7 @@ fn with_index<T>(home: &Path, work: impl Fn(&dyn Fn(&[&str]) -> Result<String>) 
 fn local_tree(home: &Path, name: &str) -> Result<String> {
     let dir = format!("modules/{name}");
     with_index(home, |git| {
-        git(&["add", "-A", "--", &dir])?;
-        git(&["rm", "--cached", "-q", "--ignore-unmatch", &format!("{dir}/.origin")])?;
+        git(&["add", "-A", "--", &dir, &format!(":(exclude){dir}/.origin")])?;
         git(&["write-tree", &format!("--prefix={dir}/")])
     })
 }
@@ -179,22 +178,23 @@ fn list(home: &Path, fetch_upstream: bool) -> Result<()> {
     let all = installed(home);
     let mut fetched: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
     let mut out = Vec::new();
-    for module in modules(home) {
+    for module in all.values() {
         let name = &module.name;
         let mut entry = json!({ "name": name, "description": module.description, "origin": null, "changed": null });
         if let Some(origin) = &module.origin {
             entry["origin"] = json!({ "url": origin.url, "path": origin.path, "sha": origin.sha, "ref": origin.r#ref });
-            let base =
-                git(home, &["rev-parse", "--verify", "-q", &format!("{}:{}", origin.sha, origin.path)]).or_else(|_| {
-                    let synced = git(home, &["log", "-1", "--format=%H", "--", &format!("modules/{name}/.origin")])?;
-                    with_index(home, |git| {
-                        git(&["read-tree", &format!("{synced}:modules/{name}")])?;
-                        git(&["rm", "--cached", "-q", "--ignore-unmatch", ".origin"])?;
-                        git(&["write-tree"])
-                    })
-                });
+            let synced = format!("{}:{}", origin.sha, origin.path);
+            let base = git(home, &["rev-parse", "--verify", "-q", &synced]).map(|_| synced).or_else(|_| {
+                let commit = git(home, &["log", "-1", "--format=%H", "--", &format!("modules/{name}/.origin")])?;
+                if commit.is_empty() {
+                    return Err(commit);
+                }
+                Ok(format!("{commit}:modules/{name}"))
+            });
             if let Ok(base) = base {
-                entry["changed"] = (local_tree(home, name)? != base).into();
+                let local = local_tree(home, name)?;
+                let diff = git_command(home, &["diff", "--quiet", &base, &local, "--", ":(exclude).origin"]).status();
+                entry["changed"] = diff.is_ok_and(|s| s.code() == Some(1)).into();
             }
             if fetch_upstream {
                 let head = fetched
@@ -208,7 +208,7 @@ fn list(home: &Path, fetch_upstream: bool) -> Result<()> {
                 entry["behind"] = behind.into();
             }
         }
-        entry["warnings"] = warnings(home, &module, &all).into();
+        entry["warnings"] = warnings(home, module, &all).into();
         out.push(entry);
     }
     println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -218,6 +218,9 @@ fn list(home: &Path, fetch_upstream: bool) -> Result<()> {
 fn add(home: &Path, url: &str, path: &str, name: Option<&str>, r#ref: &str) -> Result<()> {
     let path = path.trim_matches('/');
     let name = name.unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
+    if !valid_name(name) {
+        return Err(format!("{name} is not a valid module name: use lowercase letters, digits and -"));
+    }
     let dir = format!("modules/{name}");
     if home.join(&dir).exists() {
         return Err(format!("{dir} already exists"));
@@ -250,108 +253,100 @@ fn diff(home: &Path, name: &str, upstream: bool) -> Result<()> {
     Ok(())
 }
 
+/// The tree merging the committed module with its upstream at `head`, and the conflicted paths.
+fn merge(home: &Path, name: &str, origin: &ModuleOrigin, head: &str) -> Result<(String, BTreeSet<String>)> {
+    let out = git_command(
+        home,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            "-X",
+            "ignore-space-change",
+            &format!("--merge-base={}:{}", origin.sha, origin.path),
+            &format!("HEAD:modules/{name}"),
+            &format!("{head}:{}", origin.path),
+        ],
+    )
+    .output()
+    .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    match (out.status.code(), lines.next()) {
+        (Some(0 | 1), Some(tree)) => Ok((tree.into(), lines.map(|p| format!("modules/{name}/{p}")).collect())),
+        _ => Err(format!("cannot merge {name}: {}", String::from_utf8_lossy(&out.stderr).trim())),
+    }
+}
+
 fn pull(home: &Path, names: &[&str]) -> Result<()> {
     let all = installed(home);
-    let requested: Vec<String> = if names.is_empty() {
-        all.values().filter(|m| m.origin.is_some()).map(|m| m.name.clone()).collect()
+    let mut pending: Vec<(String, Option<String>)> = if names.is_empty() {
+        all.values().filter(|m| m.origin.is_some()).map(|m| (m.name.clone(), None)).collect()
     } else {
-        names.iter().map(|n| n.to_string()).collect()
+        names.iter().map(|n| (n.to_string(), None)).collect()
     };
     let mut heads: BTreeMap<(String, String), String> = BTreeMap::new();
-    let mut targets: BTreeMap<String, (ModuleOrigin, String)> = BTreeMap::new();
-    let mut pending: Vec<(String, Option<String>)> = requested.into_iter().map(|n| (n, None)).collect();
+    let mut seen = BTreeSet::new();
+    let mut merges = BTreeMap::new();
     while let Some((name, required_at)) = pending.pop() {
-        if targets.contains_key(&name) {
+        if !seen.insert(name.clone()) {
             continue;
         }
         if !all.contains_key(&name) {
             return Err(format!("no module named {name}"));
         }
-        let origin = origin_of(home, &name)?;
+        let mut origin = origin_of(home, &name)?;
         refuse_changes(home, &name)?;
         let key = (origin.url.clone(), origin.r#ref.clone());
         let head = match required_at.or_else(|| heads.get(&key).cloned()) {
             Some(head) => head,
-            None => fetch(home, &origin.url, &origin.r#ref)?,
+            None => heads.entry(key).or_insert(fetch(home, &origin.url, &origin.r#ref)?).clone(),
         };
-        heads.insert(key, head.clone());
-        for dep in all[&name].requires.keys() {
+        let manifest = upstream_manifest(home, &head, &origin.path)?;
+        for dep in manifest["requires"].as_object().into_iter().flat_map(|r| r.keys()) {
             if all.get(dep).and_then(|d| d.origin.as_ref()).is_some_and(|o| o.url == origin.url) {
                 pending.push((dep.clone(), Some(head.clone())));
             }
         }
-        targets.insert(name, (origin, head));
-    }
-    let mut conflicts = Vec::new();
-    let mut pulled = Vec::new();
-    for (name, (mut origin, head)) in targets {
-        if origin.sha == head {
-            continue;
-        }
-        upstream_manifest(home, &head, &origin.path)?;
-        let dir = format!("modules/{name}");
-        let merged = git_command(
-            home,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                "--no-messages",
-                "-X",
-                "ignore-space-change",
-                &format!("--merge-base={}:{}", origin.sha, origin.path),
-                &format!("HEAD:{dir}"),
-                &format!("{head}:{}", origin.path),
-            ],
-        )
-        .output()
-        .map_err(|e| e.to_string())?;
-        let text = String::from_utf8_lossy(&merged.stdout).into_owned();
-        let mut lines = text.lines();
-        let tree = match (merged.status.code(), lines.next()) {
-            (Some(0 | 1), Some(tree)) => tree.to_string(),
-            _ => return Err(format!("cannot merge {name}: {}", String::from_utf8_lossy(&merged.stderr).trim())),
-        };
-        git(home, &["rm", "-r", "-q", &dir])?;
-        git(home, &["read-tree", &format!("--prefix={dir}/"), "-u", &tree])?;
-        origin.sha = head.clone();
-        write_origin(home, &name, &origin)?;
-        if merged.status.code() == Some(1) {
-            git(home, &["reset", "-q", "--", &dir])?;
-            let paths: BTreeSet<&str> = lines.collect();
-            conflicts.extend(paths.into_iter().map(|p| format!("{dir}/{p}")));
-        } else {
-            pulled.push((name, origin));
+        if origin.sha != head {
+            let merged = merge(home, &name, &origin, &head)?;
+            origin.sha = head;
+            merges.insert(name, (origin, merged));
         }
     }
-    if !conflicts.is_empty() {
-        for path in &conflicts {
-            println!("conflict: {path}");
-        }
-        return Err("conflicts: resolve the markers and commit, or undo with git checkout -- modules/<name>".into());
-    }
-    if pulled.is_empty() {
+    if merges.is_empty() {
         println!("already up to date");
         return Ok(());
     }
-    let changed = git(home, &["diff", "--cached", "--name-only", "HEAD", "--", "modules"])?;
-    let changed: Vec<&str> = changed.lines().filter(|p| home.join(p).is_file()).collect();
-    if !changed.is_empty() && Command::new("npx").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        let _ = Command::new("npx")
-            .current_dir(home)
-            .args(["--no-install", "oxfmt", "--no-error-on-unmatched-pattern"])
-            .args(&changed)
-            .output();
+    let mut conflicts = Vec::new();
+    for (name, (origin, (tree, conflicted))) in &merges {
+        let dir = format!("modules/{name}");
+        git(home, &["rm", "-r", "-q", &dir])?;
+        git(home, &["read-tree", &format!("--prefix={dir}/"), "-u", tree])?;
+        write_origin(home, name, origin)?;
+        git(home, &["add", "--", &format!("{dir}/.origin")])?;
+        conflicts.extend(conflicted);
+    }
+    let names: Vec<String> = merges.keys().cloned().collect();
+    if !conflicts.is_empty() {
+        for path in conflicts {
+            println!("conflict: {path}");
+        }
+        let dirs: Vec<String> = names.iter().map(|n| format!("modules/{n}")).collect();
+        return Err(format!(
+            "conflicts: resolve the markers and commit, or undo with git restore --staged --worktree {}",
+            dirs.join(" ")
+        ));
     }
     let mut groups: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
-    for (name, origin) in &pulled {
+    for (name, (origin, _)) in &merges {
         groups.entry((&origin.url, &origin.sha)).or_default().push(name);
     }
     let message: Vec<String> = groups
         .iter()
         .map(|((url, sha), names)| format!("Pull {} from {url}@{}", names.join(", "), short(sha)))
         .collect();
-    let names: Vec<String> = pulled.iter().map(|(n, _)| n.clone()).collect();
     commit(home, &message.join("; "), &names)?;
     warn_dependencies(home, &names);
     println!("{}", message.join("\n"));
@@ -362,8 +357,8 @@ fn push(home: &Path, name: &str, to: Option<&str>, path: Option<&str>, branch: O
     let all = installed(home);
     let module = all.get(name).ok_or_else(|| format!("no module named {name}"))?;
     refuse_changes(home, name)?;
-    let current = module.origin.clone();
-    let origin = match (to, &current) {
+    let current = module.origin.as_ref();
+    let origin = match (to, current) {
         (Some(url), _) => ModuleOrigin {
             url: url.into(),
             path: path.unwrap_or(name).trim_matches('/').into(),
@@ -374,69 +369,85 @@ fn push(home: &Path, name: &str, to: Option<&str>, path: Option<&str>, branch: O
         (None, None) => return Err(format!("{name} is local-only: publish it with swb module push {name} --to <url>")),
     };
     let target = branch.unwrap_or(&origin.r#ref);
-    let remote = git(home, &["ls-remote", &origin.url, &format!("refs/heads/{target}")])?;
-    let head = remote.split_whitespace().next().map(String::from);
-    let same_place = current.as_ref().is_some_and(|c| c.url == origin.url && c.path == origin.path);
-    if let Some(head) = &head {
-        fetch(home, &origin.url, target)?;
-        let exists = git(home, &["rev-parse", "--verify", "-q", &format!("{head}:{}", origin.path)]).is_ok();
-        if same_place && current.as_ref().is_some_and(|c| &c.sha != head) && exists {
-            return Err(format!("{} has changed upstream since {name} was last synced: pull first", origin.url));
-        }
-        if !same_place && exists {
-            return Err(format!("{} already has {}: add it with swb module add instead", origin.url, origin.path));
-        }
+    let head = fetch(home, &origin.url, &origin.r#ref).ok();
+    let parent = if target == origin.r#ref {
+        head.clone()
+    } else {
+        fetch(home, &origin.url, target).ok().or_else(|| head.clone())
+    };
+    let exists = head
+        .as_ref()
+        .is_some_and(|h| git(home, &["rev-parse", "--verify", "-q", &format!("{h}:{}", origin.path)]).is_ok());
+    if exists && !current.is_some_and(|c| c.url == origin.url && c.path == origin.path) {
+        return Err(format!("{} already has {}: add it with swb module add instead", origin.url, origin.path));
     }
-    let mut manifest: Value = fs::read_to_string(home.join(format!("modules/{name}/module.json")))
+    let subtree = |sha: &str| git(home, &["rev-parse", &format!("{sha}:{}", origin.path)]).ok();
+    if exists && current.is_some_and(|c| head.as_deref().is_some_and(|h| c.sha != h && subtree(&c.sha) != subtree(h))) {
+        return Err(format!(
+            "{} has changed since {name} was last synced: pull first (swb module pull {name})",
+            origin.url
+        ));
+    }
+    let manifest_path = format!("modules/{name}/module.json");
+    let mut manifest: Value = fs::read_to_string(home.join(&manifest_path))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
-    if let Some(requires) = manifest.get_mut("requires").and_then(Value::as_object_mut) {
-        for (dep, minimum) in requires.iter_mut() {
-            let elsewhere = all.get(dep).and_then(|d| d.origin.as_ref()).filter(|o| o.url != origin.url);
-            if let Some(dep_origin) = elsewhere.filter(|o| !o.sha.is_empty()) {
-                *minimum = dep_origin.sha.clone().into();
-            }
+        .unwrap_or_default();
+    let mut filled = false;
+    for (dep, minimum) in manifest.get_mut("requires").and_then(Value::as_object_mut).into_iter().flatten() {
+        let elsewhere =
+            all.get(dep).and_then(|d| d.origin.as_ref()).filter(|o| o.url != origin.url && !o.sha.is_empty());
+        if let Some(dep_origin) = elsewhere.filter(|o| minimum.as_str() != Some(&o.sha)) {
+            *minimum = dep_origin.sha.clone().into();
+            filled = true;
         }
     }
-    let tree = local_tree(home, name)?;
-    let pushed_tree = with_index(home, |git| {
-        if let Some(head) = &head {
-            git(&["read-tree", head])?;
-            git(&["rm", "-r", "--cached", "-q", "--ignore-unmatch", &origin.path])?;
-        }
-        git(&["read-tree", &format!("--prefix={}/", origin.path), &tree])?;
-        if !manifest.is_null() {
-            let text = format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap());
-            let blob = hash_text(home, &text)?;
-            git(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{}/module.json", origin.path)])?;
-        }
-        git(&["write-tree"])
-    })?;
-    if head
-        .as_ref()
-        .is_some_and(|h| git(home, &["rev-parse", &format!("{h}^{{tree}}")]).ok() == Some(pushed_tree.clone()))
-    {
+    if filled {
+        let text = format!("{}\n", serde_json::to_string_pretty(&manifest).unwrap());
+        fs::write(home.join(&manifest_path), text).map_err(|e| e.to_string())?;
+    }
+    let pushed = upload(home, name, &origin.path, parent.as_deref(), &origin.url, target);
+    let synced = target == origin.r#ref;
+    if filled && !(synced && matches!(pushed, Ok(Some(_)))) {
+        let _ = git(home, &["checkout", "--", &manifest_path]);
+    }
+    let Some(pushed) = pushed? else {
         println!("{name} has nothing to push");
         return Ok(());
+    };
+    if synced {
+        write_origin(home, name, &ModuleOrigin { sha: pushed.clone(), ..origin.clone() })?;
+        commit(home, &format!("Push {name} to {}@{}", origin.url, short(&pushed)), &[name.into()])?;
     }
-    let parent: Vec<&str> = head.iter().flat_map(|h| ["-p", h.as_str()]).collect();
-    let pushed = git(
-        home,
-        &[identity(home).as_slice(), &["commit-tree", &pushed_tree], &parent, &["-m", &format!("Update {name}")]]
-            .concat(),
-    )?;
-    git(home, &["push", "-q", &origin.url, &format!("{pushed}:refs/heads/{target}")])?;
-    write_origin(home, name, &ModuleOrigin { sha: pushed.clone(), ..origin.clone() })?;
-    commit(home, &format!("Push {name} to {}@{}", origin.url, short(&pushed)), &[name.into()])?;
-    println!("pushed {name} to {}@{}", origin.url, short(&pushed));
+    println!("pushed {name} to {} {target}@{}", origin.url, short(&pushed));
     Ok(())
 }
 
-fn hash_text(home: &Path, text: &str) -> Result<String> {
-    let file: PathBuf = std::env::temp_dir().join(format!("swb-module-{}.json", std::process::id()));
-    fs::write(&file, text).map_err(|e| e.to_string())?;
-    let blob = git(home, &["hash-object", "-w", &file.to_string_lossy()]);
-    let _ = fs::remove_file(&file);
-    blob
+/// Commits the module as `path` of `parent` and pushes it to `branch`; `None` when that would change nothing.
+fn upload(
+    home: &Path,
+    name: &str,
+    path: &str,
+    parent: Option<&str>,
+    url: &str,
+    branch: &str,
+) -> Result<Option<String>> {
+    let tree = local_tree(home, name)?;
+    let pushed_tree = with_index(home, |git| {
+        if let Some(parent) = parent {
+            git(&["read-tree", parent])?;
+            git(&["rm", "-r", "--cached", "-q", "--ignore-unmatch", path])?;
+        }
+        git(&["read-tree", &format!("--prefix={path}/"), &tree])?;
+        git(&["write-tree"])
+    })?;
+    if parent.is_some_and(|p| git(home, &["rev-parse", &format!("{p}^{{tree}}")]).as_ref() == Ok(&pushed_tree)) {
+        return Ok(None);
+    }
+    let parents: Vec<&str> = parent.iter().flat_map(|p| ["-p", p]).collect();
+    let message = format!("Update {name}");
+    let commit_tree = [identity(home).as_slice(), &["commit-tree", &pushed_tree], &parents, &["-m", &message]].concat();
+    let pushed = git(home, &commit_tree)?;
+    git(home, &["push", "-q", url, &format!("{pushed}:refs/heads/{branch}")])?;
+    Ok(Some(pushed))
 }

@@ -9,7 +9,7 @@ pub use engine::{Emitter, Engine, Origin};
 pub use loader::{
     Action, BUILTINS, CardBundle, CardCode, Diagnostic, FieldKind, FileWatch, Index, IndexField, Level, Loaded, Mode,
     Module, ModuleOrigin, Recency, RefType, Rule, SHELL_COMMANDS, Select, SettingField, Settings, Show, Source,
-    SourceConfig, Statement, SystemEvent, Trigger, Watch, Writer, load, modules, reload,
+    SourceConfig, Statement, SystemEvent, Trigger, Watch, Writer, load, modules, reload, valid_name,
 };
 pub use maintenance::{BUILD_COMMIT, BUNDLED_URL, Template, init};
 pub use pty::Pty;

@@ -1,7 +1,7 @@
 //! Modules: `modules/<name>/`, described by `module.json` and placed by `.origin`, in dependency order, and the naming
 //! rule: a module names only its own sources and cards, those of the modules it requires, and core's.
 
-use super::{CORE_SOURCE, Diagnostics, Mode};
+use super::{CORE_SOURCE, Diagnostics, Mode, SourceFiles};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -80,14 +80,14 @@ const MODULE_ENTRIES: [&str; 7] =
     ["module.json", "sources", "cards", "rules", "keymap.json", "styles.css", "README.md"];
 const RESERVED: [&str; 4] = [CORE_SOURCE, "react", "switchboard", "lib"];
 
-pub(crate) fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// The modules of the folder, in dependency order, without checking them.
 pub fn modules(home: &Path) -> Vec<Module> {
-    read(home, Mode::Check, &mut Diagnostics::default())
+    read(home, Mode::Apply, &mut Diagnostics::default())
 }
 
 /// Every module, in dependency order (a module after those it requires, otherwise by name).
@@ -98,19 +98,16 @@ pub(super) fn read(home: &Path, mode: Mode, diags: &mut Diagnostics) -> Vec<Modu
         }
     }
     let root = home.join("modules");
-    let mut modules = Vec::new();
-    for git in
-        [root.join(".git")].into_iter().chain(crate::sorted_entries(&root).into_iter().map(|(_, p)| p.join(".git")))
-    {
-        if git.exists() {
-            diags.error(
-                git.strip_prefix(home).unwrap_or(&git).to_string_lossy(),
-                "modules have no repository of their own: remove it, and sync with swb module pull and push",
-            );
-        }
+    let no_git = "modules have no repository of their own: remove it, and sync with swb module pull and push";
+    if root.join(".git").exists() {
+        diags.error("modules/.git", no_git);
     }
+    let mut modules = Vec::new();
     for (name, path) in crate::sorted_entries(&root) {
         let dir = format!("modules/{name}");
+        if path.join(".git").exists() {
+            diags.error(format!("{dir}/.git"), no_git);
+        }
         if !path.is_dir() {
             diags.error(dir, "only module folders belong in modules/");
             continue;
@@ -130,11 +127,12 @@ pub(super) fn read(home: &Path, mode: Mode, diags: &mut Diagnostics) -> Vec<Modu
         let manifest = format!("{dir}/module.json");
         let json =
             fs::read_to_string(path.join("module.json")).map_or(Value::Null, |t| diags.parse_json(&manifest, &t));
-        let origin = fs::read_to_string(path.join(".origin")).ok().map(|text| {
-            ModuleOrigin::parse(&text).unwrap_or_else(|| {
+        let origin = fs::read_to_string(path.join(".origin")).ok().and_then(|text| {
+            let origin = ModuleOrigin::parse(&text);
+            if origin.is_none() {
                 diags.error(format!("{dir}/.origin"), "must be {\"url\", \"path\", \"sha\", \"ref\"}");
-                ModuleOrigin { url: String::new(), path: String::new(), sha: String::new(), r#ref: String::new() }
-            })
+            }
+            origin
         });
         let mut module = parse(&name, &manifest, &json, diags);
         module.origin = origin;
@@ -163,11 +161,6 @@ pub(super) fn read(home: &Path, mode: Mode, diags: &mut Diagnostics) -> Vec<Modu
         }
     }
     modules
-}
-
-/// The line of a leftover merge conflict marker in `text`, counting from 1.
-pub(super) fn conflict_line(text: &str) -> Option<usize> {
-    text.lines().position(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")).map(|i| i + 1)
 }
 
 fn parse(name: &str, path: &str, json: &Value, diags: &mut Diagnostics) -> Module {
@@ -216,13 +209,13 @@ fn parse(name: &str, path: &str, json: &Value, diags: &mut Diagnostics) -> Modul
         }
         Some(_) => diags.error(path, "requires must map module names to \"\" or a minimum commit sha"),
     }
-    let entries = |key: &str, allowed: &[&str], diags: &mut Diagnostics| -> Vec<Map<String, Value>> {
+    let entries = |key: &str, allowed: &[&str], diags: &mut Diagnostics| -> Vec<&Map<String, Value>> {
         let Some(value) = fields.get(key) else { return Vec::new() };
         let Some(items) = value.as_array().filter(|a| a.iter().all(Value::is_object)) else {
             diags.error(path, format!("{key} must be an array of objects"));
             return Vec::new();
         };
-        let items: Vec<_> = items.iter().filter_map(Value::as_object).cloned().collect();
+        let items: Vec<_> = items.iter().filter_map(Value::as_object).collect();
         for item in &items {
             for k in item.keys().filter(|k| !allowed.contains(&k.as_str())) {
                 diags.error(path, format!("unknown field {key}[].{k} (expected {})", allowed.join(", ")));
@@ -236,7 +229,7 @@ fn parse(name: &str, path: &str, json: &Value, diags: &mut Diagnostics) -> Modul
             diags.error(path, "ref_types[] need a type and a renderer (a card of this module)");
             continue;
         };
-        if !r#type.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') || r#type.is_empty() {
+        if !valid_name(&r#type) {
             diags.error(path, format!("ref type {} must be a lowercase singular name, like pr or session", r#type));
         }
         module.ref_types.push(RefType {
@@ -278,17 +271,21 @@ fn version(text: &str) -> Option<(u64, u64, u64)> {
 
 /// Each module after the modules it requires, otherwise by name. A cycle is an error.
 fn ordered(mut pending: Vec<Module>, diags: &mut Diagnostics) -> Vec<Module> {
-    let present: BTreeSet<String> = pending.iter().map(|m| m.name.clone()).collect();
-    let mut placed: Vec<Module> = Vec::new();
+    let mut placed = Vec::new();
     while !pending.is_empty() {
-        let done: BTreeSet<&str> = placed.iter().map(|m| m.name.as_str()).collect();
-        let ready = pending
-            .iter()
-            .position(|m| m.requires.keys().all(|r| done.contains(r.as_str()) || !present.contains(r) || *r == m.name));
-        let next = ready.unwrap_or_else(|| {
-            let cycle: Vec<&str> = pending.iter().map(|m| m.name.as_str()).collect();
+        let waits_for = |m: &Module| pending.iter().position(|o| o.name != m.name && m.requires.contains_key(&o.name));
+        let next = pending.iter().position(|m| waits_for(m).is_none()).unwrap_or_else(|| {
+            let mut chain = vec![0];
+            let start = loop {
+                let next = waits_for(&pending[chain[chain.len() - 1]]).unwrap_or_default();
+                match chain.iter().position(|&i| i == next) {
+                    Some(start) => break start,
+                    None => chain.push(next),
+                }
+            };
+            let cycle: Vec<&str> = chain[start..].iter().map(|&i| pending[i].name.as_str()).collect();
             diags.error("modules", format!("requires form a cycle between {}", cycle.join(", ")));
-            0
+            chain[start]
         });
         placed.push(pending.remove(next));
     }
@@ -334,7 +331,7 @@ pub(super) struct Naming {
 }
 
 impl Naming {
-    pub(super) fn new(modules: &[Module]) -> Naming {
+    pub(super) fn new(modules: &[Module], sources: &[SourceFiles]) -> Naming {
         let allowed = modules
             .iter()
             .map(|m| {
@@ -342,11 +339,7 @@ impl Naming {
                 (m.name.clone(), names)
             })
             .collect();
-        Naming { allowed, sources: BTreeMap::from([(CORE_SOURCE.into(), CORE_SOURCE.into())]) }
-    }
-
-    pub(super) fn add_source(&mut self, source: &str, module: &str) {
-        self.sources.insert(source.into(), module.into());
+        Naming { allowed, sources: sources.iter().map(|s| (s.name.clone(), s.module.clone())).collect() }
     }
 
     pub(super) fn module_of_source(&self, source: &str) -> Option<&str> {
@@ -382,18 +375,20 @@ fn sql(text: &str) -> String {
 }
 
 /// `core_ref_details`: the union of every ref type's details view.
-pub(super) fn ref_details_view(
-    modules: &[Module],
-    view_exists: impl Fn(&str) -> bool,
-    diags: &mut Diagnostics,
-) -> String {
+pub(super) fn ref_details_view(modules: &[Module], sources: &[SourceFiles], diags: &mut Diagnostics) -> String {
+    let view_exists = |view: &str| {
+        view.split_once('_').is_some_and(|(source, file)| {
+            sources.iter().any(|s| s.name == source && s.files.contains_key(&format!("views/{file}.sql")))
+        })
+    };
     let mut selects = Vec::new();
     for module in modules {
         for view in module.ref_types.iter().filter_map(|t| t.view.as_deref()) {
-            if view_exists(view) {
-                selects.push(format!("SELECT ref, title, status, tone FROM \"{view}\""));
-            } else {
+            let select = format!("SELECT ref, title, status, tone FROM \"{view}\"");
+            if !view_exists(view) {
                 diags.error(format!("modules/{}/module.json", module.name), format!("ref_types: no view named {view}"));
+            } else if !selects.contains(&select) {
+                selects.push(select);
             }
         }
     }
@@ -442,24 +437,16 @@ pub(crate) fn ref_type_defaults(modules: &[Module]) -> Value {
 /// Qualifies the short card names of a module's key binding: `card:Name` in its context, and `Name.action`.
 pub(super) fn qualify_binding(module: &str, binding: &mut Value) {
     if let Some(Value::String(context)) = binding.get_mut("context") {
-        let mut out = String::new();
-        let mut rest = context.as_str();
-        while let Some(at) = rest.find("card:") {
-            let at_token_start = at == 0 || rest[..at].ends_with([' ', '&', '|', '!', '>', '(']);
-            let name_start = at + "card:".len();
-            let name_len =
-                rest[name_start..].find([' ', '&', '|', '!', '>', '(', ')']).unwrap_or(rest.len() - name_start);
-            let name = &rest[name_start..name_start + name_len];
-            out.push_str(&rest[..name_start]);
-            if at_token_start && !name.contains('/') && !name.is_empty() {
-                out.push_str(module);
-                out.push('/');
-            }
-            out.push_str(name);
-            rest = &rest[name_start + name_len..];
-        }
-        out.push_str(rest);
-        *context = out;
+        const DELIMITERS: [char; 7] = [' ', '&', '|', '!', '>', '(', ')'];
+        *context = context
+            .split_inclusive(DELIMITERS)
+            .map(|token| match token.strip_prefix("card:") {
+                Some(name) if !name.contains('/') && !name.trim_end_matches(DELIMITERS).is_empty() => {
+                    format!("card:{module}/{name}")
+                }
+                _ => token.to_string(),
+            })
+            .collect();
     }
     if let Some(Value::String(action)) = binding.get_mut("action")
         && let Some((card, _)) = action.split_once('.')

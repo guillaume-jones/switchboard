@@ -277,7 +277,7 @@ fn resolve_import(
     for part in importer_dir.split('/').chain(spec.split('/')) {
         match part {
             "" | "." => {}
-            ".." => escapes_module |= parts.pop().is_none() || parts.is_empty(),
+            ".." => escapes_module |= parts.pop().is_none(),
             part => parts.push(part),
         }
     }

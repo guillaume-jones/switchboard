@@ -14,7 +14,7 @@ pub use cards::{CardBundle, CardCode};
 pub use config::{Action, FileWatch, Rule, Settings, SourceConfig, SystemEvent, Trigger, Watch};
 pub use indexes::{FieldKind, Index, IndexField, Recency, Show};
 pub(crate) use modules::ref_type_defaults;
-pub use modules::{Module, ModuleOrigin, RefType, SettingField, modules};
+pub use modules::{Module, ModuleOrigin, RefType, SettingField, modules, valid_name};
 
 use config::RuleContext;
 use include_dir::{Dir, include_dir};
@@ -136,7 +136,6 @@ impl Loaded {
 
 #[derive(Debug)]
 pub struct Source {
-    pub module: String,
     /// `data/<source>.db`, for a source with a `schema.sql`.
     pub db: Option<PathBuf>,
     pub config: SourceConfig,
@@ -206,6 +205,13 @@ impl Diagnostics {
         self.0.iter().any(Diagnostic::is_error)
     }
 
+    /// Reports a leftover merge conflict marker in the text of the file at `path`.
+    fn conflict(&mut self, path: impl FnOnce() -> String, text: &str) {
+        if let Some(line) = text.lines().position(|l| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ")) {
+            self.error(format!("{}:{}", path(), line + 1), "unresolved merge conflict: resolve it, then commit");
+        }
+    }
+
     /// `Null` when the text is invalid, which is reported.
     fn parse_json(&mut self, path: &str, text: &str) -> Value {
         serde_json::from_str(text).unwrap_or_else(|e| {
@@ -261,20 +267,9 @@ fn load_scoped(
         Scope::Folder => modules::read(home, mode, &mut diags),
         Scope::CoreOnly => Vec::new(),
     };
-    let mut naming = modules::Naming::new(&modules);
     let mut source_files = read_sources(home, &modules, &mut diags);
-    for source in &source_files {
-        naming.add_source(&source.name, &source.module);
-    }
-    let view_files: BTreeSet<String> = source_files
-        .iter()
-        .flat_map(|s| {
-            s.files
-                .keys()
-                .filter_map(|rel| Some(format!("{}_{}", s.name, rel.strip_prefix("views/")?.strip_suffix(".sql")?)))
-        })
-        .collect();
-    let ref_details = modules::ref_details_view(&modules, |v| view_files.contains(v), &mut diags);
+    let naming = modules::Naming::new(&modules, &source_files);
+    let ref_details = modules::ref_details_view(&modules, &source_files, &mut diags);
     source_files[0].files.insert("views/ref_details.sql".into(), ref_details);
     source_files[0].files.insert("views/settings.sql".into(), modules::settings_view(&modules));
     let commands = collect_commands(home, &source_files, &mut diags);
@@ -314,22 +309,21 @@ fn load_scoped(
                 }
             }
         }
-        let source_texts =
-            source_files.iter().flat_map(|s| s.files.iter().map(move |(rel, t)| (format!("{}/{rel}", s.dir), t)));
-        let card_texts = card_modules.iter().map(|(rel, text)| (cards::path(rel), text));
-        for (path, text) in source_texts.chain(card_texts) {
-            if let Some(line) = modules::conflict_line(text) {
-                diags.error(format!("{path}:{line}"), "unresolved merge conflict: resolve it, then commit");
+        for s in &source_files {
+            for (rel, text) in &s.files {
+                diags.conflict(|| format!("{}/{rel}", s.dir), text);
             }
+        }
+        for (rel, text) in &card_modules {
+            diags.conflict(|| cards::path(rel), text);
         }
     }
 
     let mut sources = BTreeMap::new();
-    for SourceFiles { name, module, dir, files } in &source_files {
+    for SourceFiles { name, dir, files, .. } in &source_files {
         let json = files.get("source.json").map_or(Value::Null, |t| diags.parse_json(&format!("{dir}/source.json"), t));
         let config = SourceConfig::parse(name, dir, &json, &commands, &mut diags);
-        sources
-            .insert(name.clone(), Source { module: module.clone(), db: schemas.databases.get(name).cloned(), config });
+        sources.insert(name.clone(), Source { db: schemas.databases.get(name).cloned(), config });
     }
 
     let module_rules: Vec<(String, String)> = modules
@@ -367,13 +361,13 @@ fn load_scoped(
     for (text, module, path) in &fragments {
         let json = diags.parse_json(path, text);
         let bindings = config::parse_keymap(json, path, *module, &rule_context, &mut diags);
-        for binding in module.iter().flat_map(|module| bindings.iter().map(move |b| (module, b))) {
-            let key = |k: &str| binding.1.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-            if let Some(other) = bound.insert((key("key"), key("context")), binding.0).filter(|o| o != binding.0) {
-                diags.warn(
-                    path,
-                    format!("{} in context \"{}\" is also bound by module {other}", key("key"), key("context")),
-                );
+        if let Some(module) = *module {
+            for binding in &bindings {
+                let field = |k: &str| binding.get(k).and_then(Value::as_str).unwrap_or_default();
+                let (key, context) = (field("key"), field("context"));
+                if let Some(other) = bound.insert((key.into(), context.into()), module).filter(|o| *o != module) {
+                    diags.warn(path, format!("{key} in context \"{context}\" is also bound by module {other}"));
+                }
             }
         }
         keymap.extend(bindings);
@@ -384,6 +378,7 @@ fn load_scoped(
     for module in &modules {
         let path = format!("modules/{}/styles.css", module.name);
         let Some(css) = read_text(home, &path) else { continue };
+        diags.conflict(|| path.clone(), &css);
         for class in modules::top_level_classes(&css) {
             if let Some(other) = classes.insert(class.clone(), &module.name) {
                 diags.warn(&path, format!("{class} is also defined by module {other}"));
@@ -393,8 +388,6 @@ fn load_scoped(
         styles.push('\n');
     }
 
-    let manifests: Vec<String> =
-        modules.iter().filter_map(|m| read_text(home, &format!("modules/{}/module.json", m.name))).collect();
     let mentioning_texts: Vec<&str> = source_files
         .iter()
         .flat_map(|s| s.files.iter())
@@ -410,7 +403,7 @@ fn load_scoped(
         .chain(card_modules.values().map(String::as_str))
         .chain(module_rules.iter().map(|(_, text)| text.as_str()))
         .chain(fragments.iter().map(|(text, ..)| text.as_str()))
-        .chain(manifests.iter().map(String::as_str))
+        .chain(modules.iter().flat_map(|m| &m.ref_types).filter_map(|t| t.view.as_deref()))
         .collect();
     let mut mentioned = HashSet::new();
     mentioning_texts.iter().for_each(|text| sql_text::add_words(text, &mut mentioned));

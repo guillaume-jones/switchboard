@@ -10,6 +10,7 @@ import {
   type InputHTMLAttributes,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import { mutate, Region, run, useQuery } from 'switchboard'
 import { clickedCode, copyCode, DOC, fileChip, IMAGE, renderMarkdown, sendOpenDoc } from './markdown'
@@ -68,8 +69,10 @@ export function Bubble({
   faded,
   action,
   onRunCode,
+  author,
 }: {
   role: string
+  author?: string
   label: string
   text: string
   faded?: boolean
@@ -97,13 +100,16 @@ export function Bubble({
     return { body, html: renderMarkdown(body).replace(/ATTACHMENTCHIP(\d+)END/g, (_, i) => chips[Number(i)]) }
   }, [role, text, mobile])
   return (
-    <div style={{ ...BUBBLE, ...(role === 'user' ? USER : ASSISTANT) }}>
+    <div style={{ ...BUBBLE, ...(role === 'user' && !author ? USER : ASSISTANT) }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', opacity }}>
           <span
-            style={{ color: role === 'user' ? 'color-mix(in srgb, var(--accent) 60%, var(--muted))' : 'var(--claude)' }}
+            style={{
+              color:
+                role === 'user' && !author ? 'color-mix(in srgb, var(--accent) 60%, var(--muted))' : 'var(--claude)',
+            }}
           >
-            {role === 'user' ? 'User' : 'Agent'}
+            {author ?? (role === 'user' ? 'User' : 'Agent')}
           </span>{' '}
           · {label}
         </span>
@@ -218,10 +224,12 @@ export const WAITING = ['needs_permission', 'needs_input']
 export const TONES: Record<string, string> = {
   working: 'info',
   waiting: 'agents',
-  needs_permission: 'warn',
-  needs_input: 'warn',
+  needs_permission: 'needs',
+  needs_input: 'needs',
+  question: 'warn',
   ready: 'good',
   errored: 'bad',
+  failure: 'bad',
 }
 const HOSTS: Record<string, string> = {
   background: 'Claude',
@@ -289,6 +297,7 @@ export const hostName = (session: Session) => HOSTS[session.host ?? ''] ?? sessi
 export type Session = {
   id: string
   title: string
+  provisional?: number
   status: string
   cwd: string | null
   host: string | null
@@ -300,8 +309,9 @@ export type Session = {
   decision: string | null
   updated: string
   hidden: number
-  notified?: number
+  unread?: number
   model?: string | null
+  effort?: string | null
 }
 
 const SAVE_DELAY = 500
@@ -610,6 +620,99 @@ function unqueue(entry: Outbox) {
   return mutate('sessions.queue_cancel', { session, queued_at: entry.queued_at })
 }
 
+/** Takes quotes (`sendQuote`) from inside `root` into session `id`'s draft, focusing the `box` text area under `root`. */
+export function useQuotes(root: RefObject<HTMLElement | null>, id: string, box: string) {
+  const mobile = useMobile()
+  useEffect(() => {
+    const element = root.current
+    if (!element) return
+    const onQuote = (e: Event) => {
+      e.preventDefault()
+      e.stopPropagation()
+      setDraft(
+        draftKey(id),
+        current => `${current.trimEnd() ? `${current.trimEnd()}\n\n` : ''}${(e as CustomEvent<string>).detail}\n\n`,
+      )
+      if (mobile) return
+      requestAnimationFrame(() => {
+        const area = element.querySelector<HTMLTextAreaElement>(box)
+        area?.focus()
+        area?.setSelectionRange(area.value.length, area.value.length)
+      })
+    }
+    element.addEventListener('quote', onQuote)
+    return () => element.removeEventListener('quote', onQuote)
+  }, [id, mobile])
+}
+
+const CLOCK_SKEW = 5000
+
+/**
+ * Messages sent to `session` from this device (`usePending`) or still being sent from another (`useOutbox`), until they
+ * show up in its `messages`, each with its outbox entry once Claude has been sent it. Shown with `Sending`.
+ */
+export function useSending(
+  session: string,
+  messages: { role: string; at: string; text: string; tool_id?: string | null }[],
+) {
+  const entries = useOutbox(session)
+  const pending = usePending(session)
+  const echoed = ({ text, at }: Pending) =>
+    messages.some(
+      m => m.role === 'user' && !m.tool_id && Date.parse(m.at) >= at - CLOCK_SKEW && containsMessage(m.text, text),
+    )
+  const outboxed = (state: (s: Outbox['state']) => boolean, { text, at }: Pending) =>
+    entries.find(e => state(e.state) && e.queued_at >= at - CLOCK_SKEW && containsMessage(outboxText(e), text))
+  useEffect(() => {
+    setPending(session, sends => {
+      const kept = sends.filter(p => !echoed(p))
+      const added = entries
+        .filter(e => e.state === 'sending' && !kept.some(p => containsMessage(outboxText(e), p.text)))
+        .map(e => ({ text: outboxText(e), at: e.queued_at }))
+        .filter(p => !echoed(p))
+      return kept.length === sends.length && !added.length ? sends : [...kept, ...added]
+    })
+  }, [messages, entries, pending])
+  return pending
+    .filter(p => !echoed(p) && !outboxed(s => s !== 'sending', p))
+    .map(p => ({ ...p, entry: outboxed(s => s === 'sending', p) }))
+}
+
+/** `useSending`'s messages as faded user messages, with an interrupt for one Claude has been sent but not taken. */
+export function Sending({
+  session,
+  sends,
+  onError,
+}: {
+  session: Session
+  sends: ReturnType<typeof useSending>
+  onError: (message: string) => void
+}) {
+  return sends.map(p => (
+    <Bubble
+      key={`${p.at}:${p.text}`}
+      role="user"
+      label="Sending"
+      text={p.text}
+      faded
+      action={
+        p.entry &&
+        interruptible(session, p.entry) && (
+          <button
+            type="button"
+            className="ghost"
+            style={QUEUE_BUTTON}
+            title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
+            onClick={() => run('sessions.stop', { session: session.id }).catch((e: Error) => onError(e.message))}
+          >
+            Interrupt
+          </button>
+        )
+      }
+    />
+  ))
+}
+
 export const busy = (session: Session) => ['working', 'waiting'].includes(session.status)
 
 /** A message Claude has been sent but not taken yet, which an interrupt (`sessions.stop`) hands to it at once. */
@@ -639,7 +742,26 @@ export function withAttachments<K extends string>(param: K, prompt: string, file
   }
 }
 
-export type SendMode = 'send' | 'interrupt' | 'queue'
+type SendMode = 'send' | 'fork' | 'queue'
+
+export type Reply = { uuid: string; text: string }
+
+const MIN_QUOTE = 20
+const plain = (text: string) =>
+  text
+    .replace(/[*_`#>|~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+
+/** The latest of `replies` that contains a line of `text` at least MIN_QUOTE long, else the latest reply. */
+export const forkPoint = (text: string, replies: Reply[]) => {
+  const lines = text
+    .split('\n')
+    .map(plain)
+    .filter(line => line.length >= MIN_QUOTE)
+  return (replies.findLast(reply => lines.some(line => plain(reply.text).includes(line))) ?? replies.at(-1))?.uuid
+}
 
 export const QUEUE_BUTTON: CSSProperties = { minHeight: 0, padding: '0 8px', fontSize: 12 }
 
@@ -718,8 +840,8 @@ export function MessageBox({
   cwd?: string | null
   /** Replaces send with a stop button while the box is empty. */
   onStop?: () => void
-  /** Adds interrupt and queue sends: a long press on send shows them, and the composer region's `interrupt` and `queue` actions. */
-  modes?: boolean
+  /** Other sends: a long press on send shows them, and the composer region has an action for each. */
+  modes?: Exclude<SendMode, 'send'>[]
 }) {
   const [text, setText] = useDraft(draft)
   const commandRows = useQuery<{ cwd: string; name: string }>('sessions_commands') ?? []
@@ -806,9 +928,12 @@ export function MessageBox({
     setText(current => {
       const el = box.current?.value === current ? box.current : null
       const [from, to] = el ? [el.selectionStart, el.selectionEnd] : [current.length, current.length]
-      const lead = /\S$/.test(current.slice(0, from)) ? ' ' : ''
+      const before = current.slice(0, from)
+      const lead = /\S$/.test(before) ? ' ' : ''
+      const midSentence = !/(^|[.!?…]["'”’)\]]*)\s*$|\n\s*$/.test(before)
+      const text = midSentence ? speech.replace(/^(?!I\b)[A-Z](?![A-Z])/, c => c.toLowerCase()) : speech
       at = from
-      inserted = lead + speech + (/^\S/.test(current.slice(to)) ? ' ' : '')
+      inserted = lead + text + (/^\S/.test(current.slice(to)) ? ' ' : '')
       replaced = current.slice(from, to)
       if (el) end = from + lead.length + speech.length
       return current.slice(0, from) + inserted + current.slice(to)
@@ -850,11 +975,7 @@ export function MessageBox({
   return (
     <Region
       name="composer"
-      actions={
-        modes
-          ? { send: () => send(), interrupt: () => send('interrupt'), queue: () => send('queue') }
-          : { send: () => send() }
-      }
+      actions={{ send: () => send(), ...Object.fromEntries((modes ?? []).map(mode => [mode, () => send(mode)])) }}
     >
       <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {matches.length > 0 && (
@@ -1022,39 +1143,45 @@ export function MessageBox({
               >
                 {(
                   [
-                    ['queue', 'Queue until Claude finishes its turn (⌘⌥↩)', <QueueIcon />],
-                    ['interrupt', "Interrupt Claude's turn to send (⌘⇧↩)", <InterruptIcon />],
+                    ['queue', 'Queue until Claude finishes its turn (⌘⇧↩)', <QueueIcon />],
+                    [
+                      'fork',
+                      'Fork from the quoted reply, else the last one, to send (⌘⌥↩)',
+                      <Icon name="repo-forked" size={16} />,
+                    ],
                     ['send', 'Send (⌘↩)', <SendIcon />],
                   ] as const
-                ).map(([mode, title, icon]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className="primary icon round send"
-                    title={title}
-                    aria-label={title}
-                    onClick={() => send(mode)}
-                  >
-                    {icon}
-                  </button>
-                ))}
+                )
+                  .filter(([mode]) => mode === 'send' || modes?.includes(mode))
+                  .map(([mode, title, icon]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className="primary icon round send"
+                      title={title}
+                      aria-label={title}
+                      onClick={() => send(mode)}
+                    >
+                      {icon}
+                    </button>
+                  ))}
               </span>
             ) : (
               <button
                 type="submit"
                 className="primary icon round send"
                 disabled={!text.trim() || uploading.length > 0 || dictating}
-                title={modes ? 'Send (hold for interrupt or queue)' : 'Send'}
+                title={modes?.length ? `Send (hold to ${modes.join(' or ')})` : 'Send'}
                 aria-label="Send"
                 onPointerDown={() => {
-                  if (!modes) return
+                  if (!modes?.length) return
                   press.current = {
                     timer: window.setTimeout(() => ((press.current.long = true), setExpanded('open')), 450),
                   }
                 }}
                 onPointerUp={releasePress}
                 onPointerLeave={releasePress}
-                onContextMenu={e => modes && e.preventDefault()}
+                onContextMenu={e => modes?.length && e.preventDefault()}
                 onClick={e => {
                   if (!press.current.long) return
                   e.preventDefault()
@@ -1073,16 +1200,34 @@ export function MessageBox({
 
 /**
  * Message box for a session. Send (⌘↩) adds a follow-up to `sessions.queue`, which the desktop sends at once, where Claude
- * takes it at its next pause; interrupt (⌘⇧↩) also stops Claude's turn so it takes it now, and queue (⌘⌥↩) holds it until
- * Claude is neither working nor asking for a permission; the card must show the queue with `QueuedMessage`. Sending an empty
- * box sends the queue now, or interrupts Claude's turn so that it takes the message waiting for it; Esc moves a queued
- * message back into the box.
+ * takes it at its next pause; queue (⌘⇧↩) holds it until Claude is neither working nor asking for a permission, and fork
+ * (⌘⌥↩) sends it to a new session forked at the latest of `replies` it quotes (`forkPoint`), which the card shows as a
+ * thread there; without `replies` there is no fork. The card must show the queue with `QueuedMessage`. Sending an empty box sends the queue now, or interrupts Claude's turn so that it
+ * takes the message waiting for it; Esc moves a queued message back into the box.
  */
-export function Composer({ session, onError }: { session: Session; onError: (message: string) => void }) {
+export function Composer({
+  session,
+  replies,
+  onError,
+}: {
+  session: Session
+  replies?: Reply[]
+  onError: (message: string) => void
+}) {
   const entries = useOutbox(session.id)
   const queued = entries.find(e => e.state !== 'sending')
   const editing = !!useQuery('sessions_rewinds', { session: session.id })?.length
   const fail = (e: Error) => onError(e.message)
+  const [fork, setFork] = useState<{ run: string; prompt: string; files: Attachment[] }>()
+  const forking = useQuery<{ state: string; summary: string | null }>('core_runs', { id: fork?.run ?? '' })?.[0]
+  useEffect(() => {
+    if (!fork || !forking || ['queued', 'running'].includes(forking.state)) return
+    setFork(undefined)
+    if (forking.state === 'success') return
+    onError(forking.summary ?? 'Could not fork the chat')
+    setDraft(draftKey(session.id), fork.prompt)
+    setDraft(filesKey(session.id), fork.files.length ? JSON.stringify(fork.files) : '')
+  }, [forking?.state])
   const cancelEdit = () =>
     mutate('sessions.rewind_cancel', { session: session.id }).then(() => setDraft(draftKey(session.id), ''), fail)
   const send = (prompt: string, files: Attachment[], mode: SendMode) => {
@@ -1091,24 +1236,45 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
       else if (entries.some(e => interruptible(session, e))) run('sessions.stop', { session: session.id }).catch(fail)
       return
     }
+    if (mode === 'fork') {
+      if (!replies) return
+      const at = forkPoint(prompt, replies)
+      if (!at) return onError('No reply to fork from')
+      if (fork) return
+      setDraft(draftKey(session.id), '')
+      setDraft(filesKey(session.id), '')
+      run('sessions.start', {
+        ...withAttachments('prompt', prompt, files),
+        cwd: session.cwd ?? '',
+        ...(session.model && { model: session.model }),
+        ...(session.effort && { effort: session.effort }),
+        origin: 'me',
+        fork: session.id,
+        fork_at: at,
+      }).then(
+        run => setFork({ run, prompt, files }),
+        (e: Error) => {
+          setDraft(draftKey(session.id), prompt)
+          fail(e)
+        },
+      )
+      return
+    }
     const { text, attachments = '' } = withAttachments('text', prompt, files)
     const ids = attachments.split(',')
     setDraft(draftKey(session.id), '')
     setDraft(filesKey(session.id), '')
     const message = { text: prompt, at: Date.now() }
     if (mode !== 'queue') setPending(session.id, sends => [...sends, message])
-    const interrupt = mode === 'interrupt' && session.kind === 'background' && busy(session)
     mutate('sessions.queue_add', {
       session: session.id,
       text,
       files: JSON.stringify(files.filter(f => ids.includes(f.id))),
       interject: mode === 'queue' ? 0 : 1,
+    }).catch((e: Error) => {
+      setPending(session.id, sends => sends.filter(s => s !== message))
+      fail(e)
     })
-      .then(() => void (interrupt && run('sessions.stop', { session: session.id }).catch(fail)))
-      .catch((e: Error) => {
-        setPending(session.id, sends => sends.filter(s => s !== message))
-        fail(e)
-      })
   }
   return (
     <MessageBox
@@ -1118,7 +1284,7 @@ export function Composer({ session, onError }: { session: Session; onError: (mes
       cwd={session.cwd}
       onSend={send}
       onError={onError}
-      modes
+      modes={replies ? ['queue', 'fork'] : ['queue']}
       onKeyDown={e => {
         if (e.key !== 'Escape' || !(queued || editing)) return
         e.preventDefault()
@@ -1189,14 +1355,6 @@ function QueueIcon() {
   )
 }
 
-function InterruptIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-      <path d="M9 1.5 3.5 9H7.5L6.5 14.5 12.5 6.5H8.5Z" />
-    </svg>
-  )
-}
-
 function SendIcon() {
   return (
     <svg
@@ -1244,6 +1402,7 @@ export function DecisionPanel({
     return (
       <Questions
         questions={questions}
+        draft={`Questions:${session.id}:${decision.at}`}
         style={panel}
         onAnswer={answers => answer({ behavior: 'allow', updatedInput: { questions, answers } })}
       />
@@ -1271,63 +1430,67 @@ export function DecisionPanel({
 
 function Questions({
   questions,
+  draft,
   style,
   onAnswer,
 }: {
   questions: Question[]
+  draft: string
   style: CSSProperties
   onAnswer: (answers: Record<string, string>) => void
 }) {
-  const [picked, setPicked] = useState<Record<string, string[]>>({})
-  const [other, setOther] = useState<Record<string, string>>({})
+  type Responses = { picked: Record<string, string[]>; other: Record<string, string> }
+  const [saved, setSaved] = useDraft(draft)
+  const parse = (text: string): Responses => (text ? JSON.parse(text) : { picked: {}, other: {} })
+  const { picked, other } = parse(saved)
+  const update = (change: (r: Responses) => Responses) => setSaved(text => JSON.stringify(change(parse(text))))
   const answerFor = (q: Question) => [...(picked[q.question] ?? []), other[q.question]?.trim()].filter(Boolean)
-  const toggle = (q: Question, label: string) => {
-    if (!q.multiSelect) setOther(o => ({ ...o, [q.question]: '' }))
-    setPicked(p => {
-      const current = p[q.question] ?? []
+  const toggle = (q: Question, label: string) =>
+    update(r => {
+      const current = r.picked[q.question] ?? []
       const next = q.multiSelect
         ? current.includes(label)
           ? current.filter(l => l !== label)
           : [...current, label]
-        : [label]
-      return { ...p, [q.question]: next }
+        : current.includes(label)
+          ? []
+          : [label]
+      return { ...r, picked: { ...r.picked, [q.question]: next } }
     })
-  }
-  const write = (q: Question, text: string) => {
-    if (!q.multiSelect) setPicked(p => ({ ...p, [q.question]: [] }))
-    setOther(o => ({ ...o, [q.question]: text }))
-  }
+  const write = (q: Question, text: string) => update(r => ({ ...r, other: { ...r.other, [q.question]: text } }))
   const complete = questions.every(q => answerFor(q).length > 0)
+  const submit = () => {
+    if (!complete) return
+    onAnswer(Object.fromEntries(questions.map(q => [q.question, answerFor(q).join(', ')])))
+    setSaved('')
+  }
   return (
-    <div className="decision" style={style}>
-      {questions.map(q => (
-        <div key={q.question} className="question">
-          <div>{q.question}</div>
-          <div className="options">
-            {q.options.map(o => (
-              <button
-                key={o.label}
-                type="button"
-                className="option"
-                onClick={() => toggle(q, o.label)}
-                aria-pressed={(picked[q.question] ?? []).includes(o.label)}
-              >
-                {o.label}
-                {o.description && <span className="description">{o.description}</span>}
-              </button>
-            ))}
-            <input placeholder="Other…" value={other[q.question] ?? ''} onChange={e => write(q, e.target.value)} />
+    <Region name="questions" actions={{ answer: submit }}>
+      <div className="decision" style={style}>
+        {questions.map(q => (
+          <div key={q.question} className="question">
+            <div>{q.question}</div>
+            <div className="options">
+              {q.options.map(o => (
+                <button
+                  key={o.label}
+                  type="button"
+                  className="option"
+                  onClick={() => toggle(q, o.label)}
+                  aria-pressed={(picked[q.question] ?? []).includes(o.label)}
+                >
+                  {o.label}
+                  {o.description && <span className="description">{o.description}</span>}
+                </button>
+              ))}
+              <input placeholder="Other…" value={other[q.question] ?? ''} onChange={e => write(q, e.target.value)} />
+            </div>
           </div>
-        </div>
-      ))}
-      <button
-        className="primary"
-        style={{ width: '100%' }}
-        disabled={!complete}
-        onClick={() => onAnswer(Object.fromEntries(questions.map(q => [q.question, answerFor(q).join(', ')])))}
-      >
-        Answer
-      </button>
-    </div>
+        ))}
+        <button className="primary" style={{ width: '100%' }} disabled={!complete} onClick={submit}>
+          Answer
+        </button>
+      </div>
+    </Region>
   )
 }

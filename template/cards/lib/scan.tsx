@@ -15,16 +15,21 @@ export function ScanHeader({ view, command }: { view: string; command: string })
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span
-        style={{ color: failed ? 'var(--bad)' : 'var(--muted)' }}
-        title={(failed && status.last_summary) || undefined}
+        style={{ display: 'flex', alignItems: 'center', gap: 4, color: failed ? 'var(--bad)' : 'var(--muted)' }}
+        title={(failed && (status.last_summary || 'Latest scan failed')) || (time ? 'Last scan' : 'Never scanned')}
       >
-        {status?.running ? 'Scanning…' : failed ? 'Scan failed' : time ? `Scanned ${time}` : 'Never scanned'}
+        <Icon name="clock" />
+        {time || '—'}
       </span>
-      {!status?.running && (
-        <button className="ghost icon" title="Scan now" aria-label="Scan now" onClick={() => run(command, {})}>
-          <Icon name="sync" />
-        </button>
-      )}
+      <button
+        className="ghost icon"
+        title={status?.running ? 'Scanning' : 'Scan now'}
+        aria-label={status?.running ? 'Scanning' : 'Scan now'}
+        disabled={!!status?.running}
+        onClick={() => run(command, {})}
+      >
+        {status?.running ? <span className="spinner" style={{ margin: 0 }} /> : <Icon name="sync" />}
+      </button>
     </div>
   )
 }

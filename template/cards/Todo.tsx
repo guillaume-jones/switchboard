@@ -265,6 +265,13 @@ function useSortable(ids: number[], onMove: (id: number, to: number) => void) {
   const drag = useRef<Drag | undefined>(undefined)
   const settle = useRef<{ el: HTMLElement; top: number } | undefined>(undefined)
 
+  useEffect(
+    () => () => {
+      if (drag.current) cancelAnimationFrame(drag.current.frame)
+    },
+    [],
+  )
+
   useLayoutEffect(() => {
     const dropped = settle.current
     if (!dropped || !list.current) return
@@ -426,10 +433,12 @@ function Row({
   const client = useMobile() ? 'mobile' : 'desktop'
 
   const newChat = async () => {
-    const prompt = [todo.title, todo.description.trim()].filter(Boolean).join('\n\n')
-    const chatLinks = links.filter(l => l.kind !== 'session').map(({ ref, kind, label }) => ({ ref, kind, label }))
+    const chatLinks = [
+      { ref: `workstreams:${todo.id}`, kind: 'todo', label: todo.title, description: todo.description.trim() },
+      ...links.filter(l => l.kind !== 'session').map(({ ref, kind, label }) => ({ ref, kind, label })),
+    ]
     try {
-      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: prompt })
+      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: '' })
       await mutate('sessions.draft_set', { key: 'NewChat.links', text: JSON.stringify(chatLinks) })
       await mutate('sessions.draft_set', { key: 'NewChat.todo', text: String(todo.id) })
       await mutate('sessions.draft_set', { key: 'NewChat.cwd', text: cwd })
@@ -573,7 +582,7 @@ function Row({
                 newChat()
               }}
             >
-              ✦
+              <Icon name="comment-ai" />
             </button>
           )}
           {open && (

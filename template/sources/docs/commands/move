@@ -1,0 +1,37 @@
+#!/usr/bin/env -S python3 -I
+"""docs.move {path, into, copy}: moves the file or folder `path` into the folder `into`, or copies it there when `copy` is true,
+naming a copy that would clash "<name> copy"."""
+import json, os, pathlib, shutil, sys
+
+args = json.loads(sys.stdin.readline())
+source = os.path.expanduser(args["path"]).rstrip("/")
+into = os.path.expanduser(args["into"]).rstrip("/")
+name = os.path.basename(source)
+target = os.path.join(into, name)
+if args["copy"]:
+    stem, ext = os.path.splitext(name) if os.path.isfile(source) else (name, "")
+    n = 1
+    while os.path.lexists(target):
+        target = os.path.join(into, f"{stem} copy{f' {n}' if n > 1 else ''}{ext}")
+        n += 1
+if not os.path.lexists(source):
+    failure = f"no such path: {args['path']}"
+elif not args["copy"] and os.path.dirname(source) == into:
+    failure = None
+elif (os.path.realpath(into) + "/").startswith(os.path.realpath(source) + "/"):
+    failure = f"Can't put {name} inside itself"
+elif os.path.lexists(target):
+    failure = f"{name} already exists there"
+else:
+    try:
+        if not args["copy"]:
+            os.rename(source, target)
+        elif os.path.isdir(source) and not os.path.islink(source):
+            shutil.copytree(source, target, symlinks=True)
+        else:
+            shutil.copy2(source, target, follow_symlinks=False)
+        pathlib.Path(os.environ["SWITCHBOARD_HOME"], "data", "docs-tree-poke").touch()
+        failure = None
+    except OSError as error:
+        failure = f"Can't {'copy' if args['copy'] else 'move'} {name}: {error.strerror}"
+print(json.dumps({"outcome": "failure" if failure else "success", "summary": failure or f"{'copied' if args['copy'] else 'moved'} {source} to {target}"}))

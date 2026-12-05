@@ -1,11 +1,14 @@
 #!/usr/bin/env -S python3 -I
-"""tree-watch <path as given> <absolute path>: stages the folder's listing for docs_trees now and whenever it changes, every 3 s."""
+"""tree-watch <path as given> <absolute path>: stages the folder's listing for docs_trees now and whenever it changes, every 3 s,
+or within 0.2 s of a docs command touching data/docs-tree-poke."""
 import json, os, subprocess, sys, time
 
 SKIP = {".git", "node_modules", ".venv", "__pycache__", ".DS_Store"}
 LIMIT = 2000
 given, root = sys.argv[1:]
 last = None
+poke = os.path.join(os.environ["SWITCHBOARD_HOME"], "data", "docs-tree-poke")
+poked = lambda: os.path.getmtime(poke) if os.path.exists(poke) else 0
 while True:
     entries, links = [], []
     for folder, dirs, files in os.walk(root, followlinks=True):
@@ -29,4 +32,6 @@ while True:
     if payload != last:
         subprocess.run([os.environ["SWB"], "write", "docs.tree_put"], input=payload, text=True, check=True, stdout=subprocess.DEVNULL)
         last = payload
-    time.sleep(3)
+    seen, until = poked(), time.time() + 3
+    while time.time() < until and poked() == seen:
+        time.sleep(0.2)

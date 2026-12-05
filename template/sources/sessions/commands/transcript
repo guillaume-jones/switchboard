@@ -1,17 +1,18 @@
 #!/bin/zsh
-# sessions.transcript {session}: loads a session's transcript into sessions.messages (query sessions.transcript); the
+# sessions.transcript {session}: loads a session's or subagent's transcript into sessions.messages (query sessions.transcript); the
 # sessions-transcripts rule then adds lines as they are appended, until sessions.hide archives it. Only the active branch
 # is loaded: the chain back from the newest entry, across compactions, with the parallel tool calls and results hanging
-# off it, so messages a rewind abandoned stay out.
+# off it, so messages a rewind abandoned stay out. A fork's earlier messages are its parent's, so an unloaded parent is loaded too.
 "$SWB" write sessions.transcript_open session=$SWB_ARG_SESSION || exit 1
-path_=$(print -l ~/.claude/projects/*/$SWB_ARG_SESSION.jsonl(N) | head -1)
+path_=$(print -l ~/.claude/projects/*/$SWB_ARG_SESSION.jsonl(N) ~/.claude/projects/*/*/subagents/agent-$SWB_ARG_SESSION.jsonl(N) | head -1)
+sidechain=$([[ $path_ == */subagents/* ]] && print true || print false)
 [[ -n $path_ ]] || { print -r -- '{"outcome": "success", "summary": "waiting for the transcript"}'; exit 0 }
 for meta in ${path_:r}/subagents/*.meta.json(N); do
   SWB_ARG_PATH=$meta $SOURCE_DIR/commands/subagent | "$SWB" write sessions.subagent_meta
   { head -n 1 ${meta%.meta.json}.jsonl; tail -n 20 ${meta%.meta.json}.jsonl } | jq -cs . | "$SWB" write sessions.subagent_line
 done
-jq -cs '(map(select(.uuid)) | INDEX(.uuid)) as $by
-  | [[.[] | select(.uuid and (.isSidechain | not))] | last | values
+jq -cs --argjson sidechain $sidechain '(map(select(.uuid)) | INDEX(.uuid)) as $by
+  | [[.[] | select(.uuid and (.isSidechain // false) == $sidechain)] | last | values
     | recurse((.parentUuid // .logicalParentUuid) as $p | if $p then $by[$p] // empty else empty end)] as $chain
   | ($chain | map(.message.id // empty | {key: ., value: true}) | from_entries) as $ids
   | [.[] | select(.type == "assistant" and $ids[.message.id // ""])] as $parallel
@@ -28,4 +29,8 @@ jq -cs '(map(select(.uuid)) | INDEX(.uuid)) as $by
       elif .type == "tool_use" then .name as $name | .input |= (tostring | if (["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"] | index([$name])) then . else .[0:600] end)
       elif .type == "thinking" then {type, thinking}
       else . end) else . end))' $path_ | "$SWB" write sessions.transcript_add || exit 1
+parent=$("$SWB" query sessions_forks session=$SWB_ARG_SESSION | jq -r '.[0].parent // empty')
+if [[ -n $parent && -z $("$SWB" query sessions_transcripts session=$parent | jq -r '.[0].session // empty') ]]; then
+  "$SWB" run start sessions.transcript session=$parent >/dev/null
+fi
 print -r -- '{"outcome": "success", "summary": "loaded"}'

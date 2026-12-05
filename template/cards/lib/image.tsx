@@ -32,7 +32,7 @@ export function useImage(path: string) {
   }, [path, unsent])
   const image = row ?? last
   if (image) {
-    const type = IMAGE.exec(image.name)?.[1].toLowerCase().replace('jpg', 'jpeg')
+    const type = IMAGE.exec(image.name)?.[1].toLowerCase().replace('jpg', 'jpeg').replace('svg', 'svg+xml')
     return { src: `data:image/${type};base64,${image.data}`, name: image.name }
   }
   if (unsent && rows) return { error: 'Sent or removed. Open it from the message instead.' }
@@ -51,7 +51,10 @@ export function ImageView({ path, cwd }: { path: string; cwd?: string | null }) 
   const [box, setBox] = useState({ width: 0, height: 0 })
   const [natural, setNatural] = useState({ width: 0, height: 0 })
   const [zoomed, setZoomed] = useState<number>()
-  const fit = natural.width ? Math.min(1, box.width / natural.width, box.height / natural.height) : 0
+  const vector = src?.startsWith('data:image/svg')
+  const fit = natural.width
+    ? Math.min(vector ? Infinity : 1, box.width / natural.width, box.height / natural.height)
+    : 0
   const scale = zoomed ?? fit
   const view = useRef({ fit, scale })
   view.current = { fit, scale }
@@ -60,7 +63,7 @@ export function ImageView({ path, cwd }: { path: string; cwd?: string | null }) 
   const zoom = (to: number, x?: number, y?: number) => {
     const { fit, scale } = view.current
     if (!fit || !stage.current || !img.current) return
-    const next = Math.min(MAX_SCALE, Math.max(fit, to))
+    const next = Math.min(MAX_SCALE * Math.max(1, fit), Math.max(fit, to))
     if (next === scale) return
     const area = stage.current.getBoundingClientRect()
     const shown = img.current.getBoundingClientRect()
@@ -120,7 +123,7 @@ export function ImageView({ path, cwd }: { path: string; cwd?: string | null }) 
         ref={stage}
         className="image-stage"
         data-zoomed={zoomed ? '' : undefined}
-        onDoubleClick={e => zoom(zoomed ? fit : fit < 1 ? 1 : 2, e.clientX, e.clientY)}
+        onDoubleClick={e => zoom(zoomed ? fit : fit < 1 ? 1 : fit * 2, e.clientX, e.clientY)}
         onPointerDown={e => {
           if (e.pointerType !== 'mouse' || e.button !== 0 || !zoomed || e.target !== img.current) return
           e.preventDefault()
@@ -139,7 +142,12 @@ export function ImageView({ path, cwd }: { path: string; cwd?: string | null }) 
             alt={name}
             draggable={false}
             style={fit ? { width: natural.width * scale, height: natural.height * scale } : { visibility: 'hidden' }}
-            onLoad={e => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}
+            onLoad={e =>
+              setNatural({
+                width: e.currentTarget.naturalWidth || box.width,
+                height: e.currentTarget.naturalHeight || box.height,
+              })
+            }
           />
         ) : (
           <div className="empty">{error || 'Loading…'}</div>

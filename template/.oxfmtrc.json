@@ -4,6 +4,7 @@
   "singleQuote": true,
   "arrowParens": "avoid",
   "ignorePatterns": [
+    "AGENTS.md",
     "cards/lib/marked.*",
     "cards/lib/mermaid.js",
     "cards/lib/octicons.*",

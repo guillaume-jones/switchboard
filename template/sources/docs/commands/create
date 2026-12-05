@@ -1,0 +1,24 @@
+#!/usr/bin/env -S python3 -I
+"""docs.create {folder, name, kind}: creates an empty file, or a folder when kind is "folder", at `name` inside `folder`; `name` may
+hold subfolders, which are created too."""
+import json, os, pathlib, sys
+
+args = json.loads(sys.stdin.readline())
+name = args["name"].strip().strip("/")
+target = os.path.join(os.path.expanduser(args["folder"]), name)
+if not name or any(part in ("", ".", "..") for part in name.split("/")):
+    failure = f"{name!r} is not a valid name"
+elif os.path.lexists(target):
+    failure = f"{name} already exists"
+else:
+    try:
+        if args["kind"] == "folder":
+            os.makedirs(target)
+        else:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            open(target, "x").close()
+        pathlib.Path(os.environ["SWITCHBOARD_HOME"], "data", "docs-tree-poke").touch()
+        failure = None
+    except OSError as error:
+        failure = f"Can't create {name}: {error.strerror}"
+print(json.dumps({"outcome": "failure" if failure else "success", "summary": failure or f"created {target}"}))

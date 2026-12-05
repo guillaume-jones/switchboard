@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """docs.rename {path, name}: renames the file or folder `path` to `name` within its folder."""
-import json, os, sys
+import json, os, pathlib, sys
 
 args = json.loads(sys.stdin.readline())
 path, name = args["path"], args["name"].strip()
@@ -13,6 +13,7 @@ elif os.path.lexists(target):
 else:
     try:
         os.rename(source, target)
+        pathlib.Path(os.environ["SWITCHBOARD_HOME"], "data", "docs-tree-poke").touch()
         failure = None
     except OSError as error:
         failure = f"Can't rename {path}: {error.strerror}"

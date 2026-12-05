@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useMobile } from './theme'
 
-export type Action = {
+type Action = {
   label: string
   /** Shown as an icon button on desktop; actions without one, and every action on phones, go in the ⋯ menu. */
   icon?: ReactNode
@@ -33,7 +33,7 @@ export function Actions({ actions }: { actions: (Action | false | undefined)[] }
         </button>
       ))}
       {listed.length > 0 && (
-        <span style={{ position: 'relative' }}>
+        <span style={{ position: 'relative', alignSelf: 'center' }}>
           <button
             className="ghost icon small"
             title="More"

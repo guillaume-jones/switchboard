@@ -6,7 +6,7 @@ import { useMobile } from './theme'
 const MIN_WIDTH = 20
 const MAX_WIDTH = 80
 
-export type PreviewTab = { key: string; label: string; title?: string; icon?: ReactNode; content: ReactNode }
+type PreviewTab = { key: string; label: string; title?: string; icon?: ReactNode; content: ReactNode }
 
 /**
  * `children` beside tabs of previews, shown while `open` and any tab exists (`open` is undefined while loading). They

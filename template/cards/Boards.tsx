@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
 import { NEW_PROJECT_CHAT, TONES, useArchive, useDraft, type Session } from './lib/sessions'
+import { ScrollBox } from './lib/memory'
 import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from './lib/icons'
 
 type Board = { id: string; title: string; component: string; props: string; current: number }
@@ -170,7 +171,7 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
               onClick={() => setDrawer(true)}
               style={{ position: 'relative' }}
             >
-              ☰
+              <Icon name="three-bars" size={16} />
               {notified && (
                 <span className="dot" style={{ position: 'absolute', top: 6, right: 6, background: 'var(--notify)' }} />
               )}
@@ -180,7 +181,8 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
             )}
           </div>
         )}
-        <div
+        <ScrollBox
+          memory={`board:${current?.id}/${chat ?? ''}`}
           style={{
             flex: 1,
             minHeight: 0,
@@ -199,7 +201,7 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
               id={`board:${current.id}`}
             />
           )}
-        </div>
+        </ScrollBox>
       </div>
     </div>
   )
@@ -253,6 +255,7 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
   const ungrouped = sessions.filter(s => !nestedIds.has(s.id))
   const [chatDrag, setChatDrag] = useState<ChatDrag | null>(null)
   const dragged = useRef(false)
+  const provisionalTitles = useRef(new Set<string>())
   const [sectionDrag, setSectionDrag] = useState<SectionDrag | null>(null)
   const [sectionOrderDraft, setSectionOrder] = useDraft('sidebar-sections')
   const sectionOrder: string[] = sectionOrderDraft ? JSON.parse(sectionOrderDraft) : []
@@ -405,6 +408,8 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
       : finished.toDateString() === new Date().toDateString()
         ? finished.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : finished.toLocaleDateString([], { month: 'short', day: 'numeric' })
+    if (session.provisional) provisionalTitles.current.add(session.id)
+    const written = !session.provisional && provisionalTitles.current.has(session.id)
     return (
       <NavItem
         key={session.id}
@@ -435,11 +440,19 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
             className="dot"
             data-tone={TONES[session.status]}
             data-status={session.status}
-            data-notified={session.notified ? '' : undefined}
+            data-unread={session.unread ? '' : undefined}
+            data-read={session.unread ? undefined : ''}
           />
         </span>
         <span className="label">
-          {session.title}
+          <span
+            className="session-title"
+            data-provisional={session.provisional ? '' : undefined}
+            data-written={written ? '' : undefined}
+            onAnimationEnd={() => provisionalTitles.current.delete(session.id)}
+          >
+            {session.title}
+          </span>
           <span className="sub">
             {session.cwd?.split('/').pop() || 'No folder'}
             {finishedLabel && ` · ${finishedLabel}`}
@@ -612,7 +625,7 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
             {archived.map(session => sessionItem(session, true))}
           </Fold>
           <Fold
-            label="Agents"
+            label="Automations"
             title="Archived chats started by agents and automations"
             open={agentsShown}
             onToggle={() => setShowAgents(!showAgents)}

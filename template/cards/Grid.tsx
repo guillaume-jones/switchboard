@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { CardSlot, mutate, useCards, useQuery, type CardProps } from 'switchboard'
+import { ScrollBox } from './lib/memory'
 
 const COLUMNS = 24
 const LIST_ROW_HEIGHT = 16
@@ -158,9 +159,9 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
               <span className="heading">{heading(tile)}</span>
               {header(tile)}
             </div>
-            <div style={{ overflow: 'auto' }}>
+            <ScrollBox memory={`${grid}/${tile.id}`} style={{ overflow: 'auto' }}>
               <CardSlot component={tile.component} props={tile.props} id={`${grid}/${tile.id}`} />
-            </div>
+            </ScrollBox>
           </div>
         ))}
       </div>
@@ -198,9 +199,9 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
                 <span className="heading">{heading(box)}</span>
                 {header(box)}
               </div>
-              <div style={{ flex: 1, overflow: 'auto' }}>
+              <ScrollBox memory={`${grid}/${box.id}`} style={{ flex: 1, overflow: 'auto' }}>
                 <CardSlot component={box.component} props={box.props} id={`${grid}/${box.id}`} />
-              </div>
+              </ScrollBox>
             </div>
             <div onPointerDown={e => startDrag(e, box, 'resize')} style={RESIZE_HANDLE} />
           </div>

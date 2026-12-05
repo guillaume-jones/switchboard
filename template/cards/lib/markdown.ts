@@ -11,11 +11,10 @@ const slug = (html: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, '')
     .replace(/\s/g, '-')
-export const IMAGE = /\.(png|jpe?g|gif|webp)$/i
-export const DOC = /\.(md|markdown|txt)$/i
-export const TXT = /\.txt$/i
-export const localFile = (href: string) =>
-  !/^([a-z][a-z0-9+.-]*:|[#?])/i.test(href) && (IMAGE.test(href) || DOC.test(href))
+export const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i
+export const DOC = /\.(md|markdown|txt|sh)$/i
+export const TXT = /\.(txt|sh)$/i
+const localFile = (href: string) => !/^([a-z][a-z0-9+.-]*:|[#?])/i.test(href) && (IMAGE.test(href) || DOC.test(href))
 /**
  * A chip for a local file: an image, Markdown or .txt file's opens in the chat's preview, see `copyCode`, and an image's
  * also shows it when hovered (tapped on phones outside a chat), see `ImagePeek`.

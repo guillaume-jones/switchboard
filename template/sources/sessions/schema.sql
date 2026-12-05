@@ -14,7 +14,8 @@ CREATE TABLE items (
   last_prompt TEXT,
   decision TEXT,
   answer TEXT,
-  origin TEXT
+  origin TEXT,
+  message_at INTEGER
 );
 CREATE INDEX items_run ON items (run_id);
 CREATE INDEX items_updated ON items (updated_at);
@@ -139,7 +140,7 @@ CREATE TABLE command_uses (
 );
 CREATE INDEX command_uses_used ON command_uses (used_at);
 
--- When the user last viewed each session's transcript: a session updated since is unread.
+-- When the user last viewed each session's transcript: a session that ended a turn since is unread.
 CREATE TABLE seen (
   session TEXT PRIMARY KEY NOT NULL,
   seen_at INTEGER NOT NULL
@@ -169,7 +170,11 @@ CREATE TABLE subagents (
   activity TEXT,
   started_at TEXT,
   updated_at TEXT,
-  done INTEGER
+  done INTEGER,
+  tool_id TEXT,
+  model TEXT,
+  effort TEXT,
+  cwd TEXT
 );
 CREATE INDEX subagents_session ON subagents (session);
 
@@ -253,4 +258,24 @@ CREATE TABLE folder_checks (
   found INTEGER NOT NULL,
   checked_at INTEGER NOT NULL,
   children TEXT -- JSON array of subfolder names
+);
+
+-- A session forked from parent at its message uuid (sessions.start fork), shown as a thread under that message (sessions.threads) and left out of the chat list until opened as a chat (opened_at). The fork's copy of the earlier messages keeps their uuids, which sessions.messages already holds for parent, so sessions.transcript reads them from parent.
+CREATE TABLE forks (
+  session TEXT PRIMARY KEY NOT NULL,
+  parent TEXT NOT NULL,
+  uuid TEXT NOT NULL,
+  opened_at INTEGER
+);
+
+-- Thinking level a chat was started with (sessions.start), passed again whenever sessions.send resumes it.
+CREATE TABLE efforts (
+  session TEXT PRIMARY KEY NOT NULL,
+  effort TEXT NOT NULL
+);
+
+-- Default thinking level per model, from modelSettings in ~/.claude/settings.json (sessions.efforts).
+CREATE TABLE model_efforts (
+  model TEXT PRIMARY KEY NOT NULL,
+  effort TEXT NOT NULL
 );

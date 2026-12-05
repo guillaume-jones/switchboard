@@ -1,6 +1,6 @@
 #!/bin/zsh
 # voice.listen: local dictation for cards/lib/dictate.tsx; see files/listen.py. Prints `install` if voice.install has to
-# run first. Reads extra words to expect, one per line, from data/voice/vocabulary.txt. The model and its native library
+# run first. Writes the extra words to expect (config_entries voice.vocabulary), one per line, to data/voice/vocabulary.txt for it. The model and its native library
 # are third-party, so they get no network, no writes, no child processes and nothing in the home folder but their own
 # files.
 stty raw -echo
@@ -21,7 +21,7 @@ python=$(/usr/bin/xcrun -f python3 2>/dev/null) ||
 python=${python:A}
 voice=${voice:A}
 vocabulary=$voice/vocabulary.txt
-[[ -f $vocabulary ]] || : > $vocabulary
+"$SWB" query config_entries key=voice.vocabulary | jq -r '.[0].value' > $vocabulary
 cache=$(getconf DARWIN_USER_CACHE_DIR)
 
 sandbox='(version 1)

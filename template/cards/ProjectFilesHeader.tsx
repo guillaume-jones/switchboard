@@ -1,11 +1,9 @@
-import { mutate, run, useQuery, type CardProps } from 'switchboard'
+import { mutate, useQuery, type CardProps } from 'switchboard'
 import { Icon } from './lib/icons'
 import { resolvePath } from './lib/markdown'
-import { useMobile } from './lib/theme'
 
 export default function ProjectFilesHeader({ project }: CardProps<{ project: number }>) {
   const item = useQuery<{ folder: string | null; scratch: string | null }>('workstreams_items', { id: project })?.[0]
-  const mobile = useMobile()
   const scratch = item?.scratch
   if (!scratch) return null
   const base =
@@ -18,8 +16,7 @@ export default function ProjectFilesHeader({ project }: CardProps<{ project: num
         defaultValue={shown}
         aria-label="Scratch folder"
         title={`Scratch folder: ${scratch}${base ? ` (relative to ${base} unless it starts with / or ~)` : ''}`}
-        className="inline-edit ellipsis"
-        style={{ flex: 1, minWidth: 0, color: 'var(--muted)', fontSize: 12 }}
+        style={{ flex: 1, minWidth: 0, textOverflow: 'ellipsis' }}
         onKeyDown={e => {
           if (e.key === 'Enter') e.currentTarget.blur()
           if (e.key === 'Escape') {
@@ -36,16 +33,20 @@ export default function ProjectFilesHeader({ project }: CardProps<{ project: num
             mutate('workstreams.update', { id: project, field: 'scratch', value }).catch(console.error)
         }}
       />
-      {!mobile && (
-        <button
-          className="ghost icon"
-          title="Open in Finder"
-          aria-label="Open in Finder"
-          onClick={() => run('sessions.reveal', { path: scratch }).catch(console.error)}
-        >
-          <Icon name="file-directory" />
-        </button>
-      )}
+      <button
+        className="ghost icon"
+        title="New file or folder"
+        aria-label="New file or folder"
+        onClick={e => {
+          const box = e.currentTarget.getBoundingClientRect()
+          e.currentTarget
+            .closest('.tile')
+            ?.querySelector('.file-tree')
+            ?.dispatchEvent(new CustomEvent('files-menu', { detail: { x: box.left, y: box.bottom + 4 } }))
+        }}
+      >
+        <Icon name="plus" />
+      </button>
     </div>
   )
 }

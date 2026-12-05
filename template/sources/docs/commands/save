@@ -7,8 +7,8 @@ args = json.loads(sys.stdin.readline())
 path = args["path"]
 file = os.path.realpath(os.path.expanduser(path))
 try:
-    if not file.lower().endswith((".txt", ".md", ".markdown")):
-        failure = f"{path} is not a .txt or Markdown file"
+    if not file.lower().endswith((".txt", ".sh", ".md", ".markdown")):
+        failure = f"{path} is not a .txt, .sh or Markdown file"
     else:
         with open(file, "rb") as f:
             current = f.read()

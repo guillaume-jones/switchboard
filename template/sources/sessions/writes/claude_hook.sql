@@ -1,8 +1,8 @@
-INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_at, updated_at, host, entrypoint, last_message, last_prompt, decision, origin)
+INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_at, updated_at, host, entrypoint, last_message, last_prompt, decision, origin, message_at)
 SELECT
   :payload ->> '$.session_id',
   'claude',
-  coalesce(:payload ->> '$.title', substr(:payload ->> '$.prompt', 1, 200)),
+  coalesce(:payload ->> '$.title', iif(:host IS 'switchboard', NULL, substr(:payload ->> '$.prompt', 1, 200))),
   'ready',
   :payload ->> '$.cwd',
   :run_id,
@@ -18,10 +18,12 @@ SELECT
     'tool_input', json(:payload -> '$.tool_input'),
     'at', CAST(unixepoch('subsec') * 1000 AS INTEGER)
   ), NULL),
-  coalesce(:payload ->> '$.origin', iif(:host IS 'switchboard', NULL, iif(:entrypoint = 'sdk-cli', 'agent', 'me')))
-WHERE :payload ->> '$.hook_event_name' NOT IN ('SessionStart', 'SessionEnd')
+  coalesce(:payload ->> '$.origin', iif(:host IS 'switchboard', NULL, iif(:entrypoint = 'sdk-cli', 'agent', 'me'))),
+  iif(:payload ->> '$.hook_event_name' IN ('UserPromptSubmit', 'Stop'), coalesce(:payload ->> '$.at', CAST(unixepoch('subsec') * 1000 AS INTEGER)), NULL)
+WHERE (:payload ->> '$.hook_event_name' NOT IN ('SessionStart', 'SessionEnd')
   OR :host IS 'switchboard'
-  OR EXISTS (SELECT 1 FROM sessions.items WHERE id = :payload ->> '$.session_id')
+  OR EXISTS (SELECT 1 FROM sessions.items WHERE id = :payload ->> '$.session_id'))
+  AND coalesce(:payload ->> '$.at' >= (SELECT message_at FROM sessions.items WHERE id = :payload ->> '$.session_id'), 1)
 ON CONFLICT (id) DO UPDATE SET
   title = iif(:payload ->> '$.title' IS NULL, coalesce(title, excluded.title), excluded.title),
   cwd = excluded.cwd,
@@ -31,6 +33,7 @@ ON CONFLICT (id) DO UPDATE SET
   host = coalesce(excluded.host, host),
   entrypoint = coalesce(entrypoint, excluded.entrypoint),
   origin = coalesce(origin, excluded.origin),
+  message_at = coalesce(excluded.message_at, message_at),
   last_message = coalesce(excluded.last_message, last_message),
   last_prompt = coalesce(excluded.last_prompt, last_prompt),
   decision = coalesce(excluded.decision, decision),
@@ -54,12 +57,12 @@ FROM (
       WHEN 'elicitation_url_dialog' THEN 'needs_input'
       WHEN 'agent_needs_input' THEN 'needs_input'
     END
-    WHEN 'Stop' THEN iif(:payload ->> '$.tasks' > 0, 'waiting', 'ready')
+    WHEN 'Stop' THEN iif(:payload ->> '$.tasks' > 0, 'waiting', coalesce(:payload ->> '$.outcome', 'ready'))
     WHEN 'StopFailure' THEN 'errored'
     WHEN 'SessionEnd' THEN 'ended'
   END AS status
 ) AS new
-WHERE id = :payload ->> '$.session_id' AND new.status IS NOT NULL;
+WHERE id = :payload ->> '$.session_id' AND new.status IS NOT NULL AND coalesce(:payload ->> '$.at' >= message_at, 1);
 
 INSERT INTO sessions.unmatched (session, prompt, in_flight, at)
 SELECT :payload ->> '$.session_id', coalesce(:payload ->> '$.prompt', ''), json_group_array(f.prompt), CAST(unixepoch('subsec') * 1000 AS INTEGER)

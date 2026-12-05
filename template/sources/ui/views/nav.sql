@@ -10,5 +10,5 @@ WHERE b.component = 'Project'
 UNION ALL
 SELECT NULL, '', 1000000
 UNION ALL
-SELECT NULL, s.id, 1000000 + row_number() OVER (ORDER BY s.created DESC)
-FROM (SELECT id, created FROM sessions_items WHERE hidden = 0 ORDER BY created DESC LIMIT 50) AS s
+SELECT NULL, s.id, 1000000 + row_number() OVER (ORDER BY s.message_at DESC)
+FROM (SELECT id, message_at FROM sessions_items WHERE hidden = 0 ORDER BY created DESC LIMIT 50) AS s

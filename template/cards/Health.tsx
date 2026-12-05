@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { Item, mutate, useConnection, useQuery } from 'switchboard'
+import { CardSlot, Item, mutate, useConnection, useQuery } from 'switchboard'
+import { Icon } from './lib/icons'
 
 type AttentionItem = { id: number; ref: string; reason: string | null; level: number }
 type Rule = { rule: string; disabled_reason: string | null }
@@ -17,7 +18,7 @@ const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignIt
 const MUTED: CSSProperties = { color: 'var(--muted)' }
 const ACTION: CSSProperties = { marginLeft: 'auto' }
 
-/** Open attention items, disabled rules, runs in an unknown state and recent errors: a count that opens them in a modal. */
+/** Open attention items, disabled rules, runs in an unknown state and recent errors: a count that opens them in a modal, next to a cog that opens Settings in another. */
 export default function Health() {
   const attention = useQuery<AttentionItem>('attention_open') ?? []
   const disabledRules = useQuery<Rule>('core_rules', { enabled: 0 }) ?? []
@@ -29,6 +30,7 @@ export default function Health() {
   const elapsed =
     usage?.resets_at != null ? Math.min(Math.max(1 - (usage.resets_at - Date.now()) / WEEK_MS, 0), 1) * 100 : undefined
   const [open, setOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [usageTipOpen, setUsageTipOpen] = useState(false)
   const connection = useConnection()
   const online = connection.state === 'online'
@@ -144,30 +146,43 @@ export default function Health() {
           </div>
         </div>
       )}
-      <button onClick={() => setOpen(isOpen => !isOpen)} title={summary} className="ghost health">
-        <span style={{ flex: 1, textAlign: 'left' }}>{online ? 'Health' : connectionLabel}</span>
-        {healthy && <span className="dot" style={{ '--tone': 'var(--good)' } as CSSProperties} />}
-        {!online && connectionDot}
-        {attention.length > 0 && (
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              color: attentionColor(Math.max(...attention.map(item => item.level))),
-            }}
-          >
-            <span className="dot" style={{ '--tone': 'currentColor' } as CSSProperties} />
-            {attention.length}
-          </span>
-        )}
-        {failures > 0 && <span style={{ color: 'var(--bad)' }}>▲ {failures}</span>}
-      </button>
+      <div className="health-row">
+        <button onClick={() => setOpen(isOpen => !isOpen)} title={summary} className="ghost health">
+          <span style={{ flex: 1, textAlign: 'left' }}>{online ? 'Health' : connectionLabel}</span>
+          {healthy && <span className="dot" style={{ '--tone': 'var(--good)' } as CSSProperties} />}
+          {!online && connectionDot}
+          {attention.length > 0 && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                color: attentionColor(Math.max(...attention.map(item => item.level))),
+              }}
+            >
+              <span className="dot" style={{ '--tone': 'currentColor' } as CSSProperties} />
+              {attention.length}
+            </span>
+          )}
+          {failures > 0 && <span style={{ color: 'var(--bad)' }}>▲ {failures}</span>}
+        </button>
+        <button className="ghost icon" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+          <Icon name="gear" />
+        </button>
+      </div>
       {open && (
         <>
           <div className="backdrop" onClick={() => setOpen(false)} />
           <div className="modal" role="dialog" aria-label="Health">
             {details}
+          </div>
+        </>
+      )}
+      {settingsOpen && (
+        <>
+          <div className="backdrop" onClick={() => setSettingsOpen(false)} />
+          <div className="modal settings-modal" role="dialog" aria-label="Settings">
+            <CardSlot component="Settings" id="settings" />
           </div>
         </>
       )}

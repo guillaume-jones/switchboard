@@ -1,0 +1,4 @@
+#!/bin/zsh
+# sessions.efforts: stores each model's default thinking level from modelSettings in ~/.claude/settings.json (sessions_model_efforts).
+jq -c '[.modelSettings // {} | to_entries[] | select(.value.effortLevel) | {model: .key, effort: .value.effortLevel}]' ~/.claude/settings.json |
+  "$SWB" write sessions.model_efforts_set

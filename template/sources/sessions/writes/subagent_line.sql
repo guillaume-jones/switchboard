@@ -1,10 +1,11 @@
-INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done)
-SELECT id, session, activity, at, at, done FROM (
+INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done, model, effort, cwd)
+SELECT id, session, activity, at, at, done, model, effort, cwd FROM (
   SELECT l.value ->> '$.agentId' AS id, l.value ->> '$.sessionId' AS session, l.value ->> '$.timestamp' AS at,
     CASE l.value ->> '$.type'
       WHEN 'assistant' THEN l.value ->> '$.message.stop_reason' IS 'end_turn'
       WHEN 'user' THEN 0
     END AS done,
+    nullif(l.value ->> '$.message.model', '<synthetic>') AS model, l.value ->> '$.effort' AS effort, l.value ->> '$.cwd' AS cwd,
     (SELECT trim((c.value ->> '$.name') || ' ' || coalesce(c.value ->> '$.input.description', c.value ->> '$.input.command',
         c.value ->> '$.input.file_path', c.value ->> '$.input.pattern', c.value ->> '$.input.query', c.value ->> '$.input.url', c.value ->> '$.input.skill', ''))
       FROM json_each(l.value, '$.message.content') AS c
@@ -17,4 +18,7 @@ ON CONFLICT (id) DO UPDATE SET
   activity = coalesce(excluded.activity, activity),
   started_at = coalesce(started_at, excluded.started_at),
   updated_at = coalesce(excluded.updated_at, updated_at),
-  done = coalesce(excluded.done, done)
+  done = coalesce(excluded.done, done),
+  model = coalesce(excluded.model, model),
+  effort = coalesce(excluded.effort, effort),
+  cwd = coalesce(excluded.cwd, cwd)

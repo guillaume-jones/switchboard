@@ -1,8 +1,10 @@
 #!/bin/zsh
-# sessions.start {prompt, cwd?, model?, attachments?, disallowed?, origin?}: starts a Claude Code session held by Switchboard
+# sessions.start {prompt, cwd?, model?, effort?, attachments?, disallowed?, origin?, fork?, fork_at?}: starts a Claude Code session held by Switchboard
 # (sessions.serve) in cwd (default this folder; ~ is home; a bare name means that folder under ~/Documents) on model (default
-# opus), and succeeds with "started <short id>" once Claude reports its session id. disallowed: space-separated tools
+# opus) and thinking effort (default the model's), and succeeds with "started <short id>" once Claude reports its session id. disallowed: space-separated tools
 # the session can never use. origin: me (only the user's own message box), agent (default: started by an agent) or automation (our own rules).
+# fork, fork_at: starts it as a fork of session fork, ending at its message fork_at, shown as a thread there and loaded at once; its
+# prompt starts with the fork note (config_entries sessions.fork_note), hidden from the transcript.
 finish() {
   local s=${2//\\/\\\\}; s=${s//\"/\\\"}; s=${s//[[:cntrl:]]/ }
   print -r -- "{\"outcome\": \"$1\", \"summary\": \"$s\"}"
@@ -17,15 +19,27 @@ if [[ -n $SWB_ARG_ATTACHMENTS ]]; then
   prompt=$("$SOURCE_DIR/files/attach" $SWB_ARG_ATTACHMENTS $prompt 2>&1) || finish failure "$prompt"
 fi
 [[ -n $prompt ]] || finish failure "prompt is required"
+if [[ -n $SWB_ARG_FORK ]]; then
+  prompt="$("$SWB" query config_entries key=sessions.fork_note | jq -r '.[0].value')
+
+Sent by the user from Switchboard:
+
+$prompt"
+fi
 run=$("$SWB" run start sessions.serve prompt="$(print -r -- $prompt | jq -Rsc 'rtrimstr("\n")')" cwd="$(print -r -- ${cwd:A} | jq -Rr @json)" \
-  model=${SWB_ARG_MODEL:-opus} disallowed="$(print -r -- $SWB_ARG_DISALLOWED | jq -Rr @json)" \
-  origin=${SWB_ARG_ORIGIN:-agent} 2>&1) || finish failure "$run"
+  model=${SWB_ARG_MODEL:-opus} ${SWB_ARG_EFFORT:+effort=$SWB_ARG_EFFORT} disallowed="$(print -r -- $SWB_ARG_DISALLOWED | jq -Rr @json)" \
+  origin=${SWB_ARG_ORIGIN:-agent} ${SWB_ARG_FORK:+session=$SWB_ARG_FORK} ${SWB_ARG_FORK_AT:+fork_at=$SWB_ARG_FORK_AT} 2>&1) || finish failure "$run"
 dir=$SWITCHBOARD_HOME/data/runs/$run
 zmodload zsh/zselect
 for i in {1..1100}; do
   session=$(jq -r 'select(.session) | .session' $dir/out 2>/dev/null | head -1)
   if [[ -n $session ]]; then
+    if [[ -n $SWB_ARG_FORK ]]; then
+      "$SWB" write sessions.fork_add session=$session parent=$SWB_ARG_FORK uuid=$SWB_ARG_FORK_AT >/dev/null
+      "$SWB" run start sessions.transcript session=$session >/dev/null
+    fi
     "$SWB" write sessions.model_set session=$session model=${SWB_ARG_MODEL:-opus} >/dev/null
+    [[ -n $SWB_ARG_EFFORT ]] && "$SWB" write sessions.effort_set session=$session effort=$SWB_ARG_EFFORT >/dev/null
     finish success "started ${session[1,8]}"
   fi
   if [[ -e $dir/exit ]]; then

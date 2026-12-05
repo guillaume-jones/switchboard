@@ -14,12 +14,12 @@ SELECT uuid, session, at, role, tokens, model, tool_id, tool_name, is_error,
     ELSE text
   END
 FROM (
-  SELECT m.value ->> '$.uuid' AS uuid, m.value ->> '$.parentUuid' AS parent, m.value ->> '$.sessionId' AS session,
+  SELECT m.value ->> '$.uuid' AS uuid, m.value ->> '$.parentUuid' AS parent, m.session,
     iif(m.value ->> '$.type' = 'attachment', coalesce((
       SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(t), '+0.001 seconds') FROM (
         SELECT p.value ->> '$.timestamp' AS t FROM json_each(:payload) AS p WHERE p.key < m.key
         UNION ALL
-        SELECT max(at) FROM sessions.messages WHERE m.key = 0 AND session = m.value ->> '$.sessionId'
+        SELECT max(at) FROM sessions.messages WHERE m.key = 0 AND session = m.session
       ) HAVING max(t) > m.value ->> '$.timestamp'
     ), m.value ->> '$.timestamp'), m.value ->> '$.timestamp') AS at,
     CASE
@@ -71,7 +71,7 @@ FROM (
       )
     END AS text
   FROM (
-    SELECT key, value,
+    SELECT key, value, iif(value ->> '$.isSidechain', value ->> '$.agentId', value ->> '$.sessionId') AS session,
       iif(value ->> '$.type' = 'attachment', value -> '$.attachment.origin', value -> '$.origin') AS origin,
       iif(value ->> '$.type' = 'attachment', value -> '$.attachment.prompt', value -> '$.message.content') AS content
     FROM json_each(:payload)
@@ -79,8 +79,7 @@ FROM (
   WHERE (m.value ->> '$.type' IN ('user', 'assistant') OR m.value ->> '$.subtype' = 'local_command'
       OR m.value ->> '$.attachment.type' = 'queued_command')
     AND m.value ->> '$.uuid' IS NOT NULL
-    AND m.value ->> '$.sessionId' IN (SELECT session FROM sessions.transcripts)
-    AND coalesce(m.value ->> '$.isSidechain', 0) = 0
+    AND m.session IN (SELECT session FROM sessions.transcripts)
 )
 WHERE text NOT LIKE '<local-command-caveat>%' AND text NOT LIKE '<local-command-stdout>Compacted%' AND text NOT LIKE '<system-reminder>%'
   AND NOT (role = 'notification' AND text LIKE '%report was delivered to you as a message from%')

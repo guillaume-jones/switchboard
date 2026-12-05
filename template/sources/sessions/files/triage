@@ -1,0 +1,44 @@
+#!/usr/bin/env -S python3 -I
+"""Reads a hook event on stdin and prints it back. A Stop with no background tasks left gets `at` (ms) and an `outcome`
+(question or failure) from Haiku reading Claude's last message, which sessions.claude_hook uses as the status instead of
+ready, using the prompt in config_entries (sessions.triage_prompt). Past TIMEOUT it prints the event as is, so the session doesn't stay working, and sets the outcome once Haiku answers
+with sessions.triaged."""
+import json, os, subprocess, sys, time
+
+TIMEOUT = 3
+
+event = json.load(sys.stdin)
+message = event.get("last_assistant_message")
+if event.get("hook_event_name") != "Stop" or event.get("tasks") or not message:
+    print(json.dumps(event))
+    sys.exit()
+event["at"] = int(time.time() * 1000)
+SWB = os.environ.get("SWB") or "swb"
+try:
+    PROMPT = json.loads(subprocess.run([SWB, "query", "config_entries", "key=sessions.triage_prompt"], capture_output=True, text=True, timeout=TIMEOUT).stdout)[0]["value"]
+except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+    print(json.dumps(event))
+    sys.exit()
+haiku = subprocess.Popen(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--strict-mcp-config",
+                          "--setting-sources", "", "--settings", '{"disableAllHooks": true}', "--name", "swb-triage",
+                          "--system-prompt", PROMPT, f"<message>{message[-3000:]}</message>"],
+                         cwd="/tmp", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+outcome = lambda out: out.strip().lower() if out.strip().lower() in ("question", "failure") else None
+try:
+    event["outcome"] = outcome(haiku.communicate(timeout=TIMEOUT)[0])
+    print(json.dumps(event))
+    sys.exit()
+except subprocess.TimeoutExpired:
+    print(json.dumps(event), flush=True)
+if os.fork():
+    sys.exit()
+devnull = os.open(os.devnull, os.O_RDWR)
+for fd in (0, 1, 2):
+    os.dup2(devnull, fd)
+try:
+    late = outcome(haiku.communicate(timeout=60)[0])
+except subprocess.TimeoutExpired:
+    haiku.kill()
+    late = None
+if late:
+    subprocess.run([SWB, "write", "sessions.triaged", f"session={event['session_id']}", f"at={event['at']}", f"status={late}"])

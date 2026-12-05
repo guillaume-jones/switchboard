@@ -1,0 +1,7 @@
+{
+  "id": "sessions-subagent-transcripts",
+  "when": { "files": "~/.claude/projects/*/*/subagents/*.jsonl", "line_contains": "\"isSidechain\":true" },
+  "into": "sessions.transcript_add",
+  "args": { "payload": "[{line}]" },
+  "log": false
+}

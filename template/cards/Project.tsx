@@ -5,6 +5,7 @@ import { Doc } from './lib/doc'
 import { Icon } from './lib/icons'
 import { ImageView } from './lib/image'
 import { IMAGE, TXT } from './lib/markdown'
+import { useScrollMemory } from './lib/memory'
 import { Preview } from './lib/preview'
 import { FolderPicker, NEW_PROJECT_CHAT, useFolderMissing } from './lib/sessions'
 import { useMobile } from './lib/theme'
@@ -88,6 +89,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
     ...(previewOpen && activeTab && { close_tab: () => closeTab(activeTab) }),
   })
   const body = useRef<HTMLDivElement>(null)
+  useScrollMemory(body, grid, !!item)
   useEffect(() => {
     const element = body.current
     if (!element) return
@@ -197,7 +199,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
             {
               label: 'New chat with the project as context',
               text: 'New chat',
-              icon: <Icon name="sparkle-fill" size={14} />,
+              icon: <Icon name="comment-ai" size={14} />,
               onClick: newChat,
             },
             {

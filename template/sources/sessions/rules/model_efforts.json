@@ -1,0 +1,5 @@
+{
+  "id": "sessions-model-efforts",
+  "when": { "files": "~/.claude/settings.json" },
+  "run": "sessions.efforts"
+}

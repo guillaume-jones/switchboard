@@ -1,18 +1,23 @@
 -- Archived sessions are listed again while they need the user: live and asking for a permission or input. Sessions of automations
 -- start archived (sessions.claude_hook).
-SELECT id, agent, title, status, cwd, host, entrypoint, kind, short_id, live, last_message, last_prompt, decision, answer, created,
-  updated, origin, unread, model,
+SELECT id, agent, title, provisional, status, cwd, host, entrypoint, kind, short_id, live, last_message, last_prompt, decision, answer, created,
+  message_at, updated, origin, unread AND status IN ('ready', 'question', 'failure', 'errored', 'ended') AS unread, model, effort, thread,
   archived AND NOT coalesce(live AND status IN ('needs_permission', 'needs_input'), 0) AS hidden
 FROM (
 SELECT ids.id, coalesce(s.agent, 'claude') AS agent,
-  coalesce(t.title, iif(a.kind = 'background', a.name, NULL), s.title, a.name, s.cwd, a.cwd, ids.id) AS title,
+  coalesce(t.title, iif(a.kind = 'background', a.name, NULL), s.title, substr(s.last_prompt, 1, 200), a.name, s.cwd, a.cwd, ids.id) AS title,
+  t.title IS NULL AND s.title IS NULL AND s.last_prompt IS NOT NULL AND a.kind IS NOT 'background' AS provisional,
   CASE
     WHEN s.status IN ('needs_permission', 'needs_input') AND s.decision IS NOT NULL AND s.answer IS NULL
       AND (sv.run_id IS NOT NULL OR (s.host IS NOT 'switchboard' AND coalesce(a.live, 1))) THEN s.status
     WHEN sv.run_id IS NOT NULL THEN iif(coalesce(s.status, 'ended') = 'ended', 'ready', s.status)
-    WHEN s.host = 'switchboard' THEN iif(s.status = 'errored', 'errored', 'ready')
+    WHEN s.host = 'switchboard' THEN iif(s.status IN ('errored', 'failure', 'question'), s.status, 'ready')
     WHEN a.session IS NULL THEN s.status
-    WHEN NOT a.live AND a.kind = 'background' THEN iif(a.state = 'blocked', 'stopped', iif(s.status = 'errored', 'errored', 'ready'))
+    WHEN NOT a.live AND a.kind = 'background' THEN CASE
+      WHEN s.status IN ('errored', 'failure', 'question', 'needs_permission') THEN s.status
+      WHEN a.state = 'blocked' OR s.status = 'needs_input' THEN 'question'
+      ELSE 'ready'
+    END
     WHEN NOT a.live OR s.status = 'ended' THEN 'ended'
     WHEN s.status IS NOT NULL THEN s.status
     WHEN a.state IN ('working', 'busy') THEN 'working'
@@ -33,9 +38,11 @@ SELECT ids.id, coalesce(s.agent, 'claude') AS agent,
   END AS live,
   s.last_message, s.last_prompt, s.decision, s.answer,
   coalesce(min(s.created_at, a.started_at), s.created_at, a.started_at) AS created,
+  coalesce(s.message_at, s.updated_at, a.changed_at, a.started_at) AS message_at,
   datetime(coalesce(s.updated_at, a.changed_at, a.started_at) / 1000, 'unixepoch', 'localtime') AS updated,
   ids.id IN (SELECT session FROM sessions.hidden) AS archived,
-  s.origin, coalesce(s.updated_at > seen.seen_at, 1) AS unread, m.model
+  s.origin, coalesce(s.updated_at > seen.seen_at, 1) AS unread, m.model, e.effort,
+  ids.id IN (SELECT f.session FROM sessions.forks AS f JOIN sessions.items AS p ON p.id = f.parent WHERE f.opened_at IS NULL) AS thread
 FROM (SELECT id FROM sessions.items UNION SELECT session FROM sessions.agents) AS ids
 LEFT JOIN sessions.items s ON s.id = ids.id
 LEFT JOIN sessions.agents a ON a.session = ids.id
@@ -44,5 +51,6 @@ LEFT JOIN sessions.folders f ON f.session = ids.id
 LEFT JOIN sessions_served sv ON sv.session = ids.id
 LEFT JOIN sessions.seen seen ON seen.session = ids.id
 LEFT JOIN sessions.models m ON m.session = ids.id
+LEFT JOIN sessions.efforts e ON e.session = ids.id
 )
 ORDER BY updated DESC

@@ -1,47 +1,50 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react'
+import { CardSlot, mutate, Region, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
 import {
   BUBBLE,
   Bubble,
   busy,
   Composer,
-  containsMessage,
   draftKey,
   FolderPicker,
   DecisionPanel,
   hostName,
-  interruptible,
   MessageBox,
   MODELS,
   ModelSelect,
   NEW_PROJECT_CHAT,
-  outboxText,
-  QUEUE_BUTTON,
   QueuedMessage,
   short,
   Spinner,
   tilde,
-  TONES,
   useArchive,
   useDraft,
-  useOutbox,
-  usePending,
-  setPending,
+  useQuotes,
+  useSending,
+  Sending,
   setDraft,
   withAttachments,
   WAITING,
   type Attachment,
-  type Outbox,
   type Session,
-  type Pending,
 } from './lib/sessions'
 import { useMobile } from './lib/theme'
-import { ArchiveIcon, BellIcon, Icon, TerminalIcon } from './lib/icons'
+import { ArchiveIcon, BellIcon, Icon, TerminalIcon, type IconName } from './lib/icons'
 import { copyCode, IMAGE, renderMarkdown, TXT } from './lib/markdown'
 import { Actions } from './lib/actions'
-import { LinkChip, linkTone, type ChipLink } from './lib/links'
+import { LinkAnchor, LinkChip, linkTone, PLAIN, type ChipLink } from './lib/links'
 import { Preview } from './lib/preview'
 import { Doc } from './lib/doc'
+import { useRemembered } from './lib/memory'
 import { ImageView, isUnsent } from './lib/image'
 import { quoteSelection } from './lib/quote'
 import { dictateHotkey, useCancelDictation } from './lib/dictate'
@@ -65,6 +68,11 @@ type Subagent = {
   activity: string | null
   started_at: string | null
   updated_at: string | null
+  done: number
+  tool_id: string | null
+  model: string | null
+  effort: string | null
+  cwd: string | null
 }
 
 const STALE_SUBAGENT = 30 * 60 * 1000
@@ -88,7 +96,336 @@ const INTERRUPTED: CSSProperties = {
 }
 const THOUGHT: CSSProperties = { ...BUBBLE, color: 'var(--muted)', fontSize: 12, fontStyle: 'italic' }
 const SUMMARY: CSSProperties = { cursor: 'pointer', color: 'var(--muted)', fontSize: 12 }
-const Working = ({ since, tokens = 0, label }: { since?: string; tokens?: number; label?: string }) => {
+type ThreadRow = Omit<Message, 'uuid' | 'at'> & {
+  thread: string
+  fork_uuid: string
+  uuid: string | null
+  at: string | null
+}
+
+/** The latest message worth showing, and the tokens Claude has spent since it. */
+function turnProgress(messages: Message[]) {
+  const lastVisible = messages.findLast(m => !isTool(m) && m.role !== 'thinking')
+  const visibleAt = lastVisible ? messages.indexOf(lastVisible) : -1
+  const context = messages.findLast(m => m.tokens)?.tokens ?? 0
+  const baseline =
+    lastVisible?.tokens ??
+    messages.slice(0, visibleAt).findLast(m => m.tokens)?.tokens ??
+    messages.slice(visibleAt + 1).find(m => m.tokens)?.tokens ??
+    context
+  return { lastVisible, spent: context - baseline }
+}
+
+/** Cuts the session back to before `message` and puts its text in the message box, stopping Claude if it is working. */
+const editMessage = (
+  session: Session,
+  { uuid, text }: Message,
+  composer: () => HTMLTextAreaElement | null | undefined,
+) =>
+  mutate('sessions.rewind', { session: session.id, uuid }).then(() => {
+    setDraft(draftKey(session.id), text)
+    requestAnimationFrame(() => {
+      const box = composer()
+      box?.focus()
+      box?.setSelectionRange(text.length, text.length)
+    })
+    if (busy(session)) return run('sessions.stop', { session: session.id })
+  })
+
+const canEdit = (session: Session) => !session.live || session.kind === 'background'
+const canStop = (session: Session) => busy(session) && session.kind === 'background'
+
+/**
+ * A fork of the chat (`sessions.forks`), shown under the reply it was forked from with its own message box: open when it
+ * starts while the chat is shown, collapsed otherwise. Opening it as a chat also lists it with the others.
+ */
+function Thread({
+  id,
+  rows,
+  open: startOpen,
+  onRunCode,
+  onError,
+}: {
+  id: string
+  rows: ThreadRow[]
+  open: boolean
+  onRunCode: (code: string) => void
+  onError: (message: string) => void
+}) {
+  const session = useQuery<Session>('sessions_items', { id })?.[0]
+  const client = useMobile() ? 'mobile' : 'desktop'
+  const [open, setOpen] = useRemembered(`thread:${id}`, startOpen)
+  const box = useRef<HTMLDivElement>(null)
+  useQuotes(box, id, 'textarea')
+  useEffect(() => {
+    if (startOpen) box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [])
+  const messages = rows.filter(m => m.uuid) as (ThreadRow & Message)[]
+  const sending = useSending(id, messages)
+  const asked = messages[0]?.text ?? ''
+  const preview =
+    asked
+      .split('\n')
+      .filter(line => !line.startsWith('>'))
+      .join(' ')
+      .trim() || asked
+  const replies = messages.filter(m => m.role === 'assistant' && !isTool(m)).length
+  const working = !session || busy(session)
+  const fail = (e: Error) => onError(e.message)
+  const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
+  useEffect(() => {
+    if (uncached) run('sessions.transcript', { session: id }).catch(fail)
+  }, [uncached])
+  const decision = session?.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
+  const { finishedByCall, calledBelow, running } = useSubagents(id, session, !!session)
+  const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd])
+  const { items } = useTranscriptItems({
+    messages,
+    folder: session?.cwd ?? null,
+    working,
+    onRunCode,
+    below,
+    onEdit:
+      session && canEdit(session)
+        ? m => editMessage(session, m, () => box.current?.querySelector('textarea')).catch(fail)
+        : undefined,
+  })
+  const { lastVisible, spent } = turnProgress(messages)
+  const compacting = sending.find(p => /^\/compact\b/.test(p.text.trim()))
+  const last = messages.at(-1)
+  const typing = working && !compacting && !(last?.role === 'assistant' && !isTool(last))
+  const stop = () => session && canStop(session) && run('sessions.stop', { session: id }).catch(fail)
+  const openChat = () =>
+    mutate('sessions.fork_open', { session: id })
+      .then(() => mutate('ui.open_chat', { client, session: id }))
+      .catch(fail)
+  return (
+    <Region name="thread" actions={{ stop }}>
+      <div ref={box} className="thread">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <button
+            type="button"
+            className="ghost small thread-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" /> {replies}{' '}
+            {replies === 1 ? 'reply' : 'replies'}
+          </button>
+          {!open && (
+            <span className="ellipsis" style={{ flex: 1, minWidth: 0, color: 'var(--muted)', fontSize: 12 }}>
+              {preview}
+            </span>
+          )}
+          <button
+            type="button"
+            className="ghost icon small"
+            style={{ marginLeft: 'auto' }}
+            title="Open as a chat"
+            aria-label="Open as a chat"
+            onClick={openChat}
+          >
+            <Icon name="link-external" />
+          </button>
+        </div>
+        <div className="collapse" data-open={open || undefined}>
+          <div>
+            {items}
+            {session && <Sending session={session} sends={sending} onError={onError} />}
+            {typing && (
+              <div style={{ ...BUBBLE, borderBottom: 'none' }}>
+                <Working since={lastVisible?.at} tokens={spent} />
+              </div>
+            )}
+            {compacting && (
+              <div style={{ ...BUBBLE, borderBottom: 'none' }}>
+                <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
+              </div>
+            )}
+            {running}
+            {decision && session && <DecisionPanel session={session} decision={decision} onError={onError} />}
+            {session && <QueuedMessage session={session} onError={onError} />}
+            {session && <Composer session={session} onError={onError} />}
+          </div>
+        </div>
+      </div>
+    </Region>
+  )
+}
+
+/** A subagent's transcript under a one-line toggle, loaded once first opened. Subagents cannot be messaged, so there is no message box. */
+function SubagentItem({
+  agent,
+  folder,
+  live,
+  fresh,
+}: {
+  agent: Subagent
+  folder: string | null
+  live: boolean
+  fresh: boolean
+}) {
+  const [open, setOpen] = useRemembered(`subagent:${agent.id}`, false)
+  const opened = useRef(false)
+  opened.current ||= open
+  const name = agent.description ?? agent.agent_type ?? 'Subagent'
+  const family = Object.keys(MODELS).find(f => agent.model?.includes(f))
+  const params = [
+    family ? family[0].toUpperCase() + family.slice(1) : agent.model,
+    agent.effort,
+    agent.cwd && short(agent.cwd),
+  ].filter(Boolean)
+  return (
+    <div className={fresh ? 'thread subagent fade-in' : 'thread subagent'}>
+      <button
+        type="button"
+        className="ghost small thread-toggle"
+        style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', minWidth: 0 }}
+        aria-expanded={open}
+        title={agent.activity ?? undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+        {live ? (
+          <Working
+            icon="repo-forked"
+            since={agent.started_at ?? undefined}
+            label={[name, clip(agent.activity, 70)].filter(Boolean).join(' · ')}
+          />
+        ) : (
+          <>
+            <Icon name="repo-forked" /> <span className="ellipsis">{name}</span>
+          </>
+        )}
+      </button>
+      <div className="collapse" data-open={open || undefined}>
+        <div>
+          {opened.current && (
+            <>
+              <div
+                className="ellipsis"
+                style={{ ...BUBBLE, color: 'var(--muted)', fontSize: 12 }}
+                title={agent.cwd ?? undefined}
+              >
+                {params.join(' · ')}
+              </div>
+              <SubagentTranscript id={agent.id} folder={agent.cwd ?? folder} working={live} />
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SubagentTranscript({ id, folder, working }: { id: string; folder: string | null; working: boolean }) {
+  const [error, setError] = useState('')
+  const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
+  useEffect(() => {
+    if (uncached) run('sessions.transcript', { session: id }).catch((e: Error) => setError(e.message))
+  }, [uncached])
+  const messages = useQuery<Message>('sessions.transcript', { session: id, limit: 500 }) ?? []
+  const { items } = useTranscriptItems({ messages, folder, working, subagent: true })
+  return (
+    <>
+      {error && <div style={INTERRUPTED}>{error}</div>}
+      {items}
+    </>
+  )
+}
+
+/**
+ * A chat's subagents: the ones still running, shown at its end, and the others by the tool call that started them.
+ * Those already under way once `ready` show at once; only later ones animate.
+ */
+function useSubagents(id: string, session: Session | undefined, ready: boolean) {
+  const agents = useQuery<Subagent>('sessions_subagents', { session: id })
+  const opened = useRef<Set<string>>(undefined)
+  if (ready && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
+  const live = (agents ?? []).filter(
+    a =>
+      !a.done &&
+      (a.background || (session && busy(session))) &&
+      Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
+  )
+  const liveIds = new Set(live.map(a => a.id))
+  const finished = (agents ?? []).filter(a => a.tool_id && !liveIds.has(a.id))
+  const finishedByCall = useMemo(
+    () => new Map(finished.map(a => [a.tool_id, a])),
+    [finished.map(a => `${a.id}:${a.tool_id}:${a.description}`).join()],
+  )
+  const folder = session?.cwd ?? null
+  const calledBelow = (group: Message[]) => {
+    const called = group.flatMap(m => (isCall(m) && finishedByCall.get(m.tool_id)) || [])
+    return called.length > 0 && <Subagents agents={called} memory={called[0].id} folder={folder} live={false} />
+  }
+  const running = (
+    <Subagents
+      agents={live}
+      memory={`${id}:live`}
+      folder={folder}
+      live
+      fresh={a => opened.current?.has(String(a.id)) === false}
+    />
+  )
+  return { opened, finishedByCall, calledBelow, running }
+}
+
+/** Subagents one per line, or behind a single toggle from four on. */
+function Subagents({
+  agents,
+  memory,
+  folder,
+  live,
+  fresh = () => false,
+}: {
+  agents: Subagent[]
+  memory: string
+  folder: string | null
+  live: boolean
+  fresh?: (agent: Subagent) => boolean
+}) {
+  const [open, setOpen] = useRemembered(`subagents:${memory}`, false)
+  const rows = agents.map(a => <SubagentItem key={a.id} agent={a} folder={folder} live={live} fresh={fresh(a)} />)
+  if (agents.length < 4) return <>{rows}</>
+  const label = `${agents.length} subagents`
+  const since = agents.map(a => a.started_at ?? '').sort()[0] || undefined
+  return (
+    <div className="thread subagent">
+      <button
+        type="button"
+        className="ghost small thread-toggle"
+        style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', minWidth: 0 }}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} />
+        {live ? (
+          <Working icon="repo-forked" since={since} label={label} />
+        ) : (
+          <>
+            <Icon name="repo-forked" /> {label}
+          </>
+        )}
+      </button>
+      <div className="collapse" data-open={open || undefined}>
+        <div>{rows}</div>
+      </div>
+    </div>
+  )
+}
+
+const Working = ({
+  since,
+  tokens = 0,
+  label,
+  icon,
+}: {
+  since?: string
+  tokens?: number
+  label?: string
+  icon?: IconName
+}) => {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -98,6 +435,11 @@ const Working = ({ since, tokens = 0, label }: { since?: string; tokens?: number
   const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+      {icon && (
+        <span style={{ color: 'var(--muted)' }}>
+          <Icon name={icon} />
+        </span>
+      )}
       <span className="typing">
         <i />
         <i />
@@ -335,14 +677,16 @@ export default function Transcript({ session, slot }: CardProps<{ session?: stri
 type Run = { state: string; summary: string | null }
 type ProjectLink = { ref: string; kind: string; label: string | null; title: string }
 
-type ChatLink = { ref: string; kind: string; label: string | null; links?: ChatLink[] }
-const LINK_TONES: Record<string, string> = { pr: 'info', project: 'accent', scratch: 'folder' }
+type ChatLink = { ref: string; kind: string; label: string | null; description?: string; links?: ChatLink[] }
+const LINK_TONES: Record<string, string> = { pr: 'info', project: 'accent', todo: 'accent', scratch: 'folder' }
 const linkLine = (l: ChatLink): string =>
   l.kind === 'project'
     ? `- Project: ${l.label}${(l.links ?? []).map(c => `\n  ${linkLine(c)}`).join('')}`
-    : l.kind === 'scratch'
-      ? `- Scratch folder for plans, notes and temporary scripts: ${l.ref}`
-      : `- ${l.label ?? l.kind}: ${l.ref}`
+    : l.kind === 'todo'
+      ? `- To-do: ${l.label}${l.description ? `\n${l.description.replace(/^/gm, '  ')}` : ''}`
+      : l.kind === 'scratch'
+        ? `- Scratch folder for plans, notes and temporary scripts: ${l.ref}`
+        : `- ${l.label ?? l.kind}: ${l.ref}`
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
 
@@ -359,12 +703,34 @@ function NewChat({ project }: { project?: number }) {
   const [todo, setTodo] = useDraft(`${scope}todo`)
   const [pinned, setPinned] = useDraft(`${scope}cwd`)
   const [model, setModel] = useDraft('NewChat.model')
+  const [effort, setEffort] = useDraft('NewChat.effort')
   const [linksDraft, setLinks] = useDraft(`${scope}links`)
-  const links: ChatLink[] = linksDraft ? JSON.parse(linksDraft) : []
+  const drafted: ChatLink[] = linksDraft ? JSON.parse(linksDraft) : []
   const [expanded, setExpanded] = useState(false)
+  const projectItem = useQuery<{ title: string; description: string; folder: string | null; scratch: string | null }>(
+    'workstreams_items',
+    { id: project ?? 0 },
+  )?.[0]
+  const projectLinks = useQuery<ProjectLink>('workstreams_project_links', { project: project ?? 0 })
+  const links: ChatLink[] =
+    project && projectItem
+      ? [
+          {
+            ref: `workstreams:${project}`,
+            kind: 'project',
+            label: projectItem.title,
+            links: (projectLinks ?? [])
+              .filter(l => l.kind !== 'session')
+              .map(({ ref, kind, label, title }) => ({ ref, kind, label: label ?? title }))
+              .concat(
+                projectItem.scratch ? [{ ref: projectItem.scratch, kind: 'scratch', label: 'Scratch folder' }] : [],
+              ),
+          },
+        ]
+      : drafted
   const prRefs = [...links.filter(l => l.kind === 'pr').map(l => l.ref), ...(prompt.match(PR_URL) ?? [])]
   const prTodo = useQuery<{ id: number }>('workstreams.pr_todo', { refs: JSON.stringify(prRefs) })?.[0]?.id
-  const todoId = todo === 'none' ? 0 : Number(todo) || prTodo || 0
+  const todoId = project || (todo === 'none' ? 0 : Number(todo) || prTodo || 0)
   const todoRef = `workstreams:${todoId}`
   const linked = useQuery<{ title: string }>('workstreams_items', {
     id: links.some(l => l.ref === todoRef) ? 0 : todoId,
@@ -379,26 +745,13 @@ function NewChat({ project }: { project?: number }) {
   const queued = !!runId && !started && !navigator.onLine
   const seededKey = `${scope}seeded`
   const seeded = useQuery<{ text: string }>('sessions_drafts', { key: project ? seededKey : '' })
-  const projectItem = useQuery<{ title: string; description: string; folder: string | null; scratch: string | null }>(
-    'workstreams_items',
-    { id: project ?? 0 },
-  )?.[0]
-  const projectLinks = useQuery<ProjectLink>('workstreams_project_links', { project: project ?? 0 })
 
   useEffect(() => {
-    if (!project || !seeded || seeded[0]?.text || !projectItem || !projectLinks) return
-    const shared = projectLinks
-      .filter(l => l.kind !== 'session')
-      .map(({ ref, kind, label, title }) => ({ ref, kind, label: label ?? title }))
-      .concat(projectItem.scratch ? [{ ref: projectItem.scratch, kind: 'scratch', label: 'Scratch folder' }] : [])
+    if (!project || !seeded || seeded[0]?.text || !projectItem) return
     setPrompt(projectItem.description.trim())
-    setLinks(
-      JSON.stringify([{ ref: `workstreams:${project}`, kind: 'project', label: projectItem.title, links: shared }]),
-    )
-    setTodo(String(project))
     if (projectItem.folder) setPinned(projectItem.folder)
     mutate('sessions.draft_set', { key: seededKey, text: '1' }).catch(console.error)
-  }, [!seeded, seeded?.[0]?.text, !projectItem, !projectLinks])
+  }, [!seeded, seeded?.[0]?.text, !projectItem])
 
   useEffect(() => {
     if (started?.state !== 'failure') return
@@ -429,20 +782,22 @@ function NewChat({ project }: { project?: number }) {
   const cancelDictation = useCancelDictation()
   useActions({ dictate: dictateHotkey, ...(cancelDictation && { cancel_dictation: cancelDictation }) })
 
-  const dirty = !!(prompt || links.length || todoId)
+  const defaultFolder = projectItem?.folder ?? ''
+  const dirty = !!(prompt || drafted.length || pinned !== defaultFolder || (!project && todoId))
+  const fields = {
+    prompt: [prompt, setPrompt, ''],
+    files: [files, setFiles, ''],
+    links: [linksDraft, setLinks, ''],
+    todo: [todo, setTodo, ''],
+    cwd: [pinned, setPinned, defaultFolder],
+  } as const
   const clear = () => {
-    setStash(JSON.stringify({ prompt, files, links: linksDraft, todo }))
-    setPrompt('')
-    setFiles('')
-    setLinks('')
-    setTodo('')
+    setStash(JSON.stringify(Object.fromEntries(Object.entries(fields).map(([key, [value]]) => [key, value]))))
+    Object.values(fields).forEach(([, set, initial]) => set(initial))
   }
   const restore = () => {
     const saved = JSON.parse(stash)
-    setPrompt(saved.prompt)
-    setFiles(saved.files)
-    setLinks(saved.links)
-    setTodo(saved.todo)
+    Object.entries(fields).forEach(([key, [, set]]) => set(saved[key] ?? ''))
     setStash('')
   }
 
@@ -455,6 +810,7 @@ function NewChat({ project }: { project?: number }) {
       ...withAttachments('prompt', full, files),
       cwd: cwd.trim() || '~/Documents',
       model: MODELS[model] ?? MODELS.opus,
+      ...(effort && { effort }),
       origin: 'me',
     }).then(setRunId, (e: Error) => setError(e.message))
   }
@@ -476,7 +832,7 @@ function NewChat({ project }: { project?: number }) {
           <button
             type="button"
             className="ghost icon"
-            title="Clear the message, files and links (Esc)"
+            title="Clear the message, files, links and folder (Esc)"
             aria-label="Clear"
             onMouseDown={e => e.preventDefault()}
             onClick={clear}
@@ -487,7 +843,7 @@ function NewChat({ project }: { project?: number }) {
           <button
             type="button"
             className="ghost icon"
-            title="Restore the cleared message, files and links"
+            title="Restore the cleared message, files, links and folder"
             aria-label="Restore"
             style={stash ? undefined : { visibility: 'hidden' }}
             onMouseDown={e => e.preventDefault()}
@@ -526,12 +882,22 @@ function NewChat({ project }: { project?: number }) {
                     >
                       {clip(c.label ?? c.kind, 32)} {expanded ? '▾' : `▸ ${children.length}`}
                     </button>
+                  ) : /^(https?|slack):/i.test(c.ref) ? (
+                    <LinkAnchor
+                      link={{ ref: c.ref, kind: c.kind, title: c.label ?? c.kind }}
+                      onError={e => setError(e.message)}
+                      style={PLAIN}
+                    >
+                      {clip(c.label ?? c.kind, 32)}
+                    </LinkAnchor>
                   ) : (
                     clip(c.label ?? c.kind, 32)
                   )}
-                  <button title="Leave out of the message" onClick={remove}>
-                    ×
-                  </button>
+                  {!project && (
+                    <button title="Leave out of the message" onClick={remove}>
+                      ×
+                    </button>
+                  )}
                 </span>
               )
               return [
@@ -556,6 +922,7 @@ function NewChat({ project }: { project?: number }) {
         )}
         <div className="chat-options">
           <ModelSelect value={model || 'opus'} onChange={setModel} />
+          <EffortSelect model={MODELS[model] ?? MODELS.opus} value={effort} onChange={setEffort} />
           <FolderPicker
             value={cwd}
             onChange={next => setPinned(next || ' ')}
@@ -583,173 +950,83 @@ function NewChat({ project }: { project?: number }) {
   )
 }
 
+const EFFORTS: Record<string, string> = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XH', max: 'Max' }
+
+/** The new chat's thinking level, showing the model's default (modelSettings in Claude's settings) until another is picked. */
+function EffortSelect({
+  model,
+  value,
+  onChange,
+}: {
+  model: string
+  value: string
+  onChange: (effort: string) => void
+}) {
+  const defaults = useQuery<{ model: string; effort: string }>('sessions_model_efforts')
+  useEffect(() => {
+    if (defaults?.length === 0) run('sessions.efforts', {}).catch(console.error)
+  }, [defaults?.length])
+  const fallback = defaults?.find(d => d.model === model)?.effort ?? ''
+  const shown = value || fallback
+  return (
+    <select
+      className="effort-select"
+      aria-label="Thinking level"
+      title={`Thinking: ${shown || 'model default'}${value ? '' : ' (model default)'}`}
+      value={shown}
+      onChange={e => onChange(e.target.value === fallback ? '' : e.target.value)}
+    >
+      {!shown && <option value="">Default</option>}
+      {Object.entries(EFFORTS).map(([key, label]) => (
+        <option key={key} value={key}>
+          {label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
 const CLOCK_SKEW = 5000
+
 const PAGE = 200
 const FIRST_PAGE = 100
 const PREFETCH_SCREENS = 1
 const AWAY_FROM_END = 300
 const FOLLOW_WITHIN = 48
+/** Where each chat left off, by the message at the bottom of the view, so reopening it scrolls back there. */
+const scrolls = new Map<string, { uuid: string; top: number; limit: number }>()
 const MIN_SEARCH = 2
 const SEARCH_DEBOUNCE = 120
 const DRAW_BATCH = 20
 const DRAW_PAUSE = 150
 
 /**
- * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, .txt or image file, or an unsent image), and those closed, latest
- * last. On phones, `shown` false shows the chat.
+ * A transcript's messages as rendered items: tool calls grouped into reads, writes and other runs, the newest grown in.
+ * `below` renders under an item, given its messages; `onEdit` adds an edit button to user messages after the first.
  */
-type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed: string[] }
-
-function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
-  const row = useQuery<Session>('sessions_items', { id })?.[0]
-  const loading = !row
-  const session: Session = row ?? {
-    id,
-    title: '',
-    status: '',
-    cwd: null,
-    host: null,
-    kind: null,
-    short_id: null,
-    live: 0,
-    last_message: null,
-    last_prompt: null,
-    decision: null,
-    updated: '',
-    hidden: 0,
-  }
-  const chatLinks = useQuery<ChipLink & { label: string }>('workstreams_chat_links', { chat: `sessions:${id}` }) ?? []
-  const linkedPrs = chatLinks.filter(l => l.kind === 'pr')
-  const [limit, setLimit] = useState(FIRST_PAGE)
-  const [away, setAway] = useState(false)
-  const rows = useQuery<Message>('sessions.transcript', { session: id, limit })
-  const loaded = useRef<Message[]>([])
-  if (rows) loaded.current = rows
-  const messages = loaded.current
-  const agents = useQuery<Subagent>('sessions_subagents', { session: id, done: 0 })
-  // what is already under way when the chat opens shows at once; only later changes animate
-  const opened = useRef<Set<string>>(undefined)
-  if (row && rows && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
-  const subagents = (agents ?? []).filter(
-    a => (a.background || busy(session)) && Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
-  )
-  const [error, setError] = useState('')
-  const [searching, setSearching] = useState(false)
+function useTranscriptItems({
+  messages,
+  folder,
+  working,
+  onEdit,
+  onRunCode,
+  below,
+  subagent,
+}: {
+  messages: Message[]
+  folder: string | null
+  working: boolean
+  subagent?: boolean
+  onEdit?: (message: Message) => void
+  onRunCode?: (code: string) => void
+  below?: (messages: Message[]) => ReactNode
+}) {
   const mobile = useMobile()
-  const client = mobile ? 'mobile' : 'desktop'
-  const previewRows = useQuery<{ tab: string; opened_at: number; closed_at: number | null }>('sessions_previews', {
-    session: id,
-  })
-  const previewStates = useQuery<{ active: string | null; shown: number }>('sessions_preview_state', {
-    session: id,
-    client,
-  })
-  const previewState = previewStates?.[0]
-  const preview: PreviewState = {
-    tabs: (previewRows ?? [])
-      .filter(r => r.closed_at == null)
-      .sort((a, b) => a.opened_at - b.opened_at)
-      .map(r => r.tab),
-    closed: (previewRows ?? [])
-      .filter(r => r.closed_at != null)
-      .sort((a, b) => a.closed_at! - b.closed_at!)
-      .map(r => r.tab),
-    active: previewState?.active ?? undefined,
-    shown: !!previewState?.shown,
-  }
-  const openTab = (tab: string) => mutate('sessions.preview_open', { session: id, client, tab }).catch(fail)
-  const previewOpen = preview.shown && preview.tabs.length > 0
-  const showPreview = (shown: boolean) =>
-    mutate('sessions.preview_show', { session: id, client, shown: shown ? 1 : 0 }).catch(fail)
-  const watching = !!useQuery('sessions_watches', { session: id })?.length
-  const scroller = useRef<HTMLDivElement>(null)
-  const card = useRef<HTMLDivElement>(null)
-  const find = () => {
-    setSearching(true)
-    setLimit(current => Math.max(current, PAGE))
-    requestAnimationFrame(() => card.current?.querySelector<HTMLInputElement>('.transcript-search input')?.select())
-  }
-  const working = busy(session)
-  useExpose({ stoppable: working && session.kind === 'background' ? id : undefined })
-  const hasMessages = messages.length > 0
-  useEffect(() => {
-    const el = scroller.current
-    const list = el?.firstElementChild
-    if (!el || !list) return
-    let anchor: { node: Element; top: number } | undefined
-    let adjusted: number | undefined
-    const pin = () => {
-      if (el.scrollTop === adjusted) return
-      adjusted = undefined
-      const bottom = el.getBoundingClientRect().bottom
-      anchor = undefined
-      for (let node = list.lastElementChild; node; node = node.previousElementSibling) {
-        const top = node.getBoundingClientRect().top
-        if (top < bottom) return void (anchor = { node, top })
-      }
-    }
-    const follow = new ResizeObserver(() => {
-      if (el.scrollTop <= -FOLLOW_WITHIN && anchor?.node.isConnected) {
-        el.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top
-        adjusted = el.scrollTop
-        return
-      }
-      if (el.scrollTop > -FOLLOW_WITHIN && el.scrollTop < 0) el.scrollTop = 0
-      adjusted = undefined
-      pin()
-    })
-    el.addEventListener('scroll', pin, { passive: true })
-    follow.observe(list)
-    return () => {
-      el.removeEventListener('scroll', pin)
-      follow.disconnect()
-    }
-  }, [hasMessages])
-  const drawer = useRef<IntersectionObserver>(undefined)
-  useEffect(() => {
-    const draw = new IntersectionObserver(
-      seen =>
-        seen.forEach(e => {
-          if (!e.isIntersecting) return
-          e.target.setAttribute('data-near', '')
-          draw.unobserve(e.target)
-        }),
-      { root: scroller.current, rootMargin: '200% 0px' },
-    )
-    drawer.current = draw
-    return () => draw.disconnect()
-  }, [])
-  const entries = useOutbox(id)
-  const pending = usePending(id)
-  const echoed = ({ text, at }: Pending) =>
-    messages.some(
-      m => m.role === 'user' && !isTool(m) && Date.parse(m.at) >= at - CLOCK_SKEW && containsMessage(m.text, text),
-    )
-  const outboxed = (state: (s: Outbox['state']) => boolean, { text, at }: Pending) =>
-    entries.find(e => state(e.state) && e.queued_at >= at - CLOCK_SKEW && containsMessage(outboxText(e), text))
-  const sending = pending.filter(p => !echoed(p) && !outboxed(s => s !== 'sending', p))
-  const compacting = sending.find(p => /^\/compact\b/.test(p.text.trim()))
-
-  useEffect(() => {
-    setPending(id, sends => {
-      const kept = sends.filter(p => !echoed(p))
-      const added = entries
-        .filter(e => e.state === 'sending' && !kept.some(p => containsMessage(outboxText(e), p.text)))
-        .map(e => ({ text: outboxText(e), at: e.queued_at }))
-        .filter(p => !echoed(p))
-      return kept.length === sends.length && !added.length ? sends : [...kept, ...added]
-    })
-  }, [messages, entries, pending])
-
-  useEffect(() => {
-    if (!loading) mutate('sessions.seen', { session: id }).catch(console.error)
-  }, [id, loading, session.updated])
-
-  const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
-  useEffect(() => {
-    if (uncached) run('sessions.transcript', { session: id }).catch((e: Error) => setError(e.message))
-  }, [id, uncached])
-
+  const callbacks = useRef({ onEdit, onRunCode })
+  callbacks.current = { onEdit, onRunCode }
+  const editable = !!onEdit
+  const runnable = !!onRunCode
+  const firstPrompt = messages.find(m => m.role === 'user')?.uuid
   const { denied, kinds, shownGroups } = useMemo(() => {
     const groups = messages.reduce<(Message | Message[])[]>((all, m) => {
       const last = all.at(-1)
@@ -781,7 +1058,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     )
     return { denied, kinds, shownGroups }
   }, [messages])
-  const cwd = session.cwd ? tilde(session.cwd) : undefined
+  const cwd = folder ? tilde(folder) : undefined
   const cwdPrefix = cwd && `${cwd}/`
   const shortPaths = (calls: Message[]) =>
     [
@@ -806,122 +1083,55 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   useEffect(() => {
     if (messages.length) shownKeys.current = new Set(shownGroups.map(g => (Array.isArray(g) ? g[0].uuid : g.uuid)))
   }, [shownGroups])
-  const last = messages.at(-1)
-  const typing = working && !compacting && !(last?.role === 'assistant' && !isTool(last))
-  const lastVisible = messages.findLast(m => !isTool(m) && m.role !== 'thinking')
-  const visibleAt = lastVisible ? messages.indexOf(lastVisible) : -1
-  const context = messages.findLast(m => m.tokens)?.tokens ?? 0
-  const baseline =
-    lastVisible?.tokens ??
-    messages.slice(0, visibleAt).findLast(m => m.tokens)?.tokens ??
-    messages.slice(visibleAt + 1).find(m => m.tokens)?.tokens ??
-    context
-  const spent = context - baseline
-  const decision = session.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
-  const fail = (e: Error) => setError(e.message)
-  const folder = session.cwd ? short(session.cwd) : ''
-  const model = (session.model ?? messages.findLast(m => m.model)?.model)?.match(/opus|sonnet|haiku|fable/)?.[0]
-  const archive = useArchive(client)
-  const editable = !session.live || session.kind === 'background'
-  const firstPrompt = messages.find(m => m.role === 'user')?.uuid
-  const edit = ({ uuid, text }: Message) =>
-    mutate('sessions.rewind', { session: id, uuid })
-      .then(() => {
-        setDraft(draftKey(id), text)
-        requestAnimationFrame(() => {
-          const box = card.current?.querySelector<HTMLTextAreaElement>('.composer-footer textarea')
-          box?.focus()
-          box?.setSelectionRange(text.length, text.length)
-        })
-        if (working) return run('sessions.stop', { session: id })
-      })
-      .catch(fail)
-  const terminalName = `chat-${id.slice(0, 8)}`
-  const openTerminal = (command = '') => {
-    run('term.open', { name: terminalName, cwd: session.cwd ?? '', chat: id, command }).catch(fail)
-    openTab('terminal')
-    if (!mobile)
-      requestAnimationFrame(() => card.current?.querySelector<HTMLElement>('.preview .xterm-helper-textarea')?.focus())
-  }
-  const closePreviewTab = (tab: string) => {
-    if (tab === 'terminal') run('term.close', { name: terminalName }).catch(fail)
-    mutate('sessions.preview_close', { session: id, tab }).catch(fail)
-  }
-  const cancelDictation = useCancelDictation()
-  useActions({
-    find,
-    quote: () => quoteSelection(card.current),
-    dictate: dictateHotkey,
-    ...(cancelDictation && { cancel_dictation: cancelDictation }),
-    reopen_tab: () => {
-      const reopen = preview.closed.at(-1)
-      if (reopen === 'terminal') openTerminal()
-      else if (reopen) openTab(reopen)
-    },
-    ...(previewOpen && {
-      close_tab: () =>
-        closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!),
-    }),
-  })
-  const togglePreview = () => {
-    const reopen = preview.closed.at(-1)
-    if (previewOpen) showPreview(false)
-    else if (preview.tabs.length) showPreview(true)
-    else if (reopen && reopen !== 'terminal') openTab(reopen)
-    else openTerminal()
-  }
-  useEffect(() => {
-    const element = card.current
-    if (!element) return
-    const onQuote = (e: Event) => {
-      e.preventDefault()
-      setDraft(
-        draftKey(id),
-        current => `${current.trimEnd() ? `${current.trimEnd()}\n\n` : ''}${(e as CustomEvent<string>).detail}\n\n`,
-      )
-      if (mobile) return
-      requestAnimationFrame(() => {
-        const box = element.querySelector<HTMLTextAreaElement>('.composer-footer textarea')
-        box?.focus()
-        box?.setSelectionRange(box.value.length, box.value.length)
-      })
-    }
-    const onOpenDoc = (e: Event) => {
-      e.preventDefault()
-      openTab(`doc:${tilde((e as CustomEvent<string>).detail)}`)
-    }
-    element.addEventListener('quote', onQuote)
-    element.addEventListener('open-doc', onOpenDoc)
-    return () => {
-      element.removeEventListener('quote', onQuote)
-      element.removeEventListener('open-doc', onOpenDoc)
-    }
-  }, [mobile])
-  const actions = useRef({ edit, openTerminal })
-  actions.current = { edit, openTerminal }
+  const newestGroup = shownGroups.at(-1)
+  const blockedOn =
+    working && Array.isArray(newestGroup) && toolCalls(newestGroup).some(([, result]) => !result)
+      ? newestGroup[0].uuid
+      : undefined
   const items = useMemo(() => {
-    const runCode = (code: string) => actions.current.openTerminal(code)
+    const runCode = runnable ? (code: string) => callbacks.current.onRunCode?.(code) : undefined
     return shownGroups.map(group => {
       const uuid = Array.isArray(group) ? group[0].uuid : group.uuid
       const groupKind = Array.isArray(group) && kinds.get(uuid)
       const calls = Array.isArray(group) ? group.filter(isCall) : []
       const count = (noun: string) => `${calls.length} ${noun}${calls.length === 1 ? '' : 's'}`
+      const dots = uuid === blockedOn && (
+        <span
+          className="spinner"
+          style={{
+            boxSizing: 'border-box',
+            width: '0.9em',
+            height: '0.9em',
+            margin: '0 0 0 6px',
+            borderWidth: 1.5,
+            borderColor: 'color-mix(in srgb, currentColor 25%, transparent)',
+            borderTopColor: 'currentColor',
+            verticalAlign: '-0.1em',
+          }}
+        />
+      )
       return (
         <div
           key={uuid}
+          data-uuid={uuid}
           className={
-            grown.current.has(uuid)
-              ? !Array.isArray(group) && group.role === 'assistant'
-                ? 'transcript-item grow slow'
-                : 'transcript-item grow'
-              : 'transcript-item'
+            !grown.current.has(uuid)
+              ? 'transcript-item'
+              : Array.isArray(group)
+                ? 'transcript-item fade-in'
+                : group.role === 'assistant'
+                  ? 'transcript-item grow slow'
+                  : 'transcript-item grow'
           }
-          onAnimationEnd={e => e.target === e.currentTarget && e.currentTarget.classList.remove('grow', 'slow')}
+          onAnimationEnd={e =>
+            e.target === e.currentTarget && e.currentTarget.classList.remove('grow', 'slow', 'fade-in')
+          }
         >
           {Array.isArray(group) && groupKind === 'read' ? (
             <div style={{ ...BUBBLE, color: 'var(--muted)', fontSize: 12 }}>
               {denied.has(uuid) && DENIED_MARK}
               {count('read')} · {shortPaths(calls)}
+              {dots}
             </div>
           ) : Array.isArray(group) && groupKind === 'write' ? (
             <details style={BUBBLE}>
@@ -929,6 +1139,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 {denied.has(uuid) && DENIED_MARK}
                 {count('write')}
                 {shortPaths(calls) && ` · ${shortPaths(calls)}`}
+                {dots}
               </summary>
               {group.map(m => {
                 const diff = isCall(m) && writeDiff(m)
@@ -956,6 +1167,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               <summary style={SUMMARY}>
                 {denied.has(uuid) && DENIED_MARK}
                 {toolSummary(group)}
+                {dots}
               </summary>
               {group.map(m => (
                 <div key={m.uuid} style={TOOL_LINE}>
@@ -1027,6 +1239,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
           ) : (
             <Bubble
               role={group.role}
+              author={subagent ? (group.role === 'user' ? 'Agent' : 'Subagent') : undefined}
               label={`${new Date(group.at).toLocaleTimeString()}${group.tokens ? ` · ${Math.round(group.tokens / 1000)}k` : ''}`}
               text={group.text}
               onRunCode={mobile ? undefined : runCode}
@@ -1039,7 +1252,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                     className="ghost icon small"
                     title="Edit this message, dropping it and everything after it (Esc in the message box cancels)"
                     aria-label="Edit"
-                    onClick={() => actions.current.edit(group)}
+                    onClick={() => callbacks.current.onEdit?.(group)}
                   >
                     <Icon name="pencil" />
                   </button>
@@ -1047,10 +1260,263 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               }
             />
           )}
+          {below?.(Array.isArray(group) ? group : [group])}
         </div>
       )
     })
-  }, [shownGroups, denied, kinds, session.cwd, editable, firstPrompt, mobile])
+  }, [shownGroups, denied, kinds, cwd, editable, runnable, firstPrompt, mobile, blockedOn, below, subagent])
+  return { items, blockedOn }
+}
+
+/**
+ * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, .txt or image file, or an unsent image), and those closed, latest
+ * last. On phones, `shown` false shows the chat.
+ */
+type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed: string[] }
+
+function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
+  const row = useQuery<Session>('sessions_items', { id })?.[0]
+  const loading = !row
+  const session: Session = row ?? {
+    id,
+    title: '',
+    status: '',
+    cwd: null,
+    host: null,
+    kind: null,
+    short_id: null,
+    live: 0,
+    last_message: null,
+    last_prompt: null,
+    decision: null,
+    updated: '',
+    hidden: 0,
+  }
+  const chatLinks = useQuery<ChipLink & { label: string }>('workstreams_chat_links', { chat: `sessions:${id}` }) ?? []
+  const linkedPrs = chatLinks.filter(l => l.kind === 'pr')
+  const [limit, setLimit] = useState(() => scrolls.get(id)?.limit ?? FIRST_PAGE)
+  const [away, setAway] = useState(false)
+  const limitRef = useRef(limit)
+  limitRef.current = limit
+  const rows = useQuery<Message>('sessions.transcript', { session: id, limit })
+  const loaded = useRef<Message[]>([])
+  if (rows) loaded.current = rows
+  const messages = loaded.current
+  const { opened, finishedByCall, calledBelow, running } = useSubagents(id, session, !!(row && rows))
+  const [error, setError] = useState('')
+  const [searching, setSearching] = useState(false)
+  const mobile = useMobile()
+  const client = mobile ? 'mobile' : 'desktop'
+  const previewRows = useQuery<{ tab: string; opened_at: number; closed_at: number | null }>('sessions_previews', {
+    session: id,
+  })
+  const previewStates = useQuery<{ active: string | null; shown: number }>('sessions_preview_state', {
+    session: id,
+    client,
+  })
+  const previewState = previewStates?.[0]
+  const preview: PreviewState = {
+    tabs: (previewRows ?? [])
+      .filter(r => r.closed_at == null)
+      .sort((a, b) => a.opened_at - b.opened_at)
+      .map(r => r.tab),
+    closed: (previewRows ?? [])
+      .filter(r => r.closed_at != null)
+      .sort((a, b) => a.closed_at! - b.closed_at!)
+      .map(r => r.tab),
+    active: previewState?.active ?? undefined,
+    shown: !!previewState?.shown,
+  }
+  const openTab = (tab: string) => mutate('sessions.preview_open', { session: id, client, tab }).catch(fail)
+  const previewOpen = preview.shown && preview.tabs.length > 0
+  const showPreview = (shown: boolean) =>
+    mutate('sessions.preview_show', { session: id, client, shown: shown ? 1 : 0 }).catch(fail)
+  const watching = !!useQuery('sessions_watches', { session: id })?.length
+  const scroller = useRef<HTMLDivElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  const find = () => {
+    setSearching(true)
+    setLimit(current => Math.max(current, PAGE))
+    requestAnimationFrame(() => card.current?.querySelector<HTMLInputElement>('.transcript-search input')?.select())
+  }
+  const working = busy(session)
+  useExpose({ stoppable: canStop(session) ? id : undefined })
+  const hasMessages = messages.length > 0
+  useEffect(() => {
+    const el = scroller.current
+    const list = el?.firstElementChild
+    if (!el || !list) return
+    let anchor: { node: Element; top: number } | undefined
+    let adjusted: number | undefined
+    let stuck = el.scrollTop > -FOLLOW_WITHIN
+    const pin = () => {
+      if (el.scrollTop === adjusted) return
+      adjusted = undefined
+      stuck = el.scrollTop > -FOLLOW_WITHIN
+      const bottom = el.getBoundingClientRect().bottom
+      anchor = undefined
+      for (let node = list.lastElementChild; node; node = node.previousElementSibling) {
+        const top = node.getBoundingClientRect().top
+        if (top < bottom) return void (anchor = { node, top })
+      }
+    }
+    const follow = new ResizeObserver(() => {
+      if (!stuck && anchor?.node.isConnected) {
+        el.scrollTop += anchor.node.getBoundingClientRect().top - anchor.top
+        adjusted = el.scrollTop
+        return
+      }
+      if (stuck && el.scrollTop < 0) el.scrollTop = 0
+      adjusted = undefined
+      pin()
+    })
+    el.addEventListener('scroll', pin, { passive: true })
+    follow.observe(list)
+    return () => {
+      el.removeEventListener('scroll', pin)
+      follow.disconnect()
+    }
+  }, [hasMessages])
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || !hasMessages) return
+    const saved = scrolls.get(id)
+    const node = saved && el.querySelector(`.transcript-item[data-uuid="${CSS.escape(saved.uuid)}"]`)
+    if (saved && node) el.scrollTop += node.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.top
+    return () => {
+      if (el.scrollTop > -FOLLOW_WITHIN) return void scrolls.delete(id)
+      const { top, bottom } = el.getBoundingClientRect()
+      const items = [...el.querySelectorAll<HTMLElement>('.transcript-item[data-uuid]')]
+      const last = items.findLast(item => item.getBoundingClientRect().top < bottom)
+      if (last)
+        scrolls.set(id, {
+          uuid: last.dataset.uuid!,
+          top: last.getBoundingClientRect().top - top,
+          limit: limitRef.current,
+        })
+    }
+  }, [hasMessages])
+  const drawer = useRef<IntersectionObserver>(undefined)
+  useEffect(() => {
+    const draw = new IntersectionObserver(
+      seen =>
+        seen.forEach(e => {
+          if (!e.isIntersecting) return
+          e.target.setAttribute('data-near', '')
+          draw.unobserve(e.target)
+        }),
+      { root: scroller.current, rootMargin: '200% 0px' },
+    )
+    drawer.current = draw
+    return () => draw.disconnect()
+  }, [])
+  const sending = useSending(id, messages)
+  const compacting = sending.find(p => /^\/compact\b/.test(p.text.trim()))
+
+  useEffect(() => {
+    if (!loading) mutate('sessions.seen', { session: id }).catch(console.error)
+  }, [id, loading, session.updated])
+
+  const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
+  useEffect(() => {
+    if (uncached) run('sessions.transcript', { session: id }).catch((e: Error) => setError(e.message))
+  }, [id, uncached])
+
+  const threadRows = useQuery<ThreadRow>('sessions.threads', { session: id })
+  const knownThreads = useRef<{ session: string; ids: Set<string> }>(undefined)
+  if (threadRows && knownThreads.current?.session !== id)
+    knownThreads.current = { session: id, ids: new Set(threadRows.map(t => t.thread)) }
+  const threads = useMemo(() => Map.groupBy(threadRows ?? [], t => t.fork_uuid), [threadRows])
+  const terminal = useRef((_code: string) => {})
+  const below = useMemo(
+    () => (group: Message[]) => (
+      <>
+        {group.flatMap(m =>
+          [...Map.groupBy(threads.get(m.uuid) ?? [], t => t.thread)].map(([thread, rows]) => (
+            <Thread
+              key={thread}
+              id={thread}
+              rows={rows}
+              open={!knownThreads.current?.ids.has(thread)}
+              onRunCode={code => terminal.current(code)}
+              onError={setError}
+            />
+          )),
+        )}
+        {calledBelow(group)}
+      </>
+    ),
+    [threads, finishedByCall, session.cwd],
+  )
+
+  const editable = canEdit(session)
+  const { items, blockedOn } = useTranscriptItems({
+    messages,
+    folder: session.cwd,
+    working,
+    onEdit: editable ? m => edit(m) : undefined,
+    onRunCode: code => openTerminal(code),
+    below,
+  })
+  const cwd = session.cwd ? tilde(session.cwd) : undefined
+  const last = messages.at(-1)
+  const typing = working && !compacting && !blockedOn && !(last?.role === 'assistant' && !isTool(last))
+  const { lastVisible, spent } = turnProgress(messages)
+  const decision = session.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
+  const fail = (e: Error) => setError(e.message)
+  const folder = session.cwd ? short(session.cwd) : ''
+  const model = (session.model ?? messages.findLast(m => m.model)?.model)?.match(/opus|sonnet|haiku|fable/)?.[0]
+  const archive = useArchive(client)
+  const edit = (message: Message) =>
+    editMessage(session, message, () =>
+      card.current?.querySelector<HTMLTextAreaElement>('.composer-footer textarea'),
+    ).catch(fail)
+  const terminalName = `chat-${id.slice(0, 8)}`
+  const openTerminal = (command = '') => {
+    run('term.open', { name: terminalName, cwd: session.cwd ?? '', chat: id, command }).catch(fail)
+    openTab('terminal')
+    if (!mobile)
+      requestAnimationFrame(() => card.current?.querySelector<HTMLElement>('.preview .xterm-helper-textarea')?.focus())
+  }
+  terminal.current = openTerminal
+  const closePreviewTab = (tab: string) => {
+    if (tab === 'terminal') run('term.close', { name: terminalName }).catch(fail)
+    mutate('sessions.preview_close', { session: id, tab }).catch(fail)
+  }
+  const cancelDictation = useCancelDictation()
+  useActions({
+    find,
+    quote: () => quoteSelection(card.current),
+    dictate: dictateHotkey,
+    ...(cancelDictation && { cancel_dictation: cancelDictation }),
+    reopen_tab: () => {
+      const reopen = preview.closed.at(-1)
+      if (reopen === 'terminal') openTerminal()
+      else if (reopen) openTab(reopen)
+    },
+    ...(previewOpen && {
+      close_tab: () =>
+        closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!),
+    }),
+  })
+  const togglePreview = () => {
+    const reopen = preview.closed.at(-1)
+    if (previewOpen) showPreview(false)
+    else if (preview.tabs.length) showPreview(true)
+    else if (reopen && reopen !== 'terminal') openTab(reopen)
+    else openTerminal()
+  }
+  useEffect(() => {
+    const element = card.current
+    if (!element) return
+    const onOpenDoc = (e: Event) => {
+      e.preventDefault()
+      openTab(`doc:${tilde((e as CustomEvent<string>).detail)}`)
+    }
+    element.addEventListener('open-doc', onOpenDoc)
+    return () => element.removeEventListener('open-doc', onOpenDoc)
+  }, [])
+  useQuotes(card, id, '.composer-footer textarea')
   const scrolledAt = useRef(0)
   useEffect(() => {
     const undrawn = [...(scroller.current?.querySelectorAll('.transcript-item:not([data-near])') ?? [])]
@@ -1064,6 +1530,20 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     timer = setTimeout(drawBatch, DRAW_PAUSE)
     return () => clearTimeout(timer)
   }, [items])
+  const chips = (
+    <>
+      {chatLinks
+        .filter(l => l.kind === 'project')
+        .map(l => (
+          <LinkChip key={l.ref} links={[l]} onError={fail}>
+            <Icon name="briefcase" /> {clip(l.title, 32)}
+          </LinkChip>
+        ))}
+      <LinkChip links={linkedPrs} tone={linkedPrs.length === 1 ? linkTone(linkedPrs[0]) : undefined} onError={fail}>
+        {linkedPrs.length === 1 ? linkedPrs[0].label : `${linkedPrs.length} PRs`}
+      </LinkChip>
+    </>
+  )
   return (
     <div
       ref={card}
@@ -1094,82 +1574,69 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 mutate('sessions.rename', { id, title: e.currentTarget.value }).catch(fail)
             }}
           />
-          <div
-            className="ellipsis"
-            style={{ color: 'var(--muted)', fontSize: 12, visibility: loading ? 'hidden' : undefined }}
-            title={session.cwd ?? undefined}
-          >
-            {!['switchboard', 'dev.switchboard.app'].includes(session.host ?? '') && (
-              <>
-                {mobile ? (
-                  hostName(session)
-                ) : (
-                  <a
-                    href="#"
-                    title={session.kind === 'background' ? 'Open in a terminal' : `Open in ${hostName(session)}`}
-                    onClick={e => {
-                      e.preventDefault()
-                      run('sessions.open', { session: id }).catch(fail)
-                    }}
-                  >
-                    {hostName(session)}
-                  </a>
-                )}{' '}
-                ·{' '}
-              </>
-            )}
-            <input
-              key={folder}
-              defaultValue={folder}
-              placeholder="No folder"
-              aria-label="Session folder"
-              disabled={!editable}
-              title={
-                !editable
-                  ? 'Close the session to change its folder'
-                  : 'Change folder: the session resumes there on its next message'
-              }
-              className="inline-edit"
-              onKeyDown={e => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-                if (e.key === 'Escape') {
-                  e.stopPropagation()
-                  e.currentTarget.value = folder
-                  e.currentTarget.blur()
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+            <div
+              className="ellipsis"
+              style={{ minWidth: 0, color: 'var(--muted)', fontSize: 12, visibility: loading ? 'hidden' : undefined }}
+              title={session.cwd ?? undefined}
+            >
+              {!['switchboard', 'dev.switchboard.app'].includes(session.host ?? '') && (
+                <>
+                  {mobile ? (
+                    hostName(session)
+                  ) : (
+                    <a
+                      href="#"
+                      title={session.kind === 'background' ? 'Open in a terminal' : `Open in ${hostName(session)}`}
+                      onClick={e => {
+                        e.preventDefault()
+                        run('sessions.open', { session: id }).catch(fail)
+                      }}
+                    >
+                      {hostName(session)}
+                    </a>
+                  )}{' '}
+                  ·{' '}
+                </>
+              )}
+              <input
+                key={folder}
+                defaultValue={folder}
+                placeholder="No folder"
+                aria-label="Session folder"
+                disabled={!editable}
+                title={
+                  !editable
+                    ? 'Close the session to change its folder'
+                    : 'Change folder: the session resumes there on its next message'
                 }
-              }}
-              onBlur={e => {
-                const cwd = e.currentTarget.value.trim()
-                if (cwd && cwd !== folder) run('sessions.move', { session: id, cwd }).catch(fail)
-                else e.currentTarget.value = folder
-              }}
-            />{' '}
-            ·{' '}
-            <ModelSelect
-              className="inline-edit"
-              value={model}
-              disabled={!editable}
-              onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
-            />
+                className="inline-edit"
+                onKeyDown={e => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                  if (e.key === 'Escape') {
+                    e.stopPropagation()
+                    e.currentTarget.value = folder
+                    e.currentTarget.blur()
+                  }
+                }}
+                onBlur={e => {
+                  const cwd = e.currentTarget.value.trim()
+                  if (cwd && cwd !== folder) run('sessions.move', { session: id, cwd }).catch(fail)
+                  else e.currentTarget.value = folder
+                }}
+              />{' '}
+              ·{' '}
+              <ModelSelect
+                className="inline-edit"
+                value={model}
+                disabled={!editable}
+                onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
+              />
+            </div>
+            {mobile && chips}
           </div>
         </div>
-        <span
-          className="badge"
-          data-tone={TONES[session.status]}
-          style={{ visibility: loading ? 'hidden' : undefined }}
-        >
-          {session.status.replace('_', ' ')}
-        </span>
-        {chatLinks
-          .filter(l => l.kind === 'project')
-          .map(l => (
-            <LinkChip key={l.ref} links={[l]} onError={fail}>
-              <Icon name="briefcase" /> {clip(l.title, 32)}
-            </LinkChip>
-          ))}
-        <LinkChip links={linkedPrs} tone={linkedPrs.length === 1 ? linkTone(linkedPrs[0]) : undefined} onError={fail}>
-          {linkedPrs.length === 1 ? linkedPrs[0].label : `${linkedPrs.length} PRs`}
-        </LinkChip>
+        {!mobile && chips}
         <Actions
           actions={[
             !loading && {
@@ -1264,6 +1731,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               minHeight: 0,
               overflow: 'auto',
               overscrollBehavior: 'contain',
+              overflowAnchor: 'none',
               display: 'flex',
               flexDirection: 'column-reverse',
             }}
@@ -1271,8 +1739,19 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             <div>
               {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
               {items}
+              <Sending session={session} sends={sending} onError={setError} />
               {opened.current && (
-                <div className="collapse" data-open={typing || undefined}>
+                <div
+                  className="collapse"
+                  data-open={typing || undefined}
+                  style={
+                    typing
+                      ? undefined
+                      : last?.role === 'assistant' && !isTool(last)
+                        ? { transitionDuration: '.4s', transitionTimingFunction: 'ease-out' }
+                        : { transition: 'none' }
+                  }
+                >
                   <div>
                     <div style={BUBBLE}>
                       <Working since={lastVisible?.at} tokens={spent} />
@@ -1280,48 +1759,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                   </div>
                 </div>
               )}
-              {subagents.map(a => (
-                <div
-                  key={a.id}
-                  className={opened.current?.has(String(a.id)) === false ? 'fade-in ellipsis' : 'ellipsis'}
-                  style={BUBBLE}
-                  title={a.activity ?? undefined}
-                >
-                  <Working
-                    since={a.started_at ?? undefined}
-
-                    label={[a.description ?? a.agent_type ?? 'Subagent', clip(a.activity, 70)]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  />
-                </div>
-              ))}
-              {sending.map(p => {
-                const entry = outboxed(s => s === 'sending', p)
-                return (
-                  <Bubble
-                    key={`${p.at}:${p.text}`}
-                    role="user"
-                    label="Sending"
-                    text={p.text}
-                    faded
-                    action={
-                      entry &&
-                      interruptible(session, entry) && (
-                        <button
-                          type="button"
-                          className="ghost"
-                          style={QUEUE_BUTTON}
-                          title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
-                          onClick={() => run('sessions.stop', { session: id }).catch(fail)}
-                        >
-                          Interrupt
-                        </button>
-                      )
-                    }
-                  />
-                )
-              })}
+              {running}
               {compacting && (
                 <div style={BUBBLE}>
                   <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
@@ -1345,7 +1783,11 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
         </div>
         <div className="composer-footer">
           {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
-          <Composer session={session} onError={setError} />
+          <Composer
+            session={session}
+            replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
+            onError={setError}
+          />
         </div>
       </Preview>
     </div>

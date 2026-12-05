@@ -120,7 +120,7 @@ export default function PRs({ project }: CardProps<{ project?: number }>) {
         </div>
       </div>
       <button className="icon ghost" title="New chat about this PR" onClick={() => newChat(pr)}>
-        ✦
+        <Icon name="comment-ai" />
       </button>
     </div>
   )

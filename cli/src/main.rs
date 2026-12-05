@@ -6,6 +6,8 @@ use std::time::SystemTime;
 use std::{env, fs};
 use switchboard_core::{Mode, Template, home, init, load};
 
+mod module;
+
 const USAGE: &str = "usage:
   swb init [<git url> [--copy | -c]] [--force | -f]
       Replace the folder with the built-in template, or a git repo: kept linked to pull its updates,
@@ -27,6 +29,18 @@ const USAGE: &str = "usage:
       Write a line, or stdin, to a long-running run's stdin.
   swb run stop <run_id>
       Stop a run: SIGTERM to its process group, SIGKILL 5s later. It ends as stopped.
+  swb module list [--fetch]
+      Each module as JSON: its origin, whether it changed since its base, missing or outdated dependencies,
+      and with --fetch how many upstream commits it is behind.
+  swb module add <url> <path> [--as <name>] [--ref <ref>]
+      Copy <path> of a git repo into modules/<name>/ and commit.
+  swb module diff <name> [--upstream]
+      Local changes since the module's base, or upstream changes with --upstream.
+  swb module pull <name>... | --all
+      Merge upstream changes into each module (and the modules it requires from the same repo), and commit.
+      On conflicts the files are left with markers: resolve and commit, or git checkout -- modules/<name>.
+  swb module push <name> [--to <url> [--path <p>]] [--branch <b>]
+      Push the module's local changes upstream, or publish it with --to.
 
 Values that parse as JSON (4812, true, [1], {\"a\":1}) are passed as JSON, anything else as text.";
 
@@ -68,6 +82,7 @@ fn main() -> ExitCode {
                 Err(e) => fail(format!("{e:#}"), 1),
             };
         }
+        ["module", rest @ ..] => return module::main(&home, rest).unwrap_or_else(|| fail(USAGE, 2)),
         ["check"] => {
             return match load(&home, Mode::Check) {
                 Ok(loaded) => {
@@ -75,7 +90,8 @@ fn main() -> ExitCode {
                         eprintln!("{w}");
                     }
                     println!(
-                        "ok: {} sources, {} views, {} queries, {} writers, {} rules",
+                        "ok: {} modules, {} sources, {} views, {} queries, {} writers, {} rules",
+                        loaded.modules.len(),
                         loaded.sources.len(),
                         loaded.views.len(),
                         loaded.queries.len(),

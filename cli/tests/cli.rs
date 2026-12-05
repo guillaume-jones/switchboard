@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
-use switchboard_core::{Emitter, Engine};
+use switchboard_core::{BUILD_COMMIT, BUNDLED_URL, Emitter, Engine};
 
 struct Quiet;
 
@@ -30,7 +30,8 @@ fn home(extra: &[(&str, &str)]) -> tempfile::TempDir {
         ),
     ];
     for (path, text) in base.iter().chain(extra) {
-        let path = dir.path().join(path);
+        let in_module = ["sources/", "cards/", "rules/"].iter().any(|p| path.starts_with(p));
+        let path = dir.path().join(if in_module { format!("modules/m/{path}") } else { path.to_string() });
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -302,7 +303,19 @@ fn init_replaces_only_an_untouched_folder_unless_forced() {
     let hooks_path = Command::new("git").current_dir(&folder).args(["config", "core.hooksPath"]).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&hooks_path.stdout), ".githooks\n");
     assert_eq!(fs::metadata(folder.join(".githooks/pre-commit")).unwrap().permissions().mode() & 0o111, 0o111);
-    assert_eq!(fs::metadata(folder.join("sources/sessions/files/attach")).unwrap().permissions().mode() & 0o111, 0o111);
+    let bundled: Vec<_> = fs::read_dir(folder.join("modules")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(!bundled.is_empty());
+    for module in &bundled {
+        let origin: Value = serde_json::from_str(&fs::read_to_string(module.join(".origin")).unwrap()).unwrap();
+        assert_eq!((origin["url"].as_str(), origin["sha"].as_str()), (Some(BUNDLED_URL), Some(BUILD_COMMIT)));
+        for command in fs::read_dir(module.join("sources"))
+            .into_iter()
+            .flatten()
+            .flat_map(|s| fs::read_dir(s.unwrap().path().join("commands")).into_iter().flatten())
+        {
+            assert_eq!(fs::metadata(command.unwrap().path()).unwrap().permissions().mode() & 0o111, 0o111);
+        }
+    }
     assert!(swb(&folder, &["init"], None).status.success());
 
     fs::write(folder.join("settings.json"), "{}").unwrap();
@@ -325,7 +338,7 @@ fn init_replaces_only_an_untouched_folder_unless_forced() {
     assert_eq!(String::from_utf8_lossy(&log.stdout), "Initial switchboard folder\n");
     let remotes = Command::new("git").current_dir(&folder).arg("remote").output().unwrap();
     assert!(remotes.stdout.is_empty());
-    assert_eq!(fs::read_to_string(folder.join(".gitignore")).unwrap(), "data/\ncards/switchboard.d.ts\n");
+    assert_eq!(fs::read_to_string(folder.join(".gitignore")).unwrap(), "data/\nswitchboard.d.ts\n");
     assert!(swb(&folder, &["init", template.to_str().unwrap(), "--copy"], None).status.success());
 
     let _engine = Engine::open(&folder, Quiet).unwrap();
@@ -352,4 +365,171 @@ fn search_takes_words_as_q_and_name_value_pairs_as_params() {
     assert_eq!((&hits[0]["key"], &hits[0]["title"]), (&json!("1"), &json!("Fix CI for CLIN-4812")));
     let bad = swb(h.path(), &["search", "prs.find", "fix", "limit=500"], None);
     assert!(String::from_utf8_lossy(&bad.stderr).contains("limit must be between 1 and 100"));
+}
+
+fn git(cwd: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(cwd)
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// An upstream bare repo with `mods/chat`, a clone of it to change it with, and an empty folder repository.
+struct Upstream {
+    _dir: tempfile::TempDir,
+    url: String,
+    work: std::path::PathBuf,
+    folder: std::path::PathBuf,
+}
+
+impl Upstream {
+    fn new() -> Upstream {
+        let dir = tempfile::tempdir().unwrap();
+        let (bare, work, folder) = (dir.path().join("up.git"), dir.path().join("work"), dir.path().join("folder"));
+        git(dir.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+        git(dir.path(), &["clone", "-q", bare.to_str().unwrap(), work.to_str().unwrap()]);
+        fs::create_dir_all(&folder).unwrap();
+        git(&folder, &["init", "-q"]);
+        fs::write(folder.join("settings.json"), "{}").unwrap();
+        git(&folder, &["add", "-A"]);
+        git(&folder, &["commit", "-q", "-m", "init"]);
+        let upstream = Upstream { url: bare.to_string_lossy().into(), work, folder, _dir: dir };
+        upstream.change(
+            &[
+                ("mods/chat/module.json", "{\"description\": \"Chats\"}\n"),
+                ("mods/chat/a.txt", "one\ntwo\nthree\n"),
+                ("mods/chat/c.txt", "kept\n"),
+            ],
+            "Add chat",
+        );
+        upstream
+    }
+
+    fn change(&self, files: &[(&str, &str)], message: &str) -> String {
+        for (path, text) in files {
+            let path = self.work.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        git(&self.work, &["add", "-A"]);
+        git(&self.work, &["commit", "-q", "-m", message]);
+        git(&self.work, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+        git(&self.work, &["rev-parse", "HEAD"])
+    }
+
+    fn swb(&self, args: &[&str]) -> Output {
+        swb(&self.folder, args, None)
+    }
+
+    fn origin(&self) -> Value {
+        serde_json::from_str(&fs::read_to_string(self.folder.join("modules/chat/.origin")).unwrap()).unwrap()
+    }
+
+    fn commit_local(&self, path: &str, text: &str) {
+        fs::write(self.folder.join(path), text).unwrap();
+        git(&self.folder, &["commit", "-q", "-am", "local"]);
+    }
+
+    fn subject(&self) -> String {
+        git(&self.folder, &["log", "-1", "--format=%s"])
+    }
+}
+
+#[track_caller]
+fn succeeded(out: Output) -> String {
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+#[test]
+fn module_add_then_pull_merges_local_and_upstream_changes() {
+    let u = Upstream::new();
+    succeeded(u.swb(&["module", "add", &u.url, "mods/chat"]));
+    let head = git(&u.work, &["rev-parse", "HEAD"]);
+    assert_eq!(u.origin(), json!({"url": u.url, "path": "mods/chat", "sha": head, "ref": "main"}));
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/c.txt")).unwrap(), "kept\n");
+    assert!(u.subject().starts_with("Add chat from "));
+    let listed: Value = serde_json::from_str(&succeeded(u.swb(&["module", "list", "--fetch"]))).unwrap();
+    assert_eq!((&listed[0]["changed"], &listed[0]["behind"]), (&json!(false), &json!(0)));
+
+    u.commit_local("modules/chat/a.txt", "one\ntwo\nthree\nlocal\n");
+    let upstream = u.change(&[("mods/chat/b.txt", "new\n"), ("mods/chat/a.txt", "ONE\ntwo\nthree\n")], "Change chat");
+    let listed: Value = serde_json::from_str(&succeeded(u.swb(&["module", "list", "--fetch"]))).unwrap();
+    assert_eq!((&listed[0]["changed"], &listed[0]["behind"]), (&json!(true), &json!(1)));
+    fs::write(u.folder.join("modules/chat/c.txt"), "dirty\n").unwrap();
+    assert!(String::from_utf8_lossy(&u.swb(&["module", "pull", "chat"]).stderr).contains("uncommitted changes"));
+    git(&u.folder, &["checkout", "--", "modules/chat"]);
+
+    succeeded(u.swb(&["module", "pull", "chat"]));
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/a.txt")).unwrap(), "ONE\ntwo\nthree\nlocal\n");
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/b.txt")).unwrap(), "new\n");
+    assert_eq!(u.origin()["sha"], json!(upstream));
+    assert!(u.subject().starts_with("Pull chat from "));
+    assert!(git(&u.folder, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn module_pull_follows_an_upstream_rename() {
+    let u = Upstream::new();
+    succeeded(u.swb(&["module", "add", &u.url, "mods/chat", "--as", "talk"]));
+    fs::rename(u.folder.join("modules/talk"), u.folder.join("modules/chat")).unwrap();
+    git(&u.folder, &["add", "-A"]);
+    git(&u.folder, &["commit", "-q", "-m", "rename"]);
+    u.commit_local("modules/chat/a.txt", "one\ntwo\nthree\nlocal\n");
+    git(&u.work, &["mv", "mods/chat/c.txt", "mods/chat/d.txt"]);
+    u.change(&[], "Rename c");
+    succeeded(u.swb(&["module", "pull", "--all"]));
+    assert!(!u.folder.join("modules/chat/c.txt").exists());
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/d.txt")).unwrap(), "kept\n");
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/a.txt")).unwrap(), "one\ntwo\nthree\nlocal\n");
+}
+
+#[test]
+fn module_pull_leaves_conflicts_uncommitted_and_undoable() {
+    let u = Upstream::new();
+    succeeded(u.swb(&["module", "add", &u.url, "mods/chat"]));
+    let base = u.origin();
+    u.commit_local("modules/chat/a.txt", "one\nmine\nthree\n");
+    let before = git(&u.folder, &["rev-parse", "HEAD"]);
+    u.change(&[("mods/chat/a.txt", "one\ntheirs\nthree\n")], "Change a");
+    let out = u.swb(&["module", "pull", "chat"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("conflict: modules/chat/a.txt"), "{out:?}");
+    let merged = fs::read_to_string(u.folder.join("modules/chat/a.txt")).unwrap();
+    assert!(merged.contains("<<<<<<< ") && merged.contains("mine") && merged.contains("theirs"), "{merged}");
+    assert_eq!(git(&u.folder, &["rev-parse", "HEAD"]), before);
+    assert_ne!(u.origin(), base);
+    git(&u.folder, &["checkout", "--", "modules/chat"]);
+    assert_eq!(fs::read_to_string(u.folder.join("modules/chat/a.txt")).unwrap(), "one\nmine\nthree\n");
+    assert_eq!(u.origin(), base);
+}
+
+#[test]
+fn module_push_updates_upstream_unless_it_moved() {
+    let u = Upstream::new();
+    succeeded(u.swb(&["module", "add", &u.url, "mods/chat"]));
+    u.commit_local("modules/chat/a.txt", "pushed\n");
+    succeeded(u.swb(&["module", "push", "chat"]));
+    git(&u.work, &["pull", "-q", "origin", "main"]);
+    assert_eq!(fs::read_to_string(u.work.join("mods/chat/a.txt")).unwrap(), "pushed\n");
+    assert!(!u.work.join("mods/chat/.origin").exists());
+    assert_eq!(u.origin()["sha"], json!(git(&u.work, &["rev-parse", "HEAD"])));
+    assert!(git(&u.folder, &["status", "--porcelain"]).is_empty());
+
+    u.change(&[("mods/chat/c.txt", "moved\n")], "Move upstream");
+    u.commit_local("modules/chat/a.txt", "again\n");
+    assert!(String::from_utf8_lossy(&u.swb(&["module", "push", "chat"]).stderr).contains("pull first"));
+
+    fs::create_dir_all(u.folder.join("modules/mine")).unwrap();
+    fs::write(u.folder.join("modules/mine/module.json"), "{}\n").unwrap();
+    git(&u.folder, &["add", "-A"]);
+    git(&u.folder, &["commit", "-q", "-m", "mine"]);
+    assert!(String::from_utf8_lossy(&u.swb(&["module", "push", "mine"]).stderr).contains("local-only"));
+    succeeded(u.swb(&["module", "push", "mine", "--to", &u.url, "--path", "mods/mine"]));
+    git(&u.work, &["pull", "-q", "origin", "main"]);
+    assert!(u.work.join("mods/mine/module.json").is_file() && u.work.join("mods/chat/c.txt").is_file());
 }

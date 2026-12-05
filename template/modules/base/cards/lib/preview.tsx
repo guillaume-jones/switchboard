@@ -1,6 +1,6 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Icon } from './icons'
-import { useDraft } from './sessions'
+import { useDraft } from './drafts'
 import { useMobile } from './theme'
 
 const MIN_WIDTH = 20

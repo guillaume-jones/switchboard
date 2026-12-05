@@ -1,0 +1,7 @@
+{
+  "id": "github-tiles",
+  "when": { "view": "github_default_tiles" },
+  "key": "{grid}",
+  "into": "ui.tiles_place",
+  "args": { "grid": "{grid}", "tiles": "{tiles}" }
+}

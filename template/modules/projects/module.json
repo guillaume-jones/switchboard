@@ -1,0 +1,24 @@
+{
+  "description": "Projects and to-dos, with their links, files and chats",
+  "requires": {
+    "base": "",
+    "chat": "",
+    "docs": ""
+  },
+  "ref_types": [
+    {
+      "type": "project",
+      "renderer": "ItemRef",
+      "label": "Projects",
+      "view": "workstreams_ref_details",
+      "sort": 20,
+      "inherits": true
+    },
+    {
+      "type": "todo",
+      "renderer": "ItemRef",
+      "label": "To-dos",
+      "sort": 30
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { mutate, type CardProps } from 'switchboard'
-import { Icon } from './lib/icons'
-import { sendOpenDoc } from './lib/markdown'
+import { Icon } from 'base/lib/icons'
+import { sendOpenDoc } from 'base/lib/markdown'
 
 export default function ProjectDocHeader({ project, path }: CardProps<{ project: number; path: string }>) {
   return (

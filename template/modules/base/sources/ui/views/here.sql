@@ -1,2 +1,2 @@
-SELECT c.client, c.board, iif(b.component = 'Transcript', coalesce(b.props ->> '$.session', ''), NULL) AS session
+SELECT c.client, c.board, b.component, b.props
 FROM ui.current c JOIN ui.boards b ON b.id = c.board

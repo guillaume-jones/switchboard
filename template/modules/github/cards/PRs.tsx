@@ -1,8 +1,9 @@
 import { useState, type CSSProperties } from 'react'
-import { mutate, useQuery, type CardProps } from 'switchboard'
-import { Icon, type IconName } from './lib/icons'
-import { Disclosure } from './lib/disclosure'
-import { useMobile } from './lib/theme'
+import { useQuery, type CardProps } from 'switchboard'
+import { Icon, type IconName } from 'base/lib/icons'
+import { Disclosure } from 'base/lib/disclosure'
+import { useMobile } from 'base/lib/theme'
+import { newChat } from 'chat/lib/sessions'
 
 type Pr = {
   id: string
@@ -43,7 +44,7 @@ const LINK: CSSProperties = { cursor: 'pointer', color: 'inherit', textDecoratio
 export default function PRs({ project }: CardProps<{ project?: number }>) {
   const prs = (
     useQuery<Pr & { project?: number | null }>(
-      project ? 'workstreams.project_pr_list' : 'github_items',
+      project ? 'github.project_pr_list' : 'github_items',
       project ? { project } : {},
     ) ?? []
   ).filter(pr => pr.status !== 'closed' && (project || !pr.project))
@@ -53,20 +54,11 @@ export default function PRs({ project }: CardProps<{ project?: number }>) {
   const open = prs.filter(pr => pr.is_open)
   const done = prs.filter(pr => !pr.is_open)
 
-  const newChat = async ({ url, repo, number, folder }: Pr) => {
-    try {
-      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: '' })
-      await mutate('sessions.draft_set', {
-        key: 'NewChat.links',
-        text: JSON.stringify([{ ref: url, kind: 'pr', label: `${repo}#${number}` }]),
-      })
-      await mutate('sessions.draft_set', { key: 'NewChat.todo', text: '' })
-      await mutate('sessions.draft_set', { key: 'NewChat.cwd', text: folder ?? '' })
-      await mutate('ui.open_chat', { client, session: '' })
-    } catch (e) {
-      setError((e as Error).message)
-    }
-  }
+  const startChat = ({ url, repo, number, folder }: Pr) =>
+    newChat(client, {
+      cwd: folder ?? '',
+      links: [{ ref: `pr:${url}`, label: `${repo}#${number}`, text: `- ${repo}#${number}: ${url}` }],
+    }).catch((e: Error) => setError(e.message))
 
   const icon = ([name, label, color]: [IconName, string, string]) => (
     <span key={label} title={label} aria-label={label} style={{ color, display: 'inline-flex' }}>
@@ -119,7 +111,7 @@ export default function PRs({ project }: CardProps<{ project?: number }>) {
           )}
         </div>
       </div>
-      <button className="icon ghost" title="New chat about this PR" onClick={() => newChat(pr)}>
+      <button className="icon ghost" title="New chat about this PR" onClick={() => startChat(pr)}>
         <Icon name="comment-ai" />
       </button>
     </div>

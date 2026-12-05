@@ -1,5 +1,5 @@
 #!/bin/bash
-# workstreams.open-repos {project}: switches each repo's primary checkout to the project's top-of-stack open PR, and the
+# github.open-repos {project}: switches each repo's primary checkout to the project's top-of-stack open PR, and the
 # project's folder, unless one of those, to its default branch. Stashes local changes only when the switch would clobber
 # them, fast-forwards, and opens all of them in one Zed window.
 set -uo pipefail
@@ -23,7 +23,7 @@ while IFS=$'\t' read -r repo folder branch; do
   dir=${folder/#\~/$HOME}
   if [ -z "$folder" ] || [ ! -e "$dir/.git" ]; then notes+=("$repo: no local checkout"); continue; fi
   checkout "$dir" "$branch" "$repo"
-done < <("$SWB" query workstreams.project_prs project="$SWB_ARG_PROJECT" | jq -r '.[] | [.repo, .folder // "", .branch] | @tsv')
+done < <("$SWB" query github.project_prs project="$SWB_ARG_PROJECT" | jq -r '.[] | [.repo, .folder // "", .branch] | @tsv')
 base=$("$SWB" query workstreams_items id="$SWB_ARG_PROJECT" | jq -r '.[0].folder // ""')
 if [ -n "$base" ]; then
   dir=${base/#\~/$HOME}

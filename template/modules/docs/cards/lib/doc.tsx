@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
-import { Icon } from './icons'
+import { Icon } from 'base/lib/icons'
 import { Region, run, useQuery } from 'switchboard'
-import { copyCode, relativePath, renderMarkdown, TXT } from './markdown'
+import { copyCode, relativePath, renderMarkdown, TXT } from 'base/lib/markdown'
 import mermaid from './mermaid'
 import { DocPath, useDocWatch } from './doc-path'
-import { useDraft } from './sessions'
+import { useDraft } from 'base/lib/drafts'
 
 mermaid.initialize({
   startOnLoad: false,

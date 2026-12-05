@@ -1,0 +1,6 @@
+{
+  "description": "tmux terminals in cards",
+  "requires": {
+    "base": ""
+  }
+}

@@ -13,11 +13,14 @@ import {
   type RefObject,
 } from 'react'
 import { mutate, Region, run, useQuery } from 'switchboard'
-import { clickedCode, copyCode, DOC, fileChip, IMAGE, renderMarkdown, sendOpenDoc } from './markdown'
+import { clickedCode, copyCode, DOC, fileChip, IMAGE, renderMarkdown, sendOpenDoc } from 'base/lib/markdown'
 import { unsentPath, useImage } from './image'
-import { useMobile } from './theme'
-import { Icon } from './icons'
+import { useMobile } from 'base/lib/theme'
+import { Icon } from 'base/lib/icons'
 import { DictateButton } from './dictate'
+import { setDraft, useDraft } from 'base/lib/drafts'
+
+export { setDraft, useDraft }
 
 type Decision = { tool_name: string; tool_input: Record<string, any>; at: number }
 type Question = {
@@ -219,7 +222,43 @@ function Peek({ chip }: { chip: HTMLElement }) {
   )
 }
 /** Chat-board session for a project's own new chat, `new:<project>`, whose draft is kept per project. */
-export const NEW_PROJECT_CHAT = 'new:'
+/** `new:<scope>`: a new chat with its own drafts, such as a project's. */
+export const NEW_CHAT = 'new:'
+
+/** Shows `session` ('' for a new chat, `new:<scope>` for a scoped one) on the client's chat board. */
+export const openChat = (client: string, session: string) =>
+  mutate('ui.show', {
+    client,
+    id: `chat-${client}`,
+    title: 'Chat',
+    component: 'chat/Transcript',
+    props: JSON.stringify({ session: session || null }),
+  })
+
+/** What a new chat is about: `ref` is recorded with the session once it starts, `text` heads its first message. */
+export type ChatContext = { ref: string; label: string; text: string; links?: ChatContext[] }
+
+/**
+ * Opens a new chat with its drafts set: under `new:<scope>` when given, else the unscoped new chat. With `keep`, drafts
+ * already written are kept, so reopening a project's new chat does not clobber it.
+ */
+export async function newChat(
+  client: string,
+  {
+    scope = '',
+    prompt = '',
+    cwd = '',
+    links = [],
+    keep = false,
+  }: { scope?: string; prompt?: string; cwd?: string; links?: ChatContext[]; keep?: boolean },
+) {
+  const prefix = scope ? `NewChat.${scope}.` : 'NewChat.'
+  const write = keep ? 'ui.draft_init' : 'ui.draft_set'
+  await mutate(write, { key: `${prefix}prompt`, text: prompt })
+  await mutate(write, { key: `${prefix}links`, text: links.length ? JSON.stringify(links) : '' })
+  await mutate(write, { key: `${prefix}cwd`, text: cwd })
+  return openChat(client, scope ? NEW_CHAT + scope : '')
+}
 export const WAITING = ['needs_permission', 'needs_input']
 export const TONES: Record<string, string> = {
   working: 'info',
@@ -314,82 +353,13 @@ export type Session = {
   effort?: string | null
 }
 
-const SAVE_DELAY = 500
-/**
- * Local edits to drafts, saved to `sessions.draft_set` once typing pauses and dropped once `sessions_drafts` shows them,
- * so typing never waits on a round trip and an echo of an older save never overwrites newer text.
- */
-type Edit = { text: string; sent: Set<string>; saved: boolean; timer?: ReturnType<typeof setTimeout> }
-const edits = new Map<string, Edit>()
-const stored = new Map<string, string>()
-const listeners = new Set<() => void>()
-const emit = () => listeners.forEach(listener => listener())
-const subscribeToEdits = (listener: () => void) => {
-  listeners.add(listener)
-  return () => void listeners.delete(listener)
-}
-const readDraft = (key: string) => edits.get(key)?.text ?? stored.get(key) ?? ''
-
-/** Drops a saved edit once its text is stored, or once another client stores something else (`changed`). */
-function settle(key: string, changed: boolean) {
-  const edit = edits.get(key)
-  const value = stored.get(key) ?? ''
-  if (!edit?.saved || (value !== edit.text && (!changed || edit.sent.has(value)))) return
-  edits.delete(key)
-  emit()
-}
-
-function save(key: string) {
-  const edit = edits.get(key)
-  if (!edit) return
-  clearTimeout(edit.timer)
-  edit.timer = undefined
-  const { text } = edit
-  edit.sent.add(text)
-  mutate('sessions.draft_set', { key, text }).then(
-    () => {
-      if (edits.get(key) !== edit || edit.text !== text || edit.timer) return
-      edit.saved = true
-      settle(key, false)
-    },
-    () => undefined,
-  )
-}
-
-export function setDraft(key: string, next: string | ((current: string) => string)) {
-  const text = typeof next === 'function' ? next(readDraft(key)) : next
-  const edit = edits.get(key) ?? { text, sent: new Set<string>(), saved: false }
-  clearTimeout(edit.timer)
-  Object.assign(edit, { text, saved: false, timer: setTimeout(() => save(key), text ? SAVE_DELAY : 0) })
-  edits.set(key, edit)
-  emit()
-}
-
-/** A text value stored in `sessions_drafts` under `key`, so it survives reloads and follows you across cards and devices. */
-export function useDraft(key: string) {
-  const rows = useQuery<{ text: string }>('sessions_drafts', { key })
-  const value = rows && (rows[0]?.text ?? '')
-  useEffect(() => {
-    if (value === undefined) return
-    stored.set(key, value)
-    settle(key, true)
-  }, [key, value])
-  useEffect(() => {
-    const flush = () => edits.forEach((edit, key) => edit.timer && save(key))
-    window.addEventListener('pagehide', flush)
-    return () => window.removeEventListener('pagehide', flush)
-  }, [])
-  const edit = useSyncExternalStore(subscribeToEdits, () => edits.get(key)?.text)
-  return [edit ?? value ?? '', (next: string | ((current: string) => string)) => setDraft(key, next)] as const
-}
-
 /** Archives a session, first moving `client` off it to the next chat in the sidebar, else the previous, else a new chat. */
 export function useArchive(client: string) {
   const sessions = useQuery<Session>('sessions.recent', { limit: 50, hidden: 0, agent: 0 }) ?? []
   return (id: string, open: boolean) => {
     const at = sessions.findIndex(s => s.id === id)
     const next = sessions[at + 1] ?? sessions[at - 1]
-    const away = open ? mutate('ui.open_chat', { client, session: next?.id ?? '' }) : Promise.resolve(0)
+    const away = open ? openChat(client, next?.id ?? '') : Promise.resolve(0)
     return away.then(() => mutate('sessions.hide', { id }))
   }
 }
@@ -548,11 +518,16 @@ export const useOutbox = (session: string) => useQuery<Outbox>('sessions_outbox'
 export type Pending = { text: string; at: number }
 const pending = new Map<string, Pending[]>()
 const NONE: Pending[] = []
+const pendingListeners = new Set<() => void>()
+const subscribeToPending = (listener: () => void) => {
+  pendingListeners.add(listener)
+  return () => void pendingListeners.delete(listener)
+}
 export const setPending = (session: string, update: (sends: Pending[]) => Pending[]) => {
   const next = update(pending.get(session) ?? NONE)
   if (next === pending.get(session)) return
   pending.set(session, next)
-  emit()
+  pendingListeners.forEach(listener => listener())
 }
 /**
  * Whether `text` holds `message` as whole lines, alone or among follow-ups joined by a blank line (`sessions.queue_add`) or
@@ -564,7 +539,7 @@ export const containsMessage = (text: string, message: string) => {
   return sent ? `\n${body}\n`.includes(`\n${sent}\n`) : text.replace(ATTACHMENT, '') !== text
 }
 export const usePending = (session: string) =>
-  useSyncExternalStore(subscribeToEdits, () => pending.get(session) ?? NONE)
+  useSyncExternalStore(subscribeToPending, () => pending.get(session) ?? NONE)
 /** An outbox message's text with its `{{attachment:<id>}}` references shown as the message box's placeholders. */
 export const outboxText = ({ text, files }: Outbox) =>
   parseFiles(files).reduce((shown, f) => shown.replaceAll(`{{attachment:${f.id}}}`, placeholder(f.name)), text)

@@ -1,0 +1,6 @@
+{
+  "description": "Previews and edits of local Markdown, HTML and text files",
+  "requires": {
+    "base": ""
+  }
+}

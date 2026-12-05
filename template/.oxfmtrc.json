@@ -5,11 +5,11 @@
   "arrowParens": "avoid",
   "ignorePatterns": [
     "AGENTS.md",
-    "cards/lib/marked.*",
-    "cards/lib/mermaid.js",
-    "cards/lib/octicons.*",
-    "cards/lib/xterm*",
-    "cards/switchboard.d.ts",
+    "modules/*/cards/lib/marked.*",
+    "modules/*/cards/lib/mermaid.*",
+    "modules/*/cards/lib/octicons.*",
+    "modules/*/cards/lib/xterm*",
+    "switchboard.d.ts",
     "data/"
   ]
 }

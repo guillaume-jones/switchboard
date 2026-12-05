@@ -279,3 +279,10 @@ CREATE TABLE model_efforts (
   model TEXT PRIMARY KEY NOT NULL,
   effort TEXT NOT NULL
 );
+
+-- What a chat was started about (`project:5`, `pr:<url>`), for the modules those refs belong to.
+CREATE TABLE contexts (
+  session TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  PRIMARY KEY (session, ref)
+);

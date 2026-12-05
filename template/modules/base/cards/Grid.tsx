@@ -24,7 +24,12 @@ type Drag = Geometry & { id: string; released: boolean }
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 /** A tile's `title` prop, else its card's name in words. */
 const heading = (tile: { component: string; props: Record<string, unknown> }) =>
-  typeof tile.props.title === 'string' ? tile.props.title : tile.component.replace(/([a-z])([A-Z])/g, '$1 $2')
+  typeof tile.props.title === 'string'
+    ? tile.props.title
+    : tile.component
+        .split('/')
+        .pop()!
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
 const sameGeometry = (a: Geometry, b: Geometry) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 
 /** Sized by its content, up to most of the screen, so cards that scroll internally still fit. */

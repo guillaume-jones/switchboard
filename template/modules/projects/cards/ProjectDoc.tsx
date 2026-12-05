@@ -1,5 +1,5 @@
 import { useQuery, type CardProps } from 'switchboard'
-import { Doc } from './lib/doc'
+import { Doc } from 'docs/lib/doc'
 
 /** A document from the project's scratch folder, pinned to its board from `ProjectFiles`; edited in the project's preview. */
 export default function ProjectDoc({ project, path }: CardProps<{ project: number; path: string }>) {

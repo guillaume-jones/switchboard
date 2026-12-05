@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mutate, run, useQuery } from 'switchboard'
-import { DocPath } from './doc-path'
-import { IMAGE } from './markdown'
-import { useMobile } from './theme'
+import { DocPath } from 'docs/lib/doc-path'
+import { IMAGE } from 'base/lib/markdown'
+import { useMobile } from 'base/lib/theme'
 
 const MAX_SCALE = 16
 const UNSENT = 'unsent:'

@@ -14,11 +14,11 @@ CREATE TABLE items (
 );
 CREATE INDEX items_list ON items (list, position);
 
--- What an item ties together: a ref (`sessions:<id>`, `workstreams:<id>`) or a URL.
+-- What an item ties together: refs like `session:<id>`, `project:<id>`, `pr:<url>` or `url:<url>`.
 CREATE TABLE links (
   item INTEGER NOT NULL,
   ref TEXT NOT NULL,
-  kind TEXT NOT NULL, -- session | pr | project | url
+  kind TEXT NOT NULL, -- @deprecated the ref's type, before the colon
   label TEXT,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (item, ref)

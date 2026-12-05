@@ -1,0 +1,40 @@
+import { mutate } from 'switchboard'
+import { refId, refType } from 'base/lib/links'
+import { newChat } from 'chat/lib/sessions'
+
+export type ProjectItem = {
+  id: number
+  title: string
+  description: string
+  folder: string | null
+  scratch: string | null
+}
+export type ProjectLink = { ref: string; label: string | null; title: string }
+
+export const openProject = (client: string, id: number, title: string) =>
+  mutate('ui.show', {
+    client,
+    id: `project:${id}`,
+    title,
+    component: 'projects/Project',
+    props: JSON.stringify({ project: id }),
+  })
+
+/** The project's own new chat, seeded once with its description, folder and links (`workstreams_project_links`). */
+export const newProjectChat = (client: string, item: ProjectItem, links: ProjectLink[]) =>
+  newChat(client, {
+    scope: `project-${item.id}`,
+    keep: true,
+    prompt: item.description.trim(),
+    cwd: item.folder ?? '',
+    links: [
+      {
+        ref: `project:${item.id}`,
+        label: item.title,
+        text: `- Project: ${item.title}${item.scratch ? `\n  - Scratch folder for plans, notes and temporary scripts: ${item.scratch}` : ''}`,
+        links: links
+          .filter(l => refType(l.ref) !== 'session')
+          .map(l => ({ ref: l.ref, label: l.label ?? l.title, text: `- ${l.label ?? l.title}: ${refId(l.ref)}` })),
+      },
+    ],
+  })

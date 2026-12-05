@@ -1,0 +1,70 @@
+[
+  {
+    "key": "ctrl-c",
+    "context": "card:Transcript && stoppable",
+    "command": "sessions.stop",
+    "args": {
+      "session": "{stoppable}"
+    }
+  },
+  {
+    "key": "ctrl-c",
+    "context": "region:thread",
+    "action": "stop"
+  },
+  {
+    "key": "cmd-f",
+    "context": "card:Transcript",
+    "action": "find"
+  },
+  {
+    "key": "cmd-e",
+    "context": "card:Transcript",
+    "action": "quote"
+  },
+  {
+    "key": "cmd-shift-t",
+    "context": "card:Transcript",
+    "action": "reopen_tab"
+  },
+  {
+    "key": "cmd-w",
+    "context": "card:Transcript",
+    "action": "close_tab"
+  },
+  {
+    "key": "cmd-enter",
+    "context": "region:composer",
+    "action": "send"
+  },
+  {
+    "key": "cmd-enter",
+    "context": "region:questions",
+    "action": "answer"
+  },
+  {
+    "key": "cmd-shift-enter",
+    "context": "region:composer",
+    "action": "queue"
+  },
+  {
+    "key": "cmd-alt-enter",
+    "context": "region:composer",
+    "action": "fork"
+  },
+  {
+    "key": "alt-space",
+    "context": "card:Transcript",
+    "action": "Transcript.dictate"
+  },
+  {
+    "key": "alt- ",
+    "context": "card:Transcript",
+    "action": "Transcript.dictate"
+  },
+  {
+    "key": "escape",
+    "context": "region:composer || card:Transcript",
+    "action": "Transcript.cancel_dictation"
+  }
+]

@@ -1,0 +1,11 @@
+{
+  "description": "Boards and grids, settings, attention items, and the libs and styles every module shares",
+  "ref_types": [
+    {
+      "type": "url",
+      "renderer": "UrlRef",
+      "label": "Links",
+      "sort": 90
+    }
+  ]
+}

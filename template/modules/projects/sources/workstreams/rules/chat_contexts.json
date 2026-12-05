@@ -1,0 +1,7 @@
+{
+  "id": "workstreams-chat-contexts",
+  "when": { "view": "workstreams_chat_contexts" },
+  "key": "{item}:{ref}",
+  "into": "workstreams.link_add",
+  "args": { "item": "{item}", "ref": "{ref}", "label": "" }
+}

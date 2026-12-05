@@ -1,6 +1,6 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { CardSlot, Item, mutate, useConnection, useQuery } from 'switchboard'
-import { Icon } from './lib/icons'
+import { CardSlot, mutate, Ref, useConnection, useQuery } from 'switchboard'
+import { Icon } from 'base/lib/icons'
 
 type AttentionItem = { id: number; ref: string; reason: string | null; level: number }
 type Rule = { rule: string; disabled_reason: string | null }
@@ -78,7 +78,7 @@ export default function Health() {
         {attention.map(item => (
           <div key={item.id} style={LINE}>
             <span className="dot" style={{ '--tone': attentionColor(item.level) } as CSSProperties} />
-            <Item ref={item.ref} />
+            <Ref ref={item.ref} />
             <span style={{ ...MUTED, flex: 1 }}>{item.reason}</span>
             <button onClick={() => mutate('attention.clear', { ref: item.ref })} style={ACTION}>
               Clear
@@ -182,7 +182,7 @@ export default function Health() {
         <>
           <div className="backdrop" onClick={() => setSettingsOpen(false)} />
           <div className="modal settings-modal" role="dialog" aria-label="Settings">
-            <CardSlot component="Settings" id="settings" />
+            <CardSlot component="base/Settings" id="settings" />
           </div>
         </>
       )}

@@ -1,41 +1,57 @@
-import { useMemo, useState, type AnchorHTMLAttributes, type CSSProperties, type ReactNode } from 'react'
-import { mutate, useQuery } from 'switchboard'
-import { TONES } from './sessions'
-import { useMobile } from './theme'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Ref, useQuery } from 'switchboard'
 
-const PR_TONES: Record<string, string> = {
-  needs_action: 'warn',
-  ready: 'good',
-  awaiting_review: 'accent',
-  draft: 'faint',
-  merged: 'good',
-  closed: 'bad',
+export type RefType = {
+  type: string
+  module: string
+  renderer: string | null
+  label: string | null
+  pattern: string | null
+  view: string | null
+  grouped: number
+  sort: number
+  inherits: number
 }
+/** A ref with what a host knows of it: its own `label`, and `title`, `status` and `tone` from `core_ref_details`. */
+export type Link = {
+  ref: string
+  label?: string | null
+  title?: string | null
+  status?: string | null
+  tone?: string | null
+}
+
 const CHIP_CHARS = 32
-export const clip = (text: string) => (text.length > CHIP_CHARS ? `${text.slice(0, CHIP_CHARS - 1).trimEnd()}…` : text)
-export const linkTone = (link: { kind: string; status?: string | null }) =>
-  link.kind === 'session'
-    ? TONES[link.status ?? '']
-    : link.kind === 'pr'
-      ? PR_TONES[link.status ?? '']
-      : link.kind === 'project'
-        ? 'accent'
-        : undefined
+export const clip = (text: string, chars = CHIP_CHARS) =>
+  text.length > chars ? `${text.slice(0, chars - 1).trimEnd()}…` : text
+export const refType = (ref: string) => ref.slice(0, ref.indexOf(':'))
+export const refId = (ref: string) => ref.slice(ref.indexOf(':') + 1)
 
-const parseLink = (text: string) => {
-  if (!/^https?:\/\/\S+$/.test(text)) return undefined
-  const pr = text.match(/^https:\/\/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/)
-  if (pr) return { ref: pr[0], kind: 'pr', label: `${pr[1]}#${pr[2]}` }
-  return { ref: text, kind: 'url', label: new URL(text).hostname }
+/** `core_ref_types` in `sort` order. */
+export function useRefTypes(): RefType[] {
+  const rows = useQuery<RefType>('core_ref_types')
+  return useMemo(() => [...(rows ?? [])].sort((a, b) => a.sort - b.sort), [rows])
 }
 
-export type Linkable = { ref: string; kind: string; label: string; title?: string; status?: string | null }
+/** Pasted text as a ref: the first type whose pattern matches, by `sort` (its first group, else the match, is the id), else a URL. */
+export function parseRef(text: string, types: RefType[]): Link | undefined {
+  for (const t of types) {
+    const match = t.pattern ? text.match(new RegExp(t.pattern)) : null
+    if (match) return { ref: `${t.type}:${match[1] ?? match[0]}`, label: text }
+  }
+  if (/^https?:\/\/\S+$/.test(text)) return { ref: `url:${text}`, label: new URL(text).hostname }
+}
 
-const KIND_NAMES: Record<string, string> = {
-  session: 'Chat',
-  pr: 'PR',
-  url: 'Link',
-  project: 'Project',
+/** Links by type, in `sort` order; a type no module declares comes last. */
+export function byType<T extends Link>(links: T[], types: RefType[]) {
+  const known = (type: string) => types.findIndex(t => t.type === type)
+  const names = [...new Set(links.map(l => refType(l.ref)))].sort(
+    (a, b) => (known(a) + 1 || Infinity) - (known(b) + 1 || Infinity),
+  )
+  return names.map(name => {
+    const type = types.find(t => t.type === name)
+    return { name, type, label: type?.label ?? name, links: links.filter(l => refType(l.ref) === name) }
+  })
 }
 
 const SUGGESTIONS = 12
@@ -45,9 +61,9 @@ const words = (text: string) => new Set(text.toLowerCase().match(/[a-z]+-\d+|[a-
  * Candidates sharing words with `context` first, each shared word weighted by how few candidates contain it, so
  * identifiers and distinctive words count and common ones barely do; ties keep the query's most-recent-first order.
  */
-const rankByContext = (candidates: Linkable[], context: string) => {
+const rankByContext = (candidates: Link[], context: string) => {
   const wanted = words(context)
-  const tokens = candidates.map(c => words(`${c.label} ${c.title ?? ''}`))
+  const tokens = candidates.map(c => words(`${c.label ?? ''} ${c.title ?? ''}`))
   const counts = new Map<string, number>()
   for (const set of tokens) for (const w of set) if (wanted.has(w)) counts.set(w, (counts.get(w) ?? 0) + 1)
   const score = (set: Set<string>) => [...set].reduce((sum, w) => sum + (counts.has(w) ? 1 / counts.get(w)! : 0), 0)
@@ -56,8 +72,8 @@ const rankByContext = (candidates: Linkable[], context: string) => {
 }
 
 /**
- * One box for every kind of link: `workstreams.linkables` (chats, open PRs and projects; any source that joins it later)
- * ranked by `rankByContext` and narrowed by every typed word, and a pasted URL offered as a link of its own.
+ * One box for every kind of link: `ui.refs` (the details of every module's refs, but muted ones) ranked by
+ * `rankByContext` and narrowed by every typed word, and pasted text offered as a ref of its own (`parseRef`).
  */
 export function LinkPicker({
   context,
@@ -66,11 +82,12 @@ export function LinkPicker({
 }: {
   context: string
   linked: string[]
-  onPick: (link: Linkable) => void
+  onPick: (link: Link) => void
 }) {
   const [text, setText] = useState('')
-  const pasted = parseLink(text.trim())
-  const all = useQuery<Linkable>('workstreams.linkables', { text: '', limit: 500 })
+  const types = useRefTypes()
+  const pasted = parseRef(text.trim(), types)
+  const all = useQuery<Link>('ui.refs', { text: '', limit: 500 })
   const ranked = useMemo(
     () =>
       rankByContext(
@@ -82,22 +99,21 @@ export function LinkPicker({
   const typed = text.toLowerCase().split(/\s+/).filter(Boolean)
   const found = pasted
     ? []
-    : ranked
-        .filter(c => typed.every(w => `${c.label} ${c.title ?? ''}`.toLowerCase().includes(w)))
-        .slice(0, SUGGESTIONS)
-  const candidates: Linkable[] = [...(pasted && !linked.includes(pasted.ref) ? [pasted] : []), ...found]
+    : ranked.filter(c => typed.every(w => (c.title ?? '').toLowerCase().includes(w))).slice(0, SUGGESTIONS)
+  const candidates: Link[] = [...(pasted && !linked.includes(pasted.ref) ? [pasted] : []), ...found]
+  const name = (ref: string) => types.find(t => t.type === refType(ref))?.label ?? refType(ref)
   const options: Option[] = candidates.map(c => ({
     key: c.ref,
-    badge: c === pasted ? `Add ${KIND_NAMES[c.kind]}` : KIND_NAMES[c.kind],
-    tone: linkTone(c),
-    label: c.title ?? c.label,
+    badge: c === pasted ? `Add ${name(c.ref)}` : name(c.ref),
+    tone: c.tone ?? undefined,
+    label: c.title ?? c.label ?? undefined,
   }))
 
   return (
     <Combobox
       text={text}
       onText={setText}
-      placeholder="Search chats, PRs and projects, or paste a link"
+      placeholder="Search or paste a link"
       options={options}
       onPick={option => {
         onPick(candidates.find(c => c.ref === option.key)!)
@@ -107,75 +123,19 @@ export function LinkPicker({
   )
 }
 
-export type ChipLink = { ref: string; kind: string; title: string; status?: string | null }
 export const PLAIN: CSSProperties = { color: 'inherit', textDecoration: 'none' }
 
-/** Opens chats and projects in the app, anything else in the browser. */
-export function LinkAnchor({
-  link,
-  onError,
-  onOpen,
-  ...rest
-}: {
-  link: ChipLink
-  onError: (e: Error) => void
-  onOpen?: () => void
-} & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'onError'>) {
-  const client = useMobile() ? 'mobile' : 'desktop'
-  return link.kind === 'session' || link.kind === 'project' ? (
-    <a
-      href="#"
-      title={link.title}
-      {...rest}
-      onClick={e => {
-        e.preventDefault()
-        e.stopPropagation()
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-        onOpen?.()
-        if (link.kind === 'project')
-          mutate('ui.open_project', { client, project: Number(link.ref.slice('workstreams:'.length)) }).catch(onError)
-        else mutate('ui.open_chat', { client, session: link.ref.slice('sessions:'.length) }).catch(onError)
-      }}
-    />
-  ) : (
-    <a
-      href={link.ref}
-      target="_blank"
-      rel="noreferrer"
-      title={link.status ? `${link.title} · ${link.status}` : link.ref}
-      {...rest}
-      onClick={e => e.stopPropagation()}
-    />
-  )
-}
-
-/** A badge opening its one link, or a menu to pick one of several. */
-export function LinkChip({
-  links,
-  tone,
-  onError,
-  onOpen,
-  children,
-}: {
-  links: ChipLink[]
-  tone?: string
-  onError: (e: Error) => void
-  onOpen?: () => void
-  children: ReactNode
-}) {
+/** One ref as its type's chip, or several as a badge opening a menu of them. */
+export function LinkChip({ links, tone, children }: { links: Link[]; tone?: string | null; children?: ReactNode }) {
   const [menu, setMenu] = useState<CSSProperties>()
   if (links.length === 0) return null
   if (links.length === 1)
-    return (
-      <LinkAnchor link={links[0]} onError={onError} onOpen={onOpen} className="badge" data-tone={tone} style={PLAIN}>
-        {children}
-      </LinkAnchor>
-    )
+    return <Ref ref={links[0].ref} label={links[0].label ?? links[0].title ?? undefined} context="chip" />
   return (
     <>
       <button
         className="badge"
-        data-tone={tone}
+        data-tone={tone ?? undefined}
         aria-expanded={!!menu}
         onClick={e => {
           e.stopPropagation()
@@ -212,13 +172,27 @@ export function LinkChip({
             onClickCapture={() => setMenu(undefined)}
           >
             {links.map(l => (
-              <LinkAnchor key={l.ref} link={l} onError={onError} onOpen={onOpen} role="menuitem">
-                {linkTone(l) && <span className="dot" data-tone={linkTone(l)} />}
-                {clip(l.title)}
-              </LinkAnchor>
+              <Ref key={l.ref} ref={l.ref} label={l.label ?? l.title ?? undefined} context="menu" />
             ))}
           </div>
         </>
+      )}
+    </>
+  )
+}
+
+/** Links by type: a chip per ref, and a menu chip per `grouped` type with several, labelled with its count. */
+export function LinkChips({ links, types }: { links: Link[]; types: RefType[] }) {
+  return (
+    <>
+      {byType(links, types).flatMap(({ name, type, label, links }) =>
+        type?.grouped && links.length > 1 ? (
+          <LinkChip key={name} links={links}>
+            {links.length} {label}
+          </LinkChip>
+        ) : (
+          links.map(l => <LinkChip key={l.ref} links={[l]} />)
+        ),
       )}
     </>
   )

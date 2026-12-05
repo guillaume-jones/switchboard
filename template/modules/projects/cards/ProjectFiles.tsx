@@ -9,11 +9,11 @@ import {
   type ReactNode,
 } from 'react'
 import { mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
-import { useDocWatch } from './lib/doc-path'
-import { Icon, type IconName } from './lib/icons'
-import { DOC, IMAGE, sendOpenDoc } from './lib/markdown'
-import { draftKey } from './lib/sessions'
-import { useMobile } from './lib/theme'
+import { useDocWatch } from 'docs/lib/doc-path'
+import { Icon, type IconName } from 'base/lib/icons'
+import { DOC, IMAGE, sendOpenDoc } from 'base/lib/markdown'
+import { draftKey, openChat } from 'chat/lib/sessions'
+import { useMobile } from 'base/lib/theme'
 
 type Node = { name: string; path: string; children?: Node[] }
 type MenuItem = { label: string; onClick: () => void; shortcut?: string; danger?: boolean } | false | undefined
@@ -125,7 +125,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
   const folderFor = (node?: Node | null) => (!node ? '' : node.children ? node.path : parentOf(node.path))
   const open = (target: HTMLElement, path: string) => {
     if ((DOC.test(path) || IMAGE.test(path)) && sendOpenDoc(target, full(path))) return
-    if (!mobile) run('sessions.reveal', { path: full(path) }).catch(fail)
+    if (!mobile) run('ui.reveal', { path: full(path) }).catch(fail)
   }
   const togglePin = (node: Node) => {
     const path = full(node.path)
@@ -135,7 +135,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
       : mutate('ui.tile_add', {
           grid,
           id,
-          component: 'ProjectDoc',
+          component: 'projects/ProjectDoc',
           props: JSON.stringify({ project, path, title: node.name }),
         })
     ).catch(fail)
@@ -465,8 +465,8 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
           recentTitle && {
             label: `Insert into “${recentTitle.length > 28 ? `${recentTitle.slice(0, 27)}…` : recentTitle}”`,
             onClick: () =>
-              mutate('sessions.draft_append', { key: draftKey(recentChat), text: full(menuNode?.path ?? '') })
-                .then(() => mutate('ui.open_chat', { client: mobile ? 'mobile' : 'desktop', session: recentChat }))
+              mutate('ui.draft_append', { key: draftKey(recentChat), text: full(menuNode?.path ?? '') })
+                .then(() => openChat(mobile ? 'mobile' : 'desktop', recentChat))
                 .catch(fail),
           },
         '-',

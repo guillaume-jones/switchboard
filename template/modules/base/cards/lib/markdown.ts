@@ -229,8 +229,7 @@ export const copyCode = (event: { target: EventTarget; preventDefault(): void },
   const chip = element.closest<HTMLElement>('[data-local]')
   const local = chip && resolvePath(chip.dataset.local!, chip.closest<HTMLElement>('[data-cwd]')?.dataset.cwd)
   if (local && !(chip!.matches('[data-doc], [data-image]') && sendOpenDoc(chip!, local)))
-    if (!document.documentElement.hasAttribute('data-mobile') && /^[~/]/.test(local))
-      run('sessions.reveal', { path: local })
+    if (!document.documentElement.hasAttribute('data-mobile') && /^[~/]/.test(local)) run('ui.reveal', { path: local })
   const sectionButton = element.closest<HTMLElement>('.copy-section, .quote-section')
   const heading = sectionButton?.closest<HTMLElement>('[data-section]')
   if (sectionButton && heading) {

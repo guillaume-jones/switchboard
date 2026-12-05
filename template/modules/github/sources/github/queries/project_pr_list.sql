@@ -1,5 +1,5 @@
 SELECT p.id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.auto_merge, p.queued, p.new_comments, p.folder, p.status, p.is_open, p.created_at
 FROM workstreams_project_links pl
-JOIN github_prs p ON p.url = pl.ref
-WHERE pl.project = :project AND pl.kind = 'pr'
+JOIN github_prs p ON 'pr:' || p.url = pl.ref
+WHERE pl.project = :project AND pl.type = 'pr'
 ORDER BY p.is_open DESC, coalesce(p.closed_at, p.created_at) DESC

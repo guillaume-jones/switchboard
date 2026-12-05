@@ -1,0 +1,20 @@
+{
+  "description": "Your GitHub pull requests, by status",
+  "requires": {
+    "base": "",
+    "chat": "",
+    "projects": ""
+  },
+  "ref_types": [
+    {
+      "type": "pr",
+      "renderer": "PRRef",
+      "label": "PRs",
+      "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/\\d+",
+      "view": "github_ref_details",
+      "grouped": true,
+      "sort": 40,
+      "inherits": true
+    }
+  ]
+}

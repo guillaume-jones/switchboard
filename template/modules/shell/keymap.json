@@ -1,0 +1,67 @@
+[
+  {
+    "key": "ctrl-tab",
+    "context": "card:Boards",
+    "action": "next_board"
+  },
+  {
+    "key": "cmd-[",
+    "context": "card:Boards",
+    "write": "ui.back",
+    "args": {
+      "client": "{client}"
+    }
+  },
+  {
+    "key": "cmd-]",
+    "context": "card:Boards",
+    "write": "ui.forward",
+    "args": {
+      "client": "{client}"
+    }
+  },
+  {
+    "key": "mouse-back",
+    "context": "card:Boards",
+    "write": "ui.back",
+    "args": {
+      "client": "{client}"
+    }
+  },
+  {
+    "key": "mouse-forward",
+    "context": "card:Boards",
+    "write": "ui.forward",
+    "args": {
+      "client": "{client}"
+    }
+  },
+  {
+    "key": "cmd-n",
+    "context": "card:Boards",
+    "action": "new_chat"
+  },
+  {
+    "key": "cmd-w",
+    "context": "card:Boards",
+    "write": "ui.close_board",
+    "args": {
+      "id": "{board}"
+    }
+  },
+  {
+    "key": "ctrl-shift-tab",
+    "context": "card:Boards",
+    "action": "prev_board"
+  },
+  {
+    "key": "cmd-f",
+    "context": "card:Boards && focused",
+    "action": "find"
+  },
+  {
+    "key": "cmd-b",
+    "context": "card:Boards",
+    "action": "Boards.toggle_sidebar"
+  }
+]

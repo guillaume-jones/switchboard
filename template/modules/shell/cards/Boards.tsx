@@ -10,32 +10,45 @@ import {
   type RefObject,
 } from 'react'
 import { CardSlot, mutate, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
-import { NEW_PROJECT_CHAT, TONES, useArchive, useDraft, type Session } from './lib/sessions'
-import { ScrollBox } from './lib/memory'
-import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from './lib/icons'
+import { NEW_CHAT, openChat as showChat, TONES, useArchive, type Session } from 'chat/lib/sessions'
+import { newProjectChat, openProject, type ProjectLink } from 'projects/lib/projects'
+import { useDraft } from 'base/lib/drafts'
+import { ScrollBox } from 'base/lib/memory'
+import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from 'base/lib/icons'
 
 type Board = { id: string; title: string; component: string; props: string; current: number }
-type ProjectItem = { id: number; title: string; done: number; folder: string | null; created_at: number }
+type ProjectItem = {
+  id: number
+  title: string
+  description: string
+  done: number
+  folder: string | null
+  scratch: string | null
+  created_at: number
+}
 type Terminal = { name: string; cwd: string | null; chat: string | null }
-type SessionLink = { project: number; ref: string; item: number }
+type ProjectLinkRow = ProjectLink & { project: number; type: string; item: number }
+type NavRow = { id: string | null; title: string; component: string; props: string; seq: number }
 type ChatDrag = { title: string; from?: number; target?: number; x: number; y: number }
 type SectionDrag = { title: string; key: string; target?: string; after?: boolean; x: number; y: number }
 type Section = { key: string; title: string; header: ReactNode; items: ReactNode[] }
 
 /** Shown until the first board is added with `ui.add_board`. */
-const IMPLICIT_MAIN: Board = { id: 'main', title: 'Main', component: 'Grid', props: '{"grid":"main"}', current: 1 }
+const IMPLICIT_MAIN: Board = { id: 'main', title: 'Main', component: 'base/Grid', props: '{"grid":"main"}', current: 1 }
+/** Components with sections of their own in the sidebar, rather than dashboards. */
+const BOARD_COMPONENTS = ['chat/Transcript', 'term/Terminal', 'projects/Project']
 const SESSIONS = 50
 const ARCHIVED = 100
 /** How far from the left edge of a phone a swipe opens the drawer, in px. */
 const EDGE = 28
-const SESSION = 'sessions:'
+const SESSION = 'session:'
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
 
 /**
  * The app shell: a sidebar of dashboards (every board but `Transcript` ones; all but `main` can be closed) and chats
  * (grouped by open project and ungrouped, in sections reordered by dragging their headers; done projects, archived and agent chats collapsed), both filtered by a search box, with Health at its foot, next to
  * the current board. Each `client` (`desktop`,
- * `mobile`) has its own current board and one chat board, `chat-<client>`, that `ui.open_chat` points at a session or
+ * `mobile`) has its own current board and one chat board, `chat-<client>`, that `openChat` points at a session or
  * at a new chat. On `mobile` the sidebar is a drawer that follows a swipe from
  * the left edge, and the board gets `layout: "list"`.
  */
@@ -120,7 +133,28 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
     () => ({ ...JSON.parse(current?.props || '{}'), ...(mobile && { layout: 'list' }) }),
     [current?.props, mobile],
   )
-  const chat = current?.component === 'Transcript' ? (props.session ?? '') : undefined
+  const chat = current?.component === 'chat/Transcript' ? (props.session ?? '') : undefined
+  const nav = useQuery<NavRow>('shell_nav')
+  const step = (direction: 1 | -1) => {
+    const rows = [...(nav ?? [])].sort((a, b) => a.seq - b.seq)
+    if (!rows.length) return Promise.resolve(0)
+    const here = rows.findIndex(n =>
+      n.id === null ? chat !== undefined && (JSON.parse(n.props).session ?? '') === chat : n.id === current?.id,
+    )
+    const next = rows[(here + direction + rows.length) % rows.length]
+    return mutate('ui.show', {
+      client,
+      id: next.id ?? `chat-${client}`,
+      title: next.title,
+      component: next.component,
+      props: next.props,
+    })
+  }
+  useActions({
+    next_board: () => step(1).catch(console.error),
+    prev_board: () => step(-1).catch(console.error),
+    new_chat: () => showChat(client, '').catch(console.error),
+  })
 
   const sidebar = collapsed ? (
     <nav className="sidebar collapsed">
@@ -139,11 +173,12 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
     </nav>
   ) : (
     <Sidebar
-      boards={boards.filter(board => !['Transcript', 'Terminal', 'Project'].includes(board.component))}
+      boards={boards.filter(board => !BOARD_COMPONENTS.includes(board.component))}
       current={chat === undefined ? current?.id : undefined}
       chat={chat}
       client={client}
       onPick={() => setDrawer(false)}
+      onNext={() => step(1)}
       onCollapse={mobile ? undefined : toggleSidebar}
       panel={panel}
       style={drawerStyle}
@@ -162,7 +197,9 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {mobile && (
           <div
-            className={chat !== undefined || current?.component === 'Project' ? 'mobile-bar floating' : 'mobile-bar'}
+            className={
+              chat !== undefined || current?.component === 'projects/Project' ? 'mobile-bar floating' : 'mobile-bar'
+            }
           >
             <button
               className="ghost icon"
@@ -176,7 +213,7 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
                 <span className="dot" style={{ position: 'absolute', top: 6, right: 6, background: 'var(--notify)' }} />
               )}
             </button>
-            {chat === undefined && current?.component !== 'Project' && (
+            {chat === undefined && current?.component !== 'projects/Project' && (
               <span className="heading">{current?.title}</span>
             )}
           </div>
@@ -213,12 +250,13 @@ type SidebarProps = {
   chat?: string
   client: string
   onPick: () => void
+  onNext: () => Promise<unknown>
   onCollapse?: () => void
   panel: RefObject<HTMLElement | null>
   style?: CSSProperties
 }
 
-function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, style }: SidebarProps) {
+function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, panel, style }: SidebarProps) {
   const [showArchived, setShowArchived] = useState(false)
   const [showAgents, setShowAgents] = useState(false)
   const [search, setSearch] = useState('')
@@ -242,13 +280,23 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
   const dashboards = boards.filter(board => matches(board.title))
   const [showDoneProjects, setShowDoneProjects] = useState(false)
   const [naming, setNaming] = useState(false)
-  const projects = (useQuery<ProjectItem>('workstreams_items', { list: 'projects' }) ?? [])
+  const [opening, setOpening] = useState<string>()
+  const allProjects = useQuery<ProjectItem>('workstreams_items', { list: 'projects' })
+  useEffect(() => {
+    const created = allProjects?.filter(p => p.title === opening).sort((a, b) => b.id - a.id)[0]
+    if (!created) return
+    setOpening(undefined)
+    openProject(client, created.id, created.title).catch(console.error)
+    onPick()
+  }, [allProjects, opening])
+  const projects = (allProjects ?? [])
     .filter(p => matches(p.title, p.folder))
     .sort((a, b) => b.created_at - a.created_at)
   const openProjects = projects.filter(p => !p.done)
   const doneProjects = projects.filter(p => p.done)
   const doneShown = showDoneProjects || !!needle
-  const sessionLinks = useQuery<SessionLink>('workstreams_project_links', { kind: 'session' }) ?? []
+  const projectLinks = useQuery<ProjectLinkRow>('workstreams_project_links') ?? []
+  const sessionLinks = projectLinks.filter(l => l.type === 'session')
   const projectChats = (project: number) =>
     sessions.filter(s => sessionLinks.some(l => l.project === project && l.ref === SESSION + s.id))
   const nestedIds = new Set(openProjects.flatMap(p => projectChats(p.id)).map(s => s.id))
@@ -315,9 +363,7 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
           ...sessionLinks
             .filter(l => l.project === from && l.ref === ref)
             .map(l => mutate('workstreams.link_remove', { item: l.item, ref })),
-          ...(drag.target === undefined
-            ? []
-            : [mutate('workstreams.link_add', { item: drag.target, ref, kind: 'session', label: '' })]),
+          ...(drag.target === undefined ? [] : [mutate('workstreams.link_add', { item: drag.target, ref, label: '' })]),
         ]
         Promise.all(writes).catch(console.error)
       },
@@ -361,13 +407,22 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
     mutate(write, args).catch(console.error)
     onPick()
   }
-  const openChat = (session: string) => pick('ui.open_chat', { client, session })
+  const openChat = (session: string) => {
+    showChat(client, session).catch(console.error)
+    onPick()
+  }
   const archive = useArchive(client)
   const terminals = useQuery<Terminal>('term_items')
   const shownTerminals = (terminals ?? []).filter(t => !t.chat && matches(t.name, t.cwd))
   const openTerminal = (name: string, cwd: string, chat: string) => {
     run('term.open', { name, cwd, chat }).catch(console.error)
-    pick('ui.open_terminal', { client, name })
+    pick('ui.show', {
+      client,
+      id: `term:${name}`,
+      title: name,
+      component: 'term/Terminal',
+      props: JSON.stringify({ name }),
+    })
   }
   const projectHeader = (p: ProjectItem, onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void) => (
     <NavItem
@@ -377,7 +432,11 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
       dropTarget={!!chatDrag && chatDrag.target === p.id && chatDrag.from !== p.id}
       group
       onPointerDown={onPointerDown}
-      onClick={() => !dragged.current && pick('ui.open_project', { client, project: p.id })}
+      onClick={() => {
+        if (dragged.current) return
+        openProject(client, p.id, p.title).catch(console.error)
+        onPick()
+      }}
       title={p.folder ? `${p.title}\n${p.folder}` : p.title}
       action={
         !p.done && (
@@ -385,8 +444,15 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
             title={`New chat in ${p.title}`}
             aria-label={`New chat in ${p.title}`}
             className="ghost icon small hover-action"
-            aria-pressed={chat === NEW_PROJECT_CHAT + p.id}
-            onClick={() => openChat(NEW_PROJECT_CHAT + p.id)}
+            aria-pressed={chat === `${NEW_CHAT}project-${p.id}`}
+            onClick={() => {
+              newProjectChat(
+                client,
+                p,
+                projectLinks.filter(l => l.project === p.id),
+              ).catch(console.error)
+              onPick()
+            }}
           >
             <PlusIcon />
           </button>
@@ -572,9 +638,7 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
                 const title = new FormData(e.currentTarget).get('title')?.toString().trim()
                 setNaming(false)
                 if (title)
-                  mutate('workstreams.add', { list: 'projects', title })
-                    .then(() => pick('ui.open_project', { client, project: 0 }))
-                    .catch(console.error)
+                  mutate('workstreams.add', { list: 'projects', title }).then(() => setOpening(title), console.error)
               }}
             >
               <input
@@ -676,7 +740,7 @@ function Sidebar({ boards, current, chat, client, onPick, onCollapse, panel, sty
                   aria-label={`Close terminal ${t.name}`}
                   className="ghost icon small hover-action"
                   onClick={() => {
-                    const away = current === `term:${t.name}` ? mutate('ui.next_board', { client }) : Promise.resolve()
+                    const away = current === `term:${t.name}` ? onNext() : Promise.resolve()
                     away.then(() => run('term.close', { name: t.name })).catch(console.error)
                   }}
                 >

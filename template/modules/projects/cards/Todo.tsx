@@ -6,12 +6,13 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
-import { mutate, run, useQuery, type CardProps } from 'switchboard'
-import { Disclosure } from './lib/disclosure'
-import { Icon } from './lib/icons'
-import { useDraft } from './lib/sessions'
-import { useMobile } from './lib/theme'
-import { clip, LinkAnchor, LinkChip, linkTone, LinkPicker, PLAIN } from './lib/links'
+import { mutate, Ref, run, useQuery, type CardProps } from 'switchboard'
+import { Disclosure } from 'base/lib/disclosure'
+import { Icon } from 'base/lib/icons'
+import { useDraft } from 'base/lib/drafts'
+import { useMobile } from 'base/lib/theme'
+import { LinkChips, LinkPicker, refId, refType, useRefTypes, type Link } from 'base/lib/links'
+import { newChat, type ChatContext } from 'chat/lib/sessions'
 
 type Todo = {
   id: number
@@ -23,15 +24,7 @@ type Todo = {
   done: number
   done_at: number | null
 }
-type Link = {
-  item: number
-  ref: string
-  kind: string
-  label: string | null
-  title: string
-  status: string | null
-  project_folder?: string | null
-}
+type ItemLink = Link & { item: number; title: string; project_folder?: string | null }
 
 const DONE_LIMIT = 50
 const LEAVE_MS = 200
@@ -69,8 +62,8 @@ export default function TodoList({
     project ? 'workstreams_project_items' : sectioned ? 'workstreams_todos' : 'workstreams_items',
     project ? { project } : sectioned ? {} : { list },
   )
-  const projectRef = project && `workstreams:${project}`
-  const allLinks = useQuery<Link>('workstreams_links') ?? []
+  const projectRef = project && `project:${project}`
+  const allLinks = useQuery<ItemLink>('workstreams_links') ?? []
   const [expandedDraft, setExpanded] = useDraft(`Todo.expanded:${slot}`)
   const expanded: string[] = expandedDraft ? JSON.parse(expandedDraft) : project ? [LATER] : []
   const [folding, setFolding] = useState<string[]>([])
@@ -152,7 +145,6 @@ export default function TodoList({
             list: LATER,
             title: title.trim(),
             ref: projectRef,
-            kind: 'project',
             label: '',
           })
         : mutate('workstreams.add', { list, title: title.trim() })
@@ -404,7 +396,7 @@ function Row({
   onError,
 }: {
   todo: Todo
-  links: Link[]
+  links: ItemLink[]
   cwd: string
   open: boolean
   onToggle: () => void
@@ -423,29 +415,27 @@ function Row({
   }
   const [mounted, setMounted] = useState(open)
   if (open && !mounted) setMounted(true)
-  const chats = links.filter(l => l.kind === 'session')
-  const projects = links.filter(l => l.kind === 'project')
-  const prs = links.filter(l => l.kind === 'pr')
-  const urls = links.filter(l => l.kind === 'url')
+  const types = useRefTypes()
   const focusTitle = useRef<number | undefined>(undefined)
   const collapse = () => open && onToggle()
   const tone = todo.due && !todo.done ? dueTone(todo.due) : undefined
   const client = useMobile() ? 'mobile' : 'desktop'
 
-  const newChat = async () => {
-    const chatLinks = [
-      { ref: `workstreams:${todo.id}`, kind: 'todo', label: todo.title, description: todo.description.trim() },
-      ...links.filter(l => l.kind !== 'session').map(({ ref, kind, label }) => ({ ref, kind, label })),
-    ]
-    try {
-      await mutate('sessions.draft_set', { key: 'NewChat.prompt', text: '' })
-      await mutate('sessions.draft_set', { key: 'NewChat.links', text: JSON.stringify(chatLinks) })
-      await mutate('sessions.draft_set', { key: 'NewChat.todo', text: String(todo.id) })
-      await mutate('sessions.draft_set', { key: 'NewChat.cwd', text: cwd })
-      await mutate('ui.open_chat', { client, session: '' })
-    } catch (e) {
-      onError(e as Error)
+  const startChat = () => {
+    const description = todo.description.trim()
+    const context: ChatContext = {
+      ref: `todo:${todo.id}`,
+      label: todo.title,
+      text: `- To-do: ${todo.title}${description ? `\n${description.replace(/^/gm, '  ')}` : ''}`,
+      links: links
+        .filter(l => refType(l.ref) !== 'session')
+        .map(l => ({
+          ref: l.ref,
+          label: l.label ?? l.title,
+          text: refType(l.ref) === 'project' ? `- Project: ${l.title}` : `- ${l.label ?? l.title}: ${refId(l.ref)}`,
+        })),
     }
+    newChat(client, { cwd, links: [context] }).catch(onError)
   }
 
   return (
@@ -539,30 +529,8 @@ function Row({
             {(links.length > 0 || todo.due) && (
               <div className="collapse" data-open={open ? undefined : ''}>
                 <div>
-                  <div className="todo-chips" style={{ paddingTop: 4 }}>
-                    {projects.map(l => (
-                      <LinkAnchor
-                        key={l.ref}
-                        link={l}
-                        onError={onError}
-                        onOpen={collapse}
-                        className="badge"
-                        data-tone={linkTone(l)}
-                        style={PLAIN}
-                      >
-                        <Icon name="briefcase" />
-                        {clip(l.title)}
-                      </LinkAnchor>
-                    ))}
-                    <LinkChip links={chats} onError={onError} onOpen={collapse}>
-                      {chats.length === 1 ? '1 chat' : `${chats.length} chats`}
-                    </LinkChip>
-                    <LinkChip links={prs} onError={onError} onOpen={collapse}>
-                      {prs.length === 1 ? '1 PR' : `${prs.length} PRs`}
-                    </LinkChip>
-                    <LinkChip links={urls} onError={onError} onOpen={collapse}>
-                      {urls.length === 1 ? '1 link' : `${urls.length} links`}
-                    </LinkChip>
+                  <div className="todo-chips" style={{ paddingTop: 4 }} onClick={e => e.stopPropagation()}>
+                    <LinkChips links={links} types={types} />
                     {todo.due && (
                       <span className="badge" data-tone={tone}>
                         {formatDue(todo.due)}
@@ -579,7 +547,7 @@ function Row({
               title="New chat about this to-do"
               onClick={e => {
                 e.stopPropagation()
-                newChat()
+                startChat()
               }}
             >
               <Icon name="comment-ai" />
@@ -620,7 +588,7 @@ function Row({
           onTransitionEnd={e => e.target === e.currentTarget && !open && setMounted(false)}
         >
           <div>
-            {mounted && <Details todo={todo} links={links} onNewChat={newChat} onOpen={collapse} onError={onError} />}
+            {mounted && <Details todo={todo} links={links} onNewChat={startChat} onOpen={collapse} onError={onError} />}
           </div>
         </div>
       </div>
@@ -636,15 +604,15 @@ function Details({
   onError,
 }: {
   todo: Todo
-  links: Link[]
+  links: ItemLink[]
   onNewChat: () => void
   onOpen: () => void
   onError: (e: Error) => void
 }) {
   const update = (field: string, value: string) =>
     mutate('workstreams.update', { id: todo.id, field, value }).catch(onError)
-  const link = (ref: string, kind: string, label: string) =>
-    mutate('workstreams.link_add', { item: todo.id, ref, kind, label }).catch(onError)
+  const link = (l: Link) =>
+    mutate('workstreams.link_add', { item: todo.id, ref: l.ref, label: l.label ?? '' }).catch(onError)
 
   return (
     <div className="todo-details">
@@ -666,12 +634,8 @@ function Details({
           {links.length > 0 && (
             <div className="todo-chips">
               {links.map(l => (
-                <span key={l.ref} className="badge" data-tone={linkTone(l)}>
-                  {l.kind === 'project' && <Icon name="briefcase" />}
-                  <LinkAnchor link={l} onError={onError} onOpen={onOpen} style={PLAIN}>
-                    {l.kind === 'session' && '💬 '}
-                    {clip(l.title)}
-                  </LinkAnchor>
+                <span key={l.ref} className="badge" data-tone={l.tone ?? undefined} onClick={onOpen}>
+                  <Ref ref={l.ref} label={l.label ?? l.title} context="menu" />
                   <button
                     title="Unlink"
                     onClick={() => mutate('workstreams.link_remove', { item: todo.id, ref: l.ref }).catch(onError)}
@@ -683,11 +647,7 @@ function Details({
             </div>
           )}
           <div className="todo-chips" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-            <LinkPicker
-              context={`${todo.title} ${todo.description}`}
-              linked={links.map(l => l.ref)}
-              onPick={l => link(l.ref, l.kind, l.kind === 'session' ? '' : l.label)}
-            />
+            <LinkPicker context={`${todo.title} ${todo.description}`} linked={links.map(l => l.ref)} onPick={link} />
             <button className="primary" onClick={onNewChat}>
               New chat
             </button>

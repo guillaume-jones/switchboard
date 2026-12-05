@@ -1,0 +1,3 @@
+#!/bin/zsh
+# sessions.migrate-drafts: one-off, copies the drafts kept in sessions_drafts before they moved to ui_drafts.
+$SWB query sessions_drafts | $SWB write ui.drafts_import

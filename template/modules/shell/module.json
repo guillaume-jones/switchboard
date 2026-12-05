@@ -1,0 +1,9 @@
+{
+  "description": "The app shell: a sidebar of dashboards, projects, chats and terminals, and Health",
+  "requires": {
+    "base": "",
+    "chat": "",
+    "projects": "",
+    "term": ""
+  }
+}

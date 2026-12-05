@@ -2,45 +2,17 @@ import { useState } from 'react'
 import { mutate, useActions, useQuery } from 'switchboard'
 
 type Entry = { key: string; value: string }
-type Field = { key: string; label: string; hint: string; singleLine?: boolean }
+type Field = { key: string; label: string; section: string; hint: string; kind: 'text' | 'multiline'; position: number }
 
-const SECTIONS: { title: string; fields: Field[] }[] = [
-  {
-    title: 'Chats',
-    fields: [
-      {
-        key: 'sessions.triage_prompt',
-        label: 'Status classifier',
-        hint: 'Haiku reads the last message of each turn and answers ready, question or failure.',
-      },
-      {
-        key: 'sessions.title_prompt',
-        label: 'Title writer',
-        hint: 'Haiku names new chats from their first message. The reply format is added after it.',
-      },
-      {
-        key: 'sessions.fork_note',
-        label: 'Fork note',
-        hint: "Starts a forked chat's first message, hidden from the transcript.",
-      },
-    ],
-  },
-  {
-    title: 'Dictation',
-    fields: [
-      {
-        key: 'voice.vocabulary',
-        label: 'Vocabulary',
-        hint: 'Words to expect, one per line. Applies the next time dictation starts.',
-      },
-    ],
-  },
-]
-
-/** Prompts and word lists kept in config_entries, by section, with unsaved edits saved or reverted together. */
+/** Every module's settings (`core_settings`), kept in config_entries, by section, with unsaved edits saved or reverted together. */
 export default function Settings() {
   const entries = Object.fromEntries((useQuery<Entry>('config_entries') ?? []).map(e => [e.key, e]))
-  const [section, setSection] = useState(SECTIONS[0].title)
+  const fields = [...(useQuery<Field>('core_settings') ?? [])].sort((a, b) => a.position - b.position)
+  const sections = [...new Set(fields.map(f => f.section))].map(title => ({
+    title,
+    fields: fields.filter(f => f.section === title),
+  }))
+  const [chosen, setSection] = useState<string>()
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const value = (key: string) => draft[key] ?? entries[key]?.value ?? ''
@@ -50,13 +22,14 @@ export default function Settings() {
       () => setDraft({}),
       (e: Error) => setError(e.message),
     )
-  const current = SECTIONS.find(s => s.title === section)!
+  const current = sections.find(s => s.title === chosen) ?? sections[0]
+  const section = current?.title
   useActions({ save })
 
   return (
     <div className="settings">
       <nav>
-        {SECTIONS.map(s => (
+        {sections.map(s => (
           <button
             key={s.title}
             className="ghost"
@@ -70,7 +43,7 @@ export default function Settings() {
       </nav>
       <div className="settings-body">
         <header>
-          <h2>{current.title}</h2>
+          <h2>{current?.title}</h2>
           <span role="status">
             {error ||
               (unsaved.length > 0 && `${unsaved.length} unsaved ${unsaved.length === 1 ? 'change' : 'changes'}`)}
@@ -82,13 +55,13 @@ export default function Settings() {
             Save
           </button>
         </header>
-        {current.fields.map(f => (
+        {current?.fields.map(f => (
           <div key={f.key} className="setting">
             <div className="setting-head">
               <label htmlFor={f.key}>{f.label}</label>
             </div>
             <div className="hint">{f.hint}</div>
-            {f.singleLine ? (
+            {f.kind === 'text' ? (
               <input id={f.key} value={value(f.key)} onChange={e => setDraft({ ...draft, [f.key]: e.target.value })} />
             ) : (
               <textarea

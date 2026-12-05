@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/zsh \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/decide\"",
+            "command": "/bin/zsh \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/decide\"",
             "timeout": 600
           }
         ]
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -70,7 +70,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -80,7 +80,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -90,7 +90,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }
@@ -100,7 +100,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
           }
         ]
       }

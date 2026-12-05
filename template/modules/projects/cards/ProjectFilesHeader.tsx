@@ -1,6 +1,6 @@
 import { mutate, useQuery, type CardProps } from 'switchboard'
-import { Icon } from './lib/icons'
-import { resolvePath } from './lib/markdown'
+import { Icon } from 'base/lib/icons'
+import { resolvePath } from 'base/lib/markdown'
 
 export default function ProjectFilesHeader({ project }: CardProps<{ project: number }>) {
   const item = useQuery<{ folder: string | null; scratch: string | null }>('workstreams_items', { id: project })?.[0]

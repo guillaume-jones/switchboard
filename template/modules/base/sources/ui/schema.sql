@@ -25,12 +25,13 @@ CREATE TABLE tiles (
   PRIMARY KEY (grid, id)
 );
 
--- Visited places per client, newest at the highest seq: a board (`session` NULL) or that client's chat board showing `session` ('' for a new chat).
+-- Visited places per client, newest at the highest seq: a board, with the props it had then.
 CREATE TABLE history (
   client TEXT NOT NULL,
   seq INTEGER NOT NULL,
   board TEXT NOT NULL,
-  session TEXT,
+  session TEXT, -- @deprecated replaced by props
+  props TEXT,
   PRIMARY KEY (client, seq)
 );
 
@@ -38,4 +39,24 @@ CREATE TABLE history (
 CREATE TABLE cursor (
   client TEXT PRIMARY KEY,
   seq INTEGER NOT NULL
+);
+
+-- The tiles modules place on a grid with `ui.tiles_place`, which `ui.reset` restores.
+CREATE TABLE defaults (
+  grid TEXT NOT NULL,
+  id TEXT NOT NULL,
+  component TEXT NOT NULL,
+  props TEXT NOT NULL DEFAULT '{}',
+  x INTEGER NOT NULL,
+  y INTEGER NOT NULL,
+  w INTEGER NOT NULL,
+  h INTEGER NOT NULL,
+  PRIMARY KEY (grid, id)
+);
+
+-- Small card state by key (`useDraft`), shared across cards and devices.
+CREATE TABLE drafts (
+  key TEXT PRIMARY KEY,
+  text TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
 );

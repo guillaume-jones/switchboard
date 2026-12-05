@@ -1,0 +1,17 @@
+.tile-bar[data-card='projects/Todo'] {
+  --tone: var(--good);
+}
+.tile-bar[data-card='projects/ProjectLinks'] {
+  --tone: #a5a6f6;
+}
+.tile-bar[data-card='projects/ProjectDoc'] {
+  --tone: #e3b341;
+}
+.tile-bar[data-card='projects/ProjectFiles'] {
+  --tone: #3fa7f5;
+}
+.tile-bar[data-card='projects/ProjectFiles'] :is(.tile-header, .tile-header .slot) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}

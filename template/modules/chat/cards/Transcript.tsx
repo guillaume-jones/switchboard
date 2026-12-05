@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
-import { CardSlot, mutate, Region, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
+import { CardSlot, mutate, Ref, Region, run, useActions, useExpose, useQuery, type CardProps } from 'switchboard'
 import {
   BUBBLE,
   Bubble,
@@ -21,7 +21,9 @@ import {
   MessageBox,
   MODELS,
   ModelSelect,
-  NEW_PROJECT_CHAT,
+  NEW_CHAT,
+  openChat,
+  type ChatContext,
   QueuedMessage,
   short,
   Spinner,
@@ -37,14 +39,13 @@ import {
   type Attachment,
   type Session,
 } from './lib/sessions'
-import { useMobile } from './lib/theme'
-import { ArchiveIcon, BellIcon, Icon, TerminalIcon, type IconName } from './lib/icons'
-import { copyCode, IMAGE, renderMarkdown, TXT } from './lib/markdown'
-import { Actions } from './lib/actions'
-import { LinkAnchor, LinkChip, linkTone, PLAIN, type ChipLink } from './lib/links'
-import { Preview } from './lib/preview'
-import { Doc } from './lib/doc'
-import { useRemembered } from './lib/memory'
+import { useMobile } from 'base/lib/theme'
+import { ArchiveIcon, BellIcon, Icon, TerminalIcon, type IconName } from 'base/lib/icons'
+import { copyCode, IMAGE, renderMarkdown, TXT } from 'base/lib/markdown'
+import { Actions } from 'base/lib/actions'
+import { Preview } from 'base/lib/preview'
+import { Doc } from 'docs/lib/doc'
+import { useRemembered } from 'base/lib/memory'
 import { ImageView, isUnsent } from './lib/image'
 import { quoteSelection } from './lib/quote'
 import { dictateHotkey, useCancelDictation } from './lib/dictate'
@@ -195,9 +196,9 @@ function Thread({
   const last = messages.at(-1)
   const typing = working && !compacting && !(last?.role === 'assistant' && !isTool(last))
   const stop = () => session && canStop(session) && run('sessions.stop', { session: id }).catch(fail)
-  const openChat = () =>
+  const openFork = () =>
     mutate('sessions.fork_open', { session: id })
-      .then(() => mutate('ui.open_chat', { client, session: id }))
+      .then(() => openChat(client, id))
       .catch(fail)
   return (
     <Region name="thread" actions={{ stop }}>
@@ -223,7 +224,7 @@ function Thread({
             style={{ marginLeft: 'auto' }}
             title="Open as a chat"
             aria-label="Open as a chat"
-            onClick={openChat}
+            onClick={openFork}
           >
             <Icon name="link-external" />
           </button>
@@ -669,72 +670,31 @@ const toolSummary = (group: Message[]) => {
  */
 export default function Transcript({ session, slot }: CardProps<{ session?: string | null }>) {
   if (!session) return <NewChat />
-  if (session.startsWith(NEW_PROJECT_CHAT))
-    return <NewChat key={session} project={Number(session.slice(NEW_PROJECT_CHAT.length))} />
+  if (session.startsWith(NEW_CHAT)) return <NewChat key={session} scope={session.slice(NEW_CHAT.length)} />
   return <SessionTranscript key={session} id={session} slot={slot} />
 }
 
 type Run = { state: string; summary: string | null }
-type ProjectLink = { ref: string; kind: string; label: string | null; title: string }
-
-type ChatLink = { ref: string; kind: string; label: string | null; description?: string; links?: ChatLink[] }
-const LINK_TONES: Record<string, string> = { pr: 'info', project: 'accent', todo: 'accent', scratch: 'folder' }
-const linkLine = (l: ChatLink): string =>
-  l.kind === 'project'
-    ? `- Project: ${l.label}${(l.links ?? []).map(c => `\n  ${linkLine(c)}`).join('')}`
-    : l.kind === 'todo'
-      ? `- To-do: ${l.label}${l.description ? `\n${l.description.replace(/^/gm, '  ')}` : ''}`
-      : l.kind === 'scratch'
-        ? `- Scratch folder for plans, notes and temporary scripts: ${l.ref}`
-        : `- ${l.label ?? l.kind}: ${l.ref}`
-
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g
+const contextLines = (l: ChatContext): string[] => [l.text, ...(l.links ?? []).flatMap(contextLines).map(t => `  ${t}`)]
+const contextRefs = (l: ChatContext): string[] => [l.ref, ...(l.links ?? []).flatMap(contextRefs)]
 
 /**
  * A blank chat: its first message starts a session (`sessions.start`) in the folder above the box (by default the most
  * recent session's), and the chat board then follows that session.
  */
-function NewChat({ project }: { project?: number }) {
+function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const client = useMobile() ? 'mobile' : 'desktop'
-  const scope = project ? `NewChat.${project}.` : 'NewChat.'
+  const scope = chatScope ? `NewChat.${chatScope}.` : 'NewChat.'
   const [prompt, setPrompt] = useDraft(`${scope}prompt`)
   const [files, setFiles] = useDraft(`${scope}files`)
   const [stash, setStash] = useDraft(`${scope}stash`)
-  const [todo, setTodo] = useDraft(`${scope}todo`)
   const [pinned, setPinned] = useDraft(`${scope}cwd`)
   const [model, setModel] = useDraft('NewChat.model')
   const [effort, setEffort] = useDraft('NewChat.effort')
   const [linksDraft, setLinks] = useDraft(`${scope}links`)
-  const drafted: ChatLink[] = linksDraft ? JSON.parse(linksDraft) : []
+  const links: ChatContext[] = linksDraft ? JSON.parse(linksDraft) : []
+  const contexts = useRef<string[]>([])
   const [expanded, setExpanded] = useState(false)
-  const projectItem = useQuery<{ title: string; description: string; folder: string | null; scratch: string | null }>(
-    'workstreams_items',
-    { id: project ?? 0 },
-  )?.[0]
-  const projectLinks = useQuery<ProjectLink>('workstreams_project_links', { project: project ?? 0 })
-  const links: ChatLink[] =
-    project && projectItem
-      ? [
-          {
-            ref: `workstreams:${project}`,
-            kind: 'project',
-            label: projectItem.title,
-            links: (projectLinks ?? [])
-              .filter(l => l.kind !== 'session')
-              .map(({ ref, kind, label, title }) => ({ ref, kind, label: label ?? title }))
-              .concat(
-                projectItem.scratch ? [{ ref: projectItem.scratch, kind: 'scratch', label: 'Scratch folder' }] : [],
-              ),
-          },
-        ]
-      : drafted
-  const prRefs = [...links.filter(l => l.kind === 'pr').map(l => l.ref), ...(prompt.match(PR_URL) ?? [])]
-  const prTodo = useQuery<{ id: number }>('workstreams.pr_todo', { refs: JSON.stringify(prRefs) })?.[0]?.id
-  const todoId = project || (todo === 'none' ? 0 : Number(todo) || prTodo || 0)
-  const todoRef = `workstreams:${todoId}`
-  const linked = useQuery<{ title: string }>('workstreams_items', {
-    id: links.some(l => l.ref === todoRef) ? 0 : todoId,
-  })?.[0]
   const latest = useQuery<Session>('sessions.recent', { limit: 1, hidden: 0, agent: 0 })?.[0]?.cwd
   const cwd = pinned ? pinned.trim() : latest ? short(latest) : ''
   const [runId, setRunId] = useState<string>()
@@ -743,15 +703,6 @@ function NewChat({ project }: { project?: number }) {
   const shortId = started?.state === 'success' ? started.summary?.match(/^started (\w+)/)?.[1] : undefined
   const session = useQuery<Session>('sessions_items', { short_id: shortId ?? '' })?.[0]
   const queued = !!runId && !started && !navigator.onLine
-  const seededKey = `${scope}seeded`
-  const seeded = useQuery<{ text: string }>('sessions_drafts', { key: project ? seededKey : '' })
-
-  useEffect(() => {
-    if (!project || !seeded || seeded[0]?.text || !projectItem) return
-    setPrompt(projectItem.description.trim())
-    if (projectItem.folder) setPinned(projectItem.folder)
-    mutate('sessions.draft_set', { key: seededKey, text: '1' }).catch(console.error)
-  }, [!seeded, seeded?.[0]?.text, !projectItem])
 
   useEffect(() => {
     if (started?.state !== 'failure') return
@@ -766,30 +717,22 @@ function NewChat({ project }: { project?: number }) {
     setPinned('')
     setLinks('')
     if (!session) return
-    if (project) mutate('sessions.draft_set', { key: seededKey, text: '' }).catch(console.error)
-    if (todoId) {
-      mutate('workstreams.link_add', {
-        item: todoId,
-        ref: `sessions:${session.id}`,
-        kind: 'session',
-        label: '',
-      }).catch(console.error)
-    }
-    setTodo('')
-    mutate('ui.open_chat', { client, session: session.id }).catch((e: Error) => setError(e.message))
+    if (contexts.current.length)
+      mutate('sessions.context_add', { session: session.id, refs: JSON.stringify(contexts.current) }).catch(
+        console.error,
+      )
+    openChat(client, session.id).catch((e: Error) => setError(e.message))
   }, [session?.id, queued])
 
   const cancelDictation = useCancelDictation()
   useActions({ dictate: dictateHotkey, ...(cancelDictation && { cancel_dictation: cancelDictation }) })
 
-  const defaultFolder = projectItem?.folder ?? ''
-  const dirty = !!(prompt || drafted.length || pinned !== defaultFolder || (!project && todoId))
+  const dirty = !!(prompt || links.length || pinned)
   const fields = {
     prompt: [prompt, setPrompt, ''],
     files: [files, setFiles, ''],
     links: [linksDraft, setLinks, ''],
-    todo: [todo, setTodo, ''],
-    cwd: [pinned, setPinned, defaultFolder],
+    cwd: [pinned, setPinned, ''],
   } as const
   const clear = () => {
     setStash(JSON.stringify(Object.fromEntries(Object.entries(fields).map(([key, [value]]) => [key, value]))))
@@ -804,8 +747,8 @@ function NewChat({ project }: { project?: number }) {
   const start = (prompt: string, files: Attachment[]) => {
     if (!prompt || runId) return
     setError('')
-    if (todoId) setTodo(String(todoId))
-    const full = links.length ? `## Links\n${links.map(linkLine).join('\n')}\n\n${prompt}` : prompt
+    contexts.current = links.flatMap(contextRefs)
+    const full = links.length ? `## Links\n${links.flatMap(contextLines).join('\n')}\n\n${prompt}` : prompt
     run('sessions.start', {
       ...withAttachments('prompt', full, files),
       cwd: cwd.trim() || '~/Documents',
@@ -827,7 +770,9 @@ function NewChat({ project }: { project?: number }) {
       }}
     >
       <div className="board-header">
-        <span style={{ flex: 1, fontWeight: 600 }}>{projectItem ? `New chat · ${projectItem.title}` : 'New chat'}</span>
+        <span style={{ flex: 1, fontWeight: 600 }}>
+          {scope && links[0] ? `New chat · ${links[0].label}` : 'New chat'}
+        </span>
         {dirty ? (
           <button
             type="button"
@@ -857,22 +802,12 @@ function NewChat({ project }: { project?: number }) {
       {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
       {queued && <div className="empty">Queued: the chat appears in the sidebar once it starts</div>}
       <div className="composer-footer">
-        {(linked || links.length > 0) && (
+        {links.length > 0 && (
           <div className="todo-chips" style={{ marginBottom: 6 }}>
-            {linked && (
-              <span className="badge" data-tone="accent" title="Sending links this chat to the to-do">
-                To-do: {clip(linked.title, 32)}
-                <button title="Don't link to the to-do" onClick={() => setTodo('none')}>
-                  ×
-                </button>
-              </span>
-            )}
             {links.map(l => {
               const children = l.links ?? []
-              const chip = (c: ChatLink, remove: () => void) => (
-                <span key={c.ref} className="badge" data-tone={LINK_TONES[c.kind]} title={c.ref}>
-                  {c.kind === 'project' && <Icon name="briefcase" />}
-                  {c.kind === 'scratch' && <Icon name="file-directory-fill" />}
+              const chip = (c: ChatContext, remove: () => void) => (
+                <span key={c.ref} className="badge" title={c.ref}>
                   {c === l && children.length > 0 ? (
                     <button
                       style={{ padding: 0, opacity: 1, font: 'inherit' }}
@@ -880,31 +815,18 @@ function NewChat({ project }: { project?: number }) {
                       aria-expanded={expanded}
                       onClick={() => setExpanded(!expanded)}
                     >
-                      {clip(c.label ?? c.kind, 32)} {expanded ? '▾' : `▸ ${children.length}`}
+                      {clip(c.label, 32)} {expanded ? '▾' : `▸ ${children.length}`}
                     </button>
-                  ) : /^(https?|slack):/i.test(c.ref) ? (
-                    <LinkAnchor
-                      link={{ ref: c.ref, kind: c.kind, title: c.label ?? c.kind }}
-                      onError={e => setError(e.message)}
-                      style={PLAIN}
-                    >
-                      {clip(c.label ?? c.kind, 32)}
-                    </LinkAnchor>
                   ) : (
-                    clip(c.label ?? c.kind, 32)
+                    <Ref ref={c.ref} label={c.label} context="menu" />
                   )}
-                  {!project && (
-                    <button title="Leave out of the message" onClick={remove}>
-                      ×
-                    </button>
-                  )}
+                  <button title="Leave out of the message" onClick={remove}>
+                    ×
+                  </button>
                 </span>
               )
               return [
-                chip(l, () => {
-                  setLinks(JSON.stringify(links.filter(o => o.ref !== l.ref)))
-                  if (l.ref === todoRef) setTodo('none')
-                }),
+                chip(l, () => setLinks(JSON.stringify(links.filter(o => o.ref !== l.ref)))),
                 ...(expanded
                   ? children.map(c =>
                       chip(c, () =>
@@ -1292,8 +1214,6 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     updated: '',
     hidden: 0,
   }
-  const chatLinks = useQuery<ChipLink & { label: string }>('workstreams_chat_links', { chat: `sessions:${id}` }) ?? []
-  const linkedPrs = chatLinks.filter(l => l.kind === 'pr')
   const [limit, setLimit] = useState(() => scrolls.get(id)?.limit ?? FIRST_PAGE)
   const [away, setAway] = useState(false)
   const limitRef = useRef(limit)
@@ -1530,20 +1450,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     timer = setTimeout(drawBatch, DRAW_PAUSE)
     return () => clearTimeout(timer)
   }, [items])
-  const chips = (
-    <>
-      {chatLinks
-        .filter(l => l.kind === 'project')
-        .map(l => (
-          <LinkChip key={l.ref} links={[l]} onError={fail}>
-            <Icon name="briefcase" /> {clip(l.title, 32)}
-          </LinkChip>
-        ))}
-      <LinkChip links={linkedPrs} tone={linkedPrs.length === 1 ? linkTone(linkedPrs[0]) : undefined} onError={fail}>
-        {linkedPrs.length === 1 ? linkedPrs[0].label : `${linkedPrs.length} PRs`}
-      </LinkChip>
-    </>
-  )
+  const chips = <ChatTiles session={id} />
   return (
     <div
       ref={card}
@@ -1688,7 +1595,9 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               key: tab,
               label: 'Terminal',
               icon: <TerminalIcon size={12} />,
-              content: <CardSlot component="Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />,
+              content: (
+                <CardSlot component="term/Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />
+              ),
             }
           const path = tab.slice('doc:'.length)
           const unsent = isUnsent(path)
@@ -1895,4 +1804,17 @@ function TranscriptSearch({
       </button>
     </div>
   )
+}
+
+type Tile = { id: string; component: string; props: string }
+
+/** The cards modules place on grid `chat`, shown in every chat's header with its `session`. */
+function ChatTiles({ session }: { session: string }) {
+  const tiles = useQuery<Tile>('ui.tiles', { grid: 'chat' })
+  return tiles?.map(t => <ChatTile key={t.id} tile={t} session={session} />)
+}
+
+function ChatTile({ tile, session }: { tile: Tile; session: string }) {
+  const props = useMemo(() => ({ ...JSON.parse(tile.props || '{}'), session }), [tile.props, session])
+  return <CardSlot component={tile.component} props={props} size="compact" id={`chat/${tile.id}`} />
 }

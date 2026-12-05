@@ -6,7 +6,16 @@
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "base/lib/*": ["./modules/base/cards/lib/*"],
+      "chat/lib/*": ["./modules/chat/cards/lib/*"],
+      "docs/lib/*": ["./modules/docs/cards/lib/*"],
+      "github/lib/*": ["./modules/github/cards/lib/*"],
+      "projects/lib/*": ["./modules/projects/cards/lib/*"],
+      "shell/lib/*": ["./modules/shell/cards/lib/*"],
+      "term/lib/*": ["./modules/term/cards/lib/*"]
+    }
   },
-  "include": ["cards"]
+  "include": ["switchboard.d.ts", "modules/*/cards"]
 }

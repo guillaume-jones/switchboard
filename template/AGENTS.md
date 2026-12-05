@@ -4,24 +4,31 @@ The Switchboard app loads this folder on every save. Run `swb check` before you 
 
 Commit your own changes on `main` once `swb check` passes, without asking: stage only the files you changed. Never push. Format with `npx oxfmt <files>`, never prettier.
 
-Read `sources/` and `cards/` before adding anything; extend what is there, and copy the shape of a similar existing file. `swb --help` lists the CLI; `cards/switchboard.d.ts` documents the card API.
+Read the modules before adding anything; extend what is there, and copy the shape of a similar existing file. `swb --help` lists the CLI; `switchboard.d.ts` documents the card API.
 
 ## Layout
 
 ```
-settings.json, keymap.json, rules/*.json
-cards/*.tsx              cards, one per file; Root.tsx is the entry point
-cards/lib/**             helpers imported by cards; lib/theme.ts holds shared styles
-sources/<name>/
-  source.json            optional: item_card, long_running, pty, timeouts, queue_expiry
-  schema.sql             private tables
-  views/*.sql            public, parameterless SELECTs
-  queries/*.sql          parameterised SELECTs
-  writes/*.sql           mutations of this source's tables
-  indexes/*.json         search indexes mirroring a view
-  commands/*             executable scripts
-  rules/*.json
-  files/                 anything else the commands need; not loaded
+settings.json            root is a qualified card name, e.g. "shell/Root"
+keymap.json              optional overrides, applied after the modules' bindings
+modules/<module>/
+  module.json            description, requires, ref_types, settings
+  .origin                where the module comes from (swb module); absent for a local-only module
+  sources/<name>/
+    source.json          optional: long_running, pty, timeouts, queue_expiry
+    schema.sql           private tables
+    views/*.sql          public, parameterless SELECTs
+    queries/*.sql        parameterised SELECTs
+    writes/*.sql         mutations of this source's tables
+    indexes/*.json       search indexes mirroring a view
+    commands/*           executable scripts
+    rules/*.json
+    files/               anything else the commands need; not loaded
+  cards/*.tsx            cards, one per file
+  cards/lib/**           helpers imported by cards
+  rules/*.json           rules that belong to no single source
+  keymap.json            the module's key bindings
+  styles.css             the module's styles; base holds the shared ones
 data/                    git-ignored: <source>.db, runs/<run_id>/{out,err,exit}, snapshots/, indexes/
 ```
 
@@ -29,10 +36,13 @@ Runtime output goes to `data/` or a database, never `files/`.
 
 | Form | Is | Usable from |
 | --- | --- | --- |
-| `prs.items` | table in `sources/prs/schema.sql` | SQL inside `sources/prs/` only |
+| `prs.items` | table in `modules/<module>/sources/prs/schema.sql` | SQL inside that source only |
 | `prs_items` | view `sources/prs/views/items.sql` | any SQL, `useQuery`, rules, `swb query` |
+| `github/PRs` | card `modules/github/cards/PRs.tsx` | `<CardSlot>`, tiles, `settings.json` |
 | `prs.search` / `prs.dismiss` / `prs.fix-ci` | query / writer / command | cards, rules, key bindings, `swb` |
 | `prs.find` | index `sources/prs/indexes/find.json` | `useQuery`, `swb search` |
+
+Source names are global: two modules cannot both have a `prs` source.
 
 ## SQL
 
@@ -47,7 +57,7 @@ Conventions: primary key on every table; provider JSON kept in `raw`; user state
 
 ```json
 { "id": "prs-poll", "when": { "schedule": "*/2 * * * *" }, "run": "prs.fetch", "into": "prs.upsert" }
-{ "id": "ci-attention", "when": { "view": "prs_ci_failed" }, "key": "{id}@{head_sha}", "into": "attention.raise", "args": { "ref": "prs:{id}", "reason": "CI failed", "level": 2 } }
+{ "id": "ci-attention", "when": { "view": "prs_ci_failed" }, "key": "{id}@{head_sha}", "into": "attention.raise", "args": { "ref": "pr:{url}", "reason": "CI failed", "level": 2 } }
 ```
 
 - `when.view` fires once per new rendered `key`, ever, and needs `key`. Other triggers: `schedule` (cron), `files` (glob, with optional `line_contains`), `system` (`sleep`, `wake`, `lock`, `unlock`, `online`, `offline`, `idle`, `active`).
@@ -63,19 +73,20 @@ Conventions: primary key on every table; provider JSON kept in `raw`; user state
 
 ## Indexes
 
-A full-text index over a view's rows, for `swb search`; see `sources/sessions/indexes/chats.json`. `key` must be unique per row. `version`, if set, must change whenever any indexed value does, or documents go stale. Field types: `text` (stemmed words), `path` (unstemmed words), `keyword` (exact, for filters), `date`.
+A full-text index over a view's rows, for `swb search`; see `modules/chat/sources/sessions/indexes/chats.json`. `key` must be unique per row. `version`, if set, must change whenever any indexed value does, or documents go stale. Field types: `text` (stemmed words), `path` (unstemmed words), `keyword` (exact, for filters), `date`.
 
 ## Cards
 
-- Imports: `react`, `switchboard` and relative paths into `cards/lib/` only. Cards never import each other; render one with `<CardSlot>`.
+- Imports: `react`, `switchboard`, `./lib/…` of the card's own module, and `<module>/lib/…` of a module it requires (add a `paths` entry for a new module to `tsconfig.json`). Cards never import each other; render one with `<CardSlot>`.
+- Outside its module a card is `<module>/<Card>` (tiles, `settings.json`, other modules' `CardSlot`s); inside it, `<Card>` is enough.
 - Never register listeners, timers or observers at a module's top level: every reload keeps the old instance alive. Use an effect that removes them.
 - Render agent or remote text with `renderMarkdown` from `lib/markdown`, never as raw HTML: card HTML can start commands.
 - Never mount a view over a growing table (`core_events`, `core_runs`, logs) unless the filter keeps it small; use a query with a limit.
 - Always `await confirm(...)`: in the Mac window it returns a promise, which is truthy whatever the answer.
 - Card state lives in source tables, per client where devices differ; small values use `useDraft` from `lib/sessions`. `localStorage` holds only disposable caches.
-- Add styles to `lib/theme.ts` rather than per card.
-- `cards/<Name>Header.tsx`, if it exists, shows in `<Name>`'s tile bar: keep it to a status line and a button or two.
-- Show a card on the main board with `swb write ui.tile_add grid=main id=<id> component=<Card> 'props="{}"'`.
+- Add styles to the module's `styles.css` rather than per card; shared ones go in `modules/base/styles.css`.
+- `<Name>Header.tsx` next to a card shows in `<Name>`'s tile bar: keep it to a status line and a button or two.
+- Show a card on the main board with `swb write ui.tile_add grid=main id=<id> component=<module>/<Card> 'props="{}"'`. A module adds its own default tiles to a grid with a rule into `ui.tiles_place` (see `workstreams-tiles`).
 
 ## Mobile
 
@@ -83,12 +94,34 @@ The same cards run on a phone. `:root[data-mobile]` targets it in CSS and `useMo
 
 ## Key bindings
 
-Card shortcuts are `action`s (from `useActions`) bound in `keymap.json`, never `keydown` handlers. A binding has exactly one of `command`, `write` or `action`. Its `context` is an expression over `card:<Name>`, `region:<name>` and exposed variables; in a text field, only bindings whose context names a region get plain keys. `keymap.context` (cmd-shift-k) shows which binding a key hits.
+Card shortcuts are `action`s (from `useActions`) bound in the module's `keymap.json`, never `keydown` handlers; there `card:<Name>` means the module's own card. A binding has exactly one of `command`, `write` or `action`. Its `context` is an expression over `card:<Name>`, `region:<name>` and exposed variables; in a text field, only bindings whose context names a region get plain keys. `keymap.context` (cmd-shift-k) shows which binding a key hits.
 
 ## Debugging
 
 `swb query core.timeline limit=50`, `core.events kind=error limit=20`, `core_runs id=<run_id>`. Tables: `sqlite3 -readonly data/<source>.db`; never write databases directly. Command output is in `data/runs/<run_id>/`.
 
+## Refs
+
+A ref is `<type>:<id>`: `session:<id>`, `project:<id>`, `todo:<id>`, `pr:<url>`, `url:<url>`, `rule:<id>`. A module declares the types it owns in `module.json` `ref_types`:
+
+```json
+{ "type": "pr", "renderer": "PRRef", "label": "PRs", "pattern": "^https://github\\.com/[^/]+/[^/]+/pull/\\d+", "view": "github_ref_details", "grouped": true, "sort": 40, "inherits": true }
+```
+
+- `<Ref ref context label>` renders it with the type's `renderer` (a card of the module, given `{ ref, context, label }`), else as text. Contexts: `chip`, `menu`, `row`.
+- `view` exposes `ref, title, status, tone` for the type's refs; `core_ref_details` is all of them, so hosts join it instead of another module's views. A `muted` tone marks a done or archived ref, which pickers skip.
+- `pattern` turns pasted text into the ref (its first group, else the match, is the id); pickers try types by `sort` and fall back to `url:`.
+- Hosts branch on `grouped` (several refs collapse into one labelled chip or section), `sort` and `inherits` (a chat linked to a to-do also shows the to-do's refs of that type), never on a type name. What only one type does belongs in that type's module, as a tile on an existing grid (`project:<id>`, or `chat` for every chat's header).
+- `core_ref_types` holds the types; `core.ref_type_set` changes one. A module's defaults only fill types not there yet.
+
+## Where things belong
+
+- Put a change in the module that owns what it changes: the module whose source, card or type it touches. A module names only its own sources, cards and libs, those of the modules in its `requires`, and `core`; `swb check` enforces this for SQL, rules, key bindings, imports and the names in cards. If two modules need each other, the shared part belongs lower down, or in `shell`, which ties the others together.
+- Keep modules generic: anything specific to one environment, team or person (URLs, ids, prompts, word lists) is a `settings` field of the module and a value set in the Settings card or with `swb write config.set key=<source>.<name> value=...`, never hardcoded.
+- Personal code goes in a local-only module (a folder in `modules/` without `.origin`), never in a shared module.
+- Commands call other sources with `$SWB run start <source.command>` and `$SWB write`, never by path into another source's folder. A command may use helper files of a module it requires through `$SWITCHBOARD_HOME/modules/<module>/sources/<source>/files/`.
+- Modules have no git remote of their own: use `swb module diff|pull|push`, never sync module files by hand, never put a .git inside modules/. After a pull with conflicts, resolve the markers and commit, or undo it with `git checkout -- modules/<name>`.
+
 ## This folder
 
-Prompts, word lists and other values the user edits by hand are rows of `config_entries` (source `config`), edited in the `Settings` card: add the key with its default to `sources/config/views/entries.sql` and a field to `cards/Settings.tsx` instead of hardcoding it or adding a file.
+Prompts, word lists and other values the user edits by hand are rows of `config_entries` (source `config`), edited in the `Settings` card: declare the field in the module's `module.json`, e.g. `{ "key": "sessions.title_prompt", "label": "Title writer", "section": "Chats", "kind": "multiline", "hint": "...", "default": "..." }` (`kind` is `text` or `multiline`), and read it with `swb query config_entries key=...` instead of hardcoding it or adding a file.

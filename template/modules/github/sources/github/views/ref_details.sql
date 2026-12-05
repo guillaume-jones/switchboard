@@ -1,0 +1,4 @@
+SELECT 'pr:' || url AS ref, title, status,
+  CASE status WHEN 'needs_action' THEN 'warn' WHEN 'ready' THEN 'good' WHEN 'awaiting_review' THEN 'accent' WHEN 'draft' THEN 'faint'
+    ELSE 'muted' END AS tone
+FROM github_prs

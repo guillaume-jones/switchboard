@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, type CSSProperties } from 'react'
 import { CardSlot, run, useConnection } from 'switchboard'
-import { animateDetails } from './lib/disclosure'
-import { ImagePeek } from './lib/sessions'
-import { THEME, useMobile } from './lib/theme'
+import { animateDetails } from 'base/lib/disclosure'
+import { ImagePeek } from 'chat/lib/sessions'
+import { useMobile } from 'base/lib/theme'
 
 /** Opaque, so iOS extends its colour into the status bar instead of blurring the content below it. */
 const TOP_EDGE: CSSProperties = {
@@ -36,7 +36,6 @@ export default function Root() {
   const boards = useMemo(() => ({ client: mobile ? 'mobile' : 'desktop' }), [mobile])
   return (
     <div style={{ display: 'flex', flexDirection: 'column', position: 'fixed', inset: 0 }}>
-      <style>{THEME}</style>
       <div style={TOP_EDGE} />
       {connection !== 'online' && <div className={`connection ${connection}`} />}
       <main style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>

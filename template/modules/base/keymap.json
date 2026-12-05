@@ -1,0 +1,27 @@
+[
+  {
+    "key": "cmd-shift-p",
+    "command": "palette.open"
+  },
+  {
+    "key": "cmd-shift-k",
+    "command": "keymap.context"
+  },
+  {
+    "key": "cmd-alt-r",
+    "command": "ui.restart"
+  },
+  {
+    "key": "alt-j",
+    "command": "card.focus_next"
+  },
+  {
+    "key": "alt-k",
+    "command": "card.focus_prev"
+  },
+  {
+    "key": "cmd-s",
+    "context": "card:Settings",
+    "action": "save"
+  }
+]

@@ -3,5 +3,5 @@
   "when": { "view": "sessions_pending" },
   "key": "{id}@{decision_at}",
   "into": "attention.raise",
-  "args": { "ref": "sessions:{id}", "title": "{folder}", "reason": "{reason}", "level": 2 }
+  "args": { "ref": "session:{id}", "title": "{folder}", "reason": "{reason}", "level": 2 }
 }

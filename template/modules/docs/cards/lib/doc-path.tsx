@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { pty, run } from 'switchboard'
-import { relativePath } from './markdown'
-import { useMobile } from './theme'
+import { relativePath } from 'base/lib/markdown'
+import { useMobile } from 'base/lib/theme'
 
 /** Keeps `docs_files` current for `path` with a `docs.watch` run, attached while mounted and reused across remounts through `localStorage`. */
 export function useDocWatch(path: string) {
@@ -46,7 +46,7 @@ export function DocPath({ path, cwd }: { path: string; cwd?: string | null }) {
         onClick={e => {
           e.preventDefault()
           const target = e.shiftKey ? path.slice(0, path.lastIndexOf('/')) || '/' : path
-          run('sessions.reveal', { path: target }).catch(console.error)
+          run('ui.reveal', { path: target }).catch(console.error)
         }}
       >
         {relativePath(path, cwd)}

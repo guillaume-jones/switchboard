@@ -1,4 +1,4 @@
-import { quote, sendQuote } from './markdown'
+import { quote, sendQuote } from 'base/lib/markdown'
 
 type Selected = { text: string; from: Element }
 

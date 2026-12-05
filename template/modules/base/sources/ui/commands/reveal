@@ -1,5 +1,5 @@
 #!/bin/zsh
-# sessions.reveal {path}: opens a local file or folder in its default app. Refuses apps and executables, since paths come from agent text.
+# ui.reveal {path}: opens a local file or folder in its default app. Refuses apps and executables, since paths come from agent text.
 path_=${SWB_ARG_PATH/#\~/$HOME}
 path_=${path_:A}
 [[ -e $path_ ]] || { print -u2 "no such path: $SWB_ARG_PATH"; exit 1 }

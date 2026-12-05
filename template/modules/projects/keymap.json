@@ -1,0 +1,47 @@
+[
+  {
+    "key": "f2",
+    "context": "card:ProjectFiles && selected",
+    "action": "rename"
+  },
+  {
+    "key": "cmd-backspace",
+    "context": "card:ProjectFiles && selected",
+    "action": "trash"
+  },
+  {
+    "key": "cmd-c",
+    "context": "card:ProjectFiles && selected",
+    "action": "copy"
+  },
+  {
+    "key": "cmd-x",
+    "context": "card:ProjectFiles && selected",
+    "action": "cut"
+  },
+  {
+    "key": "cmd-v",
+    "context": "card:ProjectFiles && selected",
+    "action": "paste"
+  },
+  {
+    "key": "cmd-alt-c",
+    "context": "card:ProjectFiles && selected",
+    "action": "copy_path"
+  },
+  {
+    "key": "cmd-shift-alt-c",
+    "context": "card:ProjectFiles && selected",
+    "action": "copy_relative_path"
+  },
+  {
+    "key": "cmd-shift-t",
+    "context": "card:Project",
+    "action": "reopen_tab"
+  },
+  {
+    "key": "cmd-w",
+    "context": "card:Project",
+    "action": "close_tab"
+  }
+]

@@ -1,0 +1,12 @@
+[
+  {
+    "key": "cmd-s",
+    "context": "region:doc",
+    "action": "save_file"
+  },
+  {
+    "key": "cmd-enter",
+    "context": "region:doc",
+    "action": "save_file"
+  }
+]

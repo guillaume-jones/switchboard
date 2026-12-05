@@ -1,51 +1,29 @@
 import { useEffect, useRef, useState } from 'react'
-import { CardSlot, mutate, run, useActions, useQuery, type CardProps } from 'switchboard'
-import { Actions } from './lib/actions'
-import { Doc } from './lib/doc'
-import { Icon } from './lib/icons'
-import { ImageView } from './lib/image'
-import { IMAGE, TXT } from './lib/markdown'
-import { useScrollMemory } from './lib/memory'
-import { Preview } from './lib/preview'
-import { FolderPicker, NEW_PROJECT_CHAT, useFolderMissing } from './lib/sessions'
-import { useMobile } from './lib/theme'
+import { CardSlot, mutate, useActions, useQuery, type CardProps } from 'switchboard'
+import { Actions } from 'base/lib/actions'
+import { Doc } from 'docs/lib/doc'
+import { Icon } from 'base/lib/icons'
+import { ImageView } from 'chat/lib/image'
+import { IMAGE, TXT } from 'base/lib/markdown'
+import { useScrollMemory } from 'base/lib/memory'
+import { Preview } from 'base/lib/preview'
+import { FolderPicker, useFolderMissing } from 'chat/lib/sessions'
+import { useMobile } from 'base/lib/theme'
+import { newProjectChat, type ProjectItem, type ProjectLink } from './lib/projects'
 
-type Item = {
-  id: number
-  title: string
-  description: string
-  done: number
-  folder: string | null
-  scratch: string | null
-}
-type ProjectLink = {
-  project: number
-  ref: string
-  kind: string
-  label: string | null
-  title: string
-  status: string | null
-  archived: number
-  item: number
-  item_title: string
-  own: number
-  created_at: number
-}
+type Item = ProjectItem & { done: number }
 
 /**
- * A project: an item in the `projects` list whose to-dos link to it (`workstreams:<id>`). A header of actions over
- * the project's own grid, `project:<id>`, seeded from `ui_defaults` while it has no tiles. Files its cards open (`open-doc`)
+ * A project: an item in the `projects` list whose to-dos link to it (`project:<id>`). A header of actions over
+ * the project's own grid, `project:<id>`, whose tiles modules place. Files its cards open (`open-doc`)
  * show in a preview beside the grid, its tabs kept in `sessions_previews` under `project:<id>`.
  */
 export default function Project({ project, layout }: CardProps<{ project: number; layout?: 'list' }>) {
   const items = useQuery<Item>('workstreams_items', { id: project })
   const item = items?.[0]
   const folderMissing = useFolderMissing(item?.folder ?? '')
-  const links = [...(useQuery<ProjectLink>('workstreams_project_links', { project }) ?? [])].sort(
-    (a, b) => a.created_at - b.created_at,
-  )
+  const links = useQuery<ProjectLink>('workstreams_project_links', { project }) ?? []
   const grid = `project:${project}`
-  const tiles = useQuery('ui.tiles', { grid })
   const client = useMobile() ? 'mobile' : 'desktop'
   const [error, setError] = useState('')
   const fail = (e: Error) => setError(e.message)
@@ -55,12 +33,6 @@ export default function Project({ project, layout }: CardProps<{ project: number
     if (next.trim() !== (item?.folder ?? ''))
       mutate('workstreams.update', { id: project, field: 'folder', value: next.trim() }).catch(fail)
   }
-  const seeded = useRef(false)
-  useEffect(() => {
-    if (tiles?.length !== 0 || seeded.current) return
-    seeded.current = true
-    mutate('ui.reset', { grid }).catch(fail)
-  }, [tiles])
   const previewQuery = useQuery<{ tab: string; opened_at: number; closed_at: number | null }>('sessions_previews', {
     session: grid,
   })
@@ -103,8 +75,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
 
   if (!item) return items ? <div className="empty">This project no longer exists</div> : null
 
-  const openPrs = links.filter(l => l.kind === 'pr' && !['merged', 'closed'].includes(l.status ?? ''))
-  const newChat = () => mutate('ui.open_chat', { client, session: NEW_PROJECT_CHAT + project }).catch(fail)
+  const newChat = () => newProjectChat(client, item, links).catch(fail)
 
   const remove = async () => {
     if (!(await window.confirm(`Delete the project “${item.title}”? Its to-dos stay, unlinked.`))) return
@@ -181,13 +152,6 @@ export default function Project({ project, layout }: CardProps<{ project: number
         </div>
         <Actions
           actions={[
-            client === 'desktop' &&
-              (openPrs.length > 0 || !!item.folder) && {
-                label: 'Open the folder and latest PRs in Zed (primary checkouts)',
-                text: 'Open in Zed',
-                icon: <Icon name="code-square" size={14} />,
-                onClick: () => run('workstreams.open-repos', { project }).catch(fail),
-              },
             (previewTabs.length > 0 || !!lastClosed) && {
               label: previewOpen ? 'Hide preview' : 'Show preview',
               text: previewOpen ? (client === 'mobile' ? 'Back to project' : 'Hide preview') : 'Open preview',
@@ -251,7 +215,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
           }}
         >
           <div className="preview-room">
-            <CardSlot component="Grid" props={{ grid, layout }} id={`${grid}/grid`} />
+            <CardSlot component="base/Grid" props={{ grid, layout }} id={`${grid}/grid`} />
           </div>
         </div>
       </Preview>

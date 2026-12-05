@@ -1,5 +1,5 @@
 {
-  "root": "Root",
+  "root": "shell/Root",
   "terminal": "Terminal",
   "hotkey": "cmd-shift-space",
   "badge": "attention_open",

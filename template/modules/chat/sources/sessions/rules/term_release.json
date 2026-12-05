@@ -1,6 +1,6 @@
 {
   "id": "term-release",
-  "when": { "view": "term_archived" },
+  "when": { "view": "sessions_archived_terminals" },
   "key": "{name}@{hidden_at}",
   "run": "term.release",
   "args": { "name": "{name}" }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { microphone, pty, run, useQuery } from 'switchboard'
-import { useMobile } from './theme'
-import { Icon } from './icons'
+import { useMobile } from 'base/lib/theme'
+import { Icon } from 'base/lib/icons'
 
 const RATE = 16000
 /** The level ring brightens from a quiet room to loud speech. */

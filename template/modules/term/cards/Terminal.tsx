@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { pty, run, useQuery, type CardProps } from 'switchboard'
-import { useMobile } from './lib/theme'
+import { useMobile } from 'base/lib/theme'
 import { Terminal as XTerm } from './lib/xterm'
 import { FitAddon } from './lib/xterm-fit'
 import { XTERM_CSS } from './lib/xterm-css'

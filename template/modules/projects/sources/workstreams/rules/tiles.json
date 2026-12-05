@@ -1,0 +1,7 @@
+{
+  "id": "workstreams-tiles",
+  "when": { "view": "workstreams_default_tiles" },
+  "key": "{grid}",
+  "into": "ui.tiles_place",
+  "args": { "grid": "{grid}", "tiles": "{tiles}" }
+}

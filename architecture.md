@@ -5,11 +5,11 @@ A personal Tauri + React app for directing attention across Slack, Jira, PRs, mo
 | Path             |                                                                                 |
 | ---------------- | ------------------------------------------------------------------------------- |
 | `core/`          | loader (incl. card compiler), engine, runner, snapshots, embedded `core` source |
-| `cli/`           | `swb`                                                                          |
-| `app/`           | shell (React + Vite) and the `switchboard` card module                            |
-| `app/src-tauri/` | Tauri wrapper; bundles `swb` as a sidecar                                      |
+| `cli/`           | `swb`                                                                           |
+| `app/`           | shell (React + Vite) and the `switchboard` card module                          |
+| `app/src-tauri/` | Tauri wrapper; bundles `swb` as a sidecar                                       |
 | `template/`      | default folder contents                                                         |
-| `.github/`       | manual release: bumps the version, builds the macOS DMG and Linux deb/rpm      |
+| `.github/`       | manual release: bumps the version, builds the macOS DMG and Linux deb/rpm       |
 
 ## Principles
 
@@ -19,30 +19,77 @@ A personal Tauri + React app for directing attention across Slack, Jira, PRs, mo
 - Rules are the only automatic trigger.
 - Tables only grow. Schema changes are hidden behind views.
 - The backend keeps no state outside `core` tables.
-- One loader both checks and enforces. Dependencies are derived from the files, never declared.
+- One loader both checks and enforces. Dependencies between sources are derived from the files; between modules they are declared, and a module names only itself, what it requires and `core`.
 
 ## Folder: `~/.switchboard` (git repo, `data/` ignored)
 
 ```
 settings.json            app-wide defaults and preferences
-keymap.json              key → command, writer or card action
-rules/*.json             rules that belong to no single source
-cards/*.tsx, cards/lib/  card components (Root.tsx is the entry point) and their helpers
-sources/<name>/
-  source.json            optional: item card, snapshot and timeout overrides
-  schema.sql             private tables (no file = no database)
-  views/*.sql            parameterless SELECTs: public, joinable, watchable
-  queries/*.sql          parameterised SELECTs: callable by name, not joinable
-  writes/*.sql           mutations of this source's tables
-  indexes/*.json         search indexes mirroring a view
-  commands/*             scripts that fetch or act
-  rules/*.json           rules that belong to this source
-  files/                 config and helpers for its commands; committed, not loaded
+keymap.json              optional: the user's own bindings, over the modules'
+modules/<module>/
+  module.json            description, requires, ref_types, settings
+  .origin                where the module was copied from, for swb module
+  keymap.json            key → command, writer or card action
+  styles.css             global styles
+  rules/*.json           rules that belong to no single source
+  cards/*.tsx            card components
+  cards/lib/             their helpers
+  sources/<name>/
+    source.json          optional: snapshot, timeout and queue overrides
+    schema.sql           private tables (no file = no database)
+    views/*.sql          parameterless SELECTs: public, joinable, watchable
+    queries/*.sql        parameterised SELECTs: callable by name, not joinable
+    writes/*.sql         mutations of this source's tables
+    indexes/*.json       search indexes mirroring a view
+    commands/*           scripts that fetch or act
+    rules/*.json         rules that belong to this source
+    files/               config and helpers for its commands; committed, not loaded
 data/                    <source>.db (WAL), runs/, snapshots/, trash/, spool/, indexes/, swb.sock, engine.lock
 AGENTS.md                what agents need to maintain the folder
+switchboard.d.ts         card API types, written by the app
 ```
 
-Every part of a source is optional; any other entry is a loader error. A source without a schema is a namespace for commands, queries or cross-source views.
+Every part of a module and of a source is optional; any other entry is a loader error. A source without a schema is a namespace for commands, queries or cross-source views.
+
+## Modules
+
+A module is the unit of sharing: a folder of sources, cards, rules and fragments that can be copied between folders and kept in sync with where it came from.
+
+```json
+{
+  "description": "Your GitHub pull requests, by status",
+  "core": ">=0.3.0",
+  "requires": { "base": "", "chat": "", "projects": "<sha>" },
+  "ref_types": [
+    {
+      "type": "pr",
+      "renderer": "PRRef",
+      "label": "PRs",
+      "pattern": "…",
+      "view": "github_ref_details",
+      "grouped": true,
+      "sort": 40,
+      "inherits": true
+    }
+  ],
+  "settings": [
+    { "key": "github.org", "label": "Organization", "section": "GitHub", "hint": "…", "kind": "text", "default": "" }
+  ]
+}
+```
+
+- **Names:** modules are `[a-z][a-z0-9-]*`, except `core`, `react`, `switchboard` and `lib`. Source names stay global: two modules defining the same source is an error. Cards are `<module>/<Card>` everywhere (`settings.json` `root`, tiles, `CardSlot`, keymap contexts and actions, ref renderers); inside a module, `<CardSlot component="Todo">` means its own card.
+- **Requires:** a map of module name to the commit it was last checked against (`""` for none). Modules load in dependency order and a cycle is an error. A missing module is a warning; in `swb check`, a module whose required commit is not an ancestor of the required module's `.origin` sha is a warning. A view, query, writer, command, index, card or lib named in a module's SQL, rules, fragments or (in `swb check`) card string literals must belong to the module itself, `core`, or a module it requires. `core` is the minimum app version, checked against the binary's.
+- **Imports:** `./lib/x` within a module's `cards/`, and `<module>/lib/x` for a required module's lib. Each module is its own `tsconfig` path.
+- **Fragments:** `keymap.json` contexts and actions are qualified with the module's name (`card:Todo` is `card:projects/Todo`); a key bound in the same context by two modules warns, and the top-level `keymap.json` is read last, so its bindings win. `styles.css` files are concatenated in load order into the config's `styles`, warning when two modules define the same top-level class. `settings` fields are listed in `core_settings` for the template's Settings card.
+- **`.origin`:** `{url, path, sha, ref}`, the repo, path and commit the module was copied from. `swb module add` copies a repo's folder in with its `.origin`. `swb module pull` three-way merges (`git merge-tree`, renames included) the upstream changes since `sha` into the module and the modules it requires from the same repo, and commits; on conflicts it leaves the files with markers, which `swb check` refuses, uncommitted. `swb module push` commits the module onto the upstream ref unless that moved since `sha`, or publishes it elsewhere with `--to`, pinning `requires` from other repos to their `.origin` shas. `swb module list` and `diff` show local and upstream changes. A module folder holding its own `.git` is an error.
+
+## Refs
+
+A ref is `<type>:<id>`, e.g. `pr:https://github.com/o/r/pull/1`, `session:<uuid>`, `rule:<id>`. A module owns the types in its `ref_types`: the engine seeds `core.ref_types` from them when a type is not there yet, so `core.ref_type_set` edits survive reloads.
+
+- `renderer` is the card `<Ref>` shows the ref with, `label` its plural name, `pattern` a regex turning pasted text into the ref (first group, else the match), `view` a view of `ref, title, status, tone` for its refs, `grouped` collapses several into one labelled chip, `sort` orders types, and `inherits` shows a linked item's refs of that type on what links it.
+- `core_ref_details` is the union of every type's `view`, so hosts join it instead of another module's views, and branch on the type's fields rather than its name.
 
 ## Inside a source
 
@@ -87,20 +134,20 @@ Only the source's writers write its tables, and everything else reads it through
 
 ## Sources
 
-| Form                                      | Meaning                     | Usable from                        |
-| ----------------------------------------- | --------------------------- | ---------------------------------- |
-| `prs.items`                               | private table, in SQL       | only files inside `sources/prs/`   |
-| `prs_items`                               | view, in SQL and `useQuery` | anywhere                           |
+| Form                                      | Meaning                     | Usable from                       |
+| ----------------------------------------- | --------------------------- | --------------------------------- |
+| `prs.items`                               | private table, in SQL       | only files inside `sources/prs/`  |
+| `prs_items`                               | view, in SQL and `useQuery` | anywhere                          |
 | `prs.search`, `prs.dismiss`, `prs.fix-ci` | query, writer, command      | cards, rules, key bindings, `swb` |
 
-Source names are `[a-z][a-z0-9]*` (no `_`, since views are `<source>_<file>`). A ref is `source:id`, e.g. `prs:4812`.
+Source names are `[a-z][a-z0-9]*` (no `_`, since views are `<source>_<file>`), unique across modules.
 
 - **Views** are one parameterless `SELECT`, registered as temp views on the engine's connections (so they exist only inside the app; `swb query` reads them from outside). They read their own source's tables and any views. Their columns are their contract. `now` is evaluated only when the view re-runs, which is after a dependent write or on a rule's schedule.
 - **Queries** are parameterised `SELECT`s for what a view plus equality filters cannot express. Not joinable, not watchable by rules.
 - **Writers** are one or more statements run in one savepoint, with named params, writing only their own source. Bulk input arrives as JSON in `:payload`; `:run_id` is bound to the calling run.
 - **Indexes** are full-text search indexes mirroring a view (below), searched by name like a query.
 - **Commands** are scripts that take IDs and look up the rest with `swb query`. They never open a database. A fetching command prints JSON and its rule's `into` writer stores it. They run with the folder as cwd, in their own process group, with the login-shell environment captured once at start, `RUN_ID`, `SWITCHBOARD_HOME`, `SOURCE_DIR`, `SWB` and `SWB_ARG_<NAME>` (args are also JSON on stdin), `swb`'s folder first on `PATH`, a timeout (setting, `source.json` or rule), and stdout and stderr in `data/runs/<run_id>/out` and `err`. Agent launches are ordinary commands: wait on `<agent> -p` and exit with its result, or detach, exit `open`, and finish later. A command listed in `source.json` `long_running` has no timeout, keeps its stdin open after the args line for `swb run input`, and does not count against `max_concurrency`: it runs until it exits or `swb run stop`, so it can hold a connection, such as an agent session, across many inputs. A command listed in `pty` runs the same way but on a pseudo-terminal, which cards attach to with `pty` (below).
-- **Portability:** a source is self-contained; copying its folder in and passing `swb check` installs it. Its files contain its own name, so it cannot be renamed without editing them. Rules start firing as soon as it loads.
+- **Portability:** a source travels with its module; copying the module in and passing `swb check` installs it. Its files contain its own name, so it cannot be renamed without editing them. Rules start firing as soon as it loads.
 
 ## Indexes
 
@@ -177,9 +224,11 @@ Embedded in the binary, written only by the engine, and the only source whose sc
 - **`firings`:** rule, key (unique together), run, time, blocked reason, commit. Kept long-term except trigger occurrence keys (`slot:`, `file:`, `system:`), trimmed after 7 days. A rule without a view can set `log: false` to record neither firings (other than blocked ones) nor write events; a view rule cannot, since its firings are what remember the keys it fired.
 - **`rules`:** enabled, disabled reason, last evaluated.
 - **`events`:** writes that changed rows (with trigger and run), errors of every kind (`loader`, `sql`, `card_runtime`, `spool`, `runner`, …), and reads slower than 100 ms (once per active read until it runs fast again). The engine's own bookkeeping writes produce no events.
-- **Views:** `core_runs`, `core_firings`, `core_rules`, `core_items` (rules as `core:<rule>` refs) and `core_events` expose every row and never filter; consumers filter on top. Indexes cover the common filters (`kind`, `run_id`, `name`, `state`, `rule`, blocked firings). Mounting a view over a growing table re-sends the whole result after every write unless its filter keeps the result small; for recent history, cards use a query with a limit.
+- **`ref_types`:** the ref types, seeded from modules' `ref_types` and changed with `core.ref_type_set`.
+- **Views:** `core_runs`, `core_firings`, `core_rules`, `core_items` (rules as `rule:<rule>` refs), `core_events` and `core_ref_types` expose every row and never filter; consumers filter on top. Indexes cover the common filters (`kind`, `run_id`, `name`, `state`, `rule`, blocked firings). Mounting a view over a growing table re-sends the whole result after every write unless its filter keeps the result small; for recent history, cards use a query with a limit.
 - **Queries** `core.timeline {limit}` (runs, firings and events, newest first) `core.events {kind, limit}` (newest events of a kind) and `core.runs {limit}` (newest runs).
-- **Writers** `core.rule_enable` and `core.run_finish`; **commands** `core.snapshot`, `core.restore`, `core.notify`.
+- **Composed views** built by the loader from the modules: `core_ref_details` (the union of every ref type's `view`) and `core_settings` (every module's `settings` fields, with their module, label, section, hint, kind, default and position).
+- **Writers** `core.rule_enable`, `core.run_finish` and `core.ref_type_set`; **commands** `core.snapshot`, `core.restore`, `core.notify`.
 
 `attention` and the Health card are template sources and cards over these views and queries.
 
@@ -189,8 +238,8 @@ One function takes the folder and returns a loaded configuration or diagnostics.
 
 - Each `schema.sql` runs in an in-memory scratch database under the authorizer; the real DB is opened read-only for the additive diff, and the plan is applied only after the whole folder passes.
 - Every SQL file is prepared on a connection with the scratch DBs attached. A second pass replaces each view with an empty table of the same columns, so each reported table access belongs to the statement itself. This pass detects reads of other sources' tables, writes outside the source and reads of deprecated columns.
-- It also checks: read-only views and queries, no parameters in views, no `SELECT *`, no `ATTACH`/`PRAGMA`/DDL/transactions/introspection table functions; rule references and that template variables are view columns; key binding targets; `source.json` and `settings.json` fields.
-- Cards and `cards/lib/` are compiled in-process with oxc (TypeScript, JSX) into whitespace-minified modules held in memory, with imports restricted to `react`, `react/jsx-runtime`, `switchboard` and `cards/lib/`. A `.ts` or `.tsx` module using a value it never declares fails `swb check`, unless the name is an ES2023 or DOM global (`core/src/loader/globals.txt`, from `make globals`), minus window properties easily mistaken for a missing prop or variable (`name`, `open`, `innerHeight`…), which need `window.`; on reload it only warns and the module still ships. Each card is the hashes of the modules it imports, directly or not, and each module's code is held once by its hash. On reload, a module is recompiled only when its text, or what its imports resolve to, changed since the previous load.
+- It also checks: `module.json` fields, requires (cycles, missing modules, outdated commits), that each module names only what it may (above), duplicate sources, settings keys and ref types, conflict markers, read-only views and queries, no parameters in views, no `SELECT *`, no `ATTACH`/`PRAGMA`/DDL/transactions/introspection table functions; rule references and that template variables are view columns; key binding targets; `source.json` and `settings.json` fields.
+- Cards and `cards/lib/` are compiled in-process with oxc (TypeScript, JSX) into whitespace-minified modules held in memory, with imports restricted to `react`, `react/jsx-runtime`, `switchboard`, the module's own `cards/lib/` and required modules' `<module>/lib/`. A `.ts` or `.tsx` module using a value it never declares fails `swb check`, unless the name is an ES2023 or DOM global (`core/src/loader/globals.txt`, from `make globals`), minus window properties easily mistaken for a missing prop or variable (`name`, `open`, `innerHeight`…), which need `window.`; on reload it only warns and the module still ships. Each card is the hashes of the modules it imports, directly or not, and each module's code is held once by its hash. On reload, a module is recompiled only when its text, or what its imports resolve to, changed since the previous load.
 - Warnings: unused views and queries, a missing root card, `now` views watched without a schedule.
 
 ## `swb` CLI
@@ -205,7 +254,8 @@ Talks to the app over `data/swb.sock`.
 - `swb run input <run_id> [text]`: one line, or stdin, to a long-running run.
 - `swb run stop <run_id>`
 - `swb check`
-- `swb init [<git url> [--copy | -c]] [--force | -f]`: replaces the folder with a clone of the URL that keeps it as `origin` (to pull the template's updates; it ignores `data/` and `cards/switchboard.d.ts` through `.git/info/exclude`), a new repository with the URL's files given `--copy`, or the built-in template without a URL, which is also how the app creates a missing folder. The new folder is built next to the old one and swapped in once complete. Without `--force`, only a missing folder or one still at its first commit with no changes; never while the app holds `data/engine.lock`.
+- `swb module list|add|diff|pull|push`: modules and their upstreams (above).
+- `swb init [<git url> [--copy | -c]] [--force | -f]`: replaces the folder with a clone of the URL that keeps it as `origin` (to pull the template's updates; it ignores `data/` and `switchboard.d.ts` through `.git/info/exclude`), a new repository with the URL's files given `--copy`, or the built-in template without a URL, which is also how the app creates a missing folder. The built-in template's modules get an `.origin` pointing at `template/modules/<name>` in Switchboard's repo, at the commit the binary was built from. The new folder is built next to the old one and swapped in once complete. Without `--force`, only a missing folder or one still at its first commit with no changes; never while the app holds `data/engine.lock`.
 
 ## Front end
 
@@ -213,10 +263,11 @@ The shell renders one root card. All layout is cards rendering cards.
 
 - **Shell owns:** `<CardSlot>`, the palette (cmd-shift-p: shell commands, commands and writers), keymap and context stack, focus, and an error boundary whose root instance offers "revert last commit".
 - **`<CardSlot component props size id>`** is the only way cards compose. Each slot has its own error boundary and context frame. Nesting is capped at `depth_cap`.
-- **`<Item ref>`** renders a ref with its source's `item_card`, or as text.
-- **Card API** (`switchboard` module, provided at runtime like React): `useQuery` on a view (with equality filters), a query or an index, `mutate`, `run`, `useExpose`, `useActions`, `Region`, `useCards` (card names from the config), `useConnection` (`online`, `reconnecting` or `offline` with the last contact's time; always `online` on the desktop). Identical subscriptions are shared. The app writes `cards/switchboard.d.ts` on start.
-- Cards are fetched over IPC as compiled module bundles and evaluated in the webview (with `//# sourceURL=cards/<module>` for stack traces); each card gets its own instance of the helpers it imports. The config is published once the root card has loaded; the other cards then load in the background.
-- **State:** navigation and layout are data in the view-less `ui` source; other per-slot state is in local storage keyed by the slot id.
+- **`<Ref ref context label size>`** renders a ref with its type's `renderer` card, given `{ref, context, label}`, or as text.
+- **Styles:** the modules' `styles.css`, concatenated, in one `<style>` element.
+- **Card API** (`switchboard` module, provided at runtime like React): `useQuery` on a view (with equality filters), a query or an index, `mutate`, `run`, `useExpose`, `useActions`, `Region`, `useCards` (qualified card names from the config), `useConnection` (`online`, `reconnecting` or `offline` with the last contact's time; always `online` on the desktop). Identical subscriptions are shared. The app writes `switchboard.d.ts` on start.
+- Cards are fetched over IPC as compiled module bundles and evaluated in the webview (with `//# sourceURL=modules/<module>/cards/<file>` for stack traces); each card gets its own instance of the helpers it imports. The config is published once the root card has loaded; the other cards then load in the background.
+- **State:** navigation and layout are data in the template's `ui` source; other per-slot state is in local storage keyed by the slot id.
 - **Undo:** `git revert` for the folder, `core.restore` for data.
 
 ## Other devices
@@ -233,25 +284,38 @@ With `remote` set when the app starts, the wrapper runs `tailscale up` if Tailsc
 
 ## Keymap
 
-- The context stack is the chain of focused card frames, e.g. `card:Root > card:Boards > card:Grid > card:PRList`. A `Region` of a card joins the stack as `region:<name>` while focus is inside it. `size` and `focused` (the innermost card) are reserved variables; others come from `useExpose`, and actions from `useActions` or a region's `actions`.
+- The context stack is the chain of focused card frames, e.g. `card:shell/Root > card:shell/Boards > card:base/Grid > card:github/PRs`. Each module's `keymap.json` is qualified with its name (above). A `Region` of a card joins the stack as `region:<name>` while focus is inside it. `size` and `focused` (the innermost card) are reserved variables; others come from `useExpose`, and actions from `useActions` or a region's `actions`.
 - Bindings target a command, a writer or a card action (resolved like a variable, from the matched frame outwards), with predicates `&&`, `||`, `!`, `>` and parentheses. The innermost match wins, `null` unbinds, a missing variable disables the binding (greyed in the palette), and variables are read at keypress.
 - In a text field, keys without cmd, ctrl or alt reach only bindings whose context names a region, so typing never fires a binding by accident.
 - `keymap.context` shows the active stack and which binding a key hits.
 
 ## Default template
 
-When the folder is missing, the app creates it as `swb init` does without a URL: `template/` with a `.gitignore` for `data/`, `git init`, the pre-commit hook, `core.hooksPath` set to `.githooks` (whose `pre-commit` formats staged files with oxfmt when `npx` is available, then runs the app's hook) and a first commit, built next to the folder and moved in once complete. Remote access is off. The template's sources and cards are ordinary files and can be replaced.
+When the folder is missing, the app creates it as `swb init` does without a URL: `template/` with a `.gitignore` for `data/`, `git init`, the pre-commit hook, `core.hooksPath` set to `.githooks` (whose `pre-commit` formats staged files with oxfmt when `npx` is available, then runs the app's hook) and a first commit, built next to the folder and moved in once complete. Remote access is off. The template is a set of modules: ordinary files that can be edited or replaced, and pulled from upstream with `swb module pull`.
 
-- **`sessions`:** every Claude Code session whose settings include `files/claude-hooks.json` reports to `sessions.items` through `files/hook`, except those Switchboard holds, whose `sessions.serve` reports the same events from Claude's output, and only those that change their status: status (`working`, `needs_permission`, `needs_input`, `ready`, `errored`, `ended`), the host app (`__CFBundleIdentifier`, else `TERM_PROGRAM`), the entrypoint, and the last prompt and assistant message. `sessions.agents` mirrors `claude agents --json --all` (background sessions and interactive ones still open), refreshed by `sessions.sync` every minute, which only settles liveness, kinds and names: `sessions_items` merges both, preferring the hooks' status while a session is live. No hook fires on an interrupt, so the `sessions-interrupted` rule watches transcripts (`when.files` with `line_contains`) for Claude's interrupt marker and sets the session back to `ready`. The `PermissionRequest` hook (`files/decide`) records the pending decision and waits on the FIFO `data/decisions/<session>`, into which `sessions.answer` (rule `sessions-answer` on `sessions_answered`) writes the answer given with `sessions.decide`; an answer given in the session's own UI first wins, and the hook, checking every 5 s, then exits without one. A held session asks `sessions.serve` instead (`--permission-prompt-tool stdio`), which records the decision the same way and holds that FIFO itself, so it is answered the same way. Pending decisions raise attention items (`sessions-pending`, level 2, titled by folder) that `sessions-resolved` clears once answered. Switchboard holds its own sessions with `sessions.serve`, a long-running command (`source.json` `long_running`) running `claude -p` with stream-json input and output: each `swb run input` line is a message, or an interrupt, so sending to a held session takes a write to a FIFO instead of starting Claude, a message sent while Claude works is folded into that turn, and stopping a turn keeps the process. It exits after 15 minutes idle, and a session is resumed the same way on its next message. `sessions_served` lists the held sessions from `core_runs`; `sessions_items` shows them as `background` sessions with host `switchboard`. `sessions.start {prompt, cwd?, model?, attachments?, disallowed?}` starts one (`opus` unless `model` says otherwise) and succeeds once Claude reports its id. `sessions.send {session, text, attachments?, interject?}` writes to a held session, pokes a session another app runs, and otherwise resumes the session under `sessions.serve`, after stopping its `claude --bg` process if it still has one. `sessions.poke {session, text, attachments?, interject?}` writes the message to the session's messaging socket directly (Claude shows it as coming from another session, on the user's behalf). `sessions.stop {session}` interrupts a held session's turn, or `claude stop`s a background one. Attachments are staged with `sessions.attach`, saved by `files/attach` under `data/attachments/`, deleted after 30 days by `sessions.prune-attachments`. `sessions.reveal` opens a local file or folder in its default app, refusing apps and executables, and `sessions.preview` stages a local image for cards. `sessions.open {session}` stops holding a held session and resumes it in a new terminal, attaches background sessions in one, shows Zed sessions in Zed's agent panel (Zed cannot open a given thread), and otherwise resumes them with `sessions.launch {prompt?, cwd?, session?, attach?}` in the terminal from settings. `sessions.transcript {session}` loads a transcript on demand into `sessions.messages` (one row per user or assistant message, tool calls and results cut to 600 characters, images shown as `[image]`, thinking dropped); the `sessions-transcripts` rule (`line_contains` on every transcript line, `log: false`) then adds lines appended to transcripts opened once (`sessions_transcripts`). Subagents' transcripts and metadata are tracked the same way (`sessions-subagent-lines`, `sessions-subagent-meta`). A watched session (`sessions.watch`; chats started from Switchboard are from the start) raises `core.notify` after every turn (`sessions-finished`), and `sessions.expire` drops decisions nothing waits for any more. Cards read the latest messages through the `sessions.transcript {session, limit}` query. Every chat is also searchable through the `sessions.chats` index over `sessions_search_chats`: `search_add` keeps each prompt and reply's text (`search_texts`) and the files Write and Edit calls touched (`search_files`) from every transcript line, `sessions.search-bash` adds the files Bash calls wrote, moved, deleted or formatted once a minute while any are pending, and `sessions.search-backfill` feeds existing transcripts through the same writer.
+| Module     | Requires                   | Sources                       | Cards                                                                                   | Ref types         |
+| ---------- | -------------------------- | ----------------------------- | --------------------------------------------------------------------------------------- | ----------------- |
+| `base`     |                            | `ui`, `config`, `attention`   | `Grid`, `Settings`, `UrlRef`; shared libs and styles                                    | `url`             |
+| `term`     | base                       | `term`                        | `Terminal`                                                                              |                   |
+| `docs`     | base                       | `docs`                        | doc and Mermaid libs                                                                    |                   |
+| `chat`     | base, docs, term           | `sessions`, `claude`, `voice` | `Transcript`, `SessionRef`                                                              | `session`         |
+| `projects` | base, chat, docs           | `workstreams`                 | `Todo`, `Project`, `ProjectLinks`, `ProjectFiles`, `ProjectDoc`, `ItemRef`, `ChatLinks` | `project`, `todo` |
+| `github`   | base, chat, projects       | `github`                      | `PRs`, `PRRef`                                                                          | `pr`              |
+| `shell`    | base, chat, projects, term | `shell`                       | `Root`, `Boards`, `Health`                                                              |                   |
+
+`base` names no other module, so the generic pieces stay generic: a module adds to them through data, like ref types, settings fields and default tiles, rather than `base` knowing about it. `shell` is the one place that ties modules together.
+
+- **`sessions`:** every Claude Code session whose settings include `modules/chat/sources/sessions/files/claude-hooks.json` reports to `sessions.items` through `files/hook`, except those Switchboard holds, whose `sessions.serve` reports the same events from Claude's output, and only those that change their status: status (`working`, `needs_permission`, `needs_input`, `ready`, `errored`, `ended`), the host app (`__CFBundleIdentifier`, else `TERM_PROGRAM`), the entrypoint, and the last prompt and assistant message. `sessions.agents` mirrors `claude agents --json --all` (background sessions and interactive ones still open), refreshed by `sessions.sync` every minute, which only settles liveness, kinds and names: `sessions_items` merges both, preferring the hooks' status while a session is live. No hook fires on an interrupt, so the `sessions-interrupted` rule watches transcripts (`when.files` with `line_contains`) for Claude's interrupt marker and sets the session back to `ready`. The `PermissionRequest` hook (`files/decide`) records the pending decision and waits on the FIFO `data/decisions/<session>`, into which `sessions.answer` (rule `sessions-answer` on `sessions_answered`) writes the answer given with `sessions.decide`; an answer given in the session's own UI first wins, and the hook, checking every 5 s, then exits without one. A held session asks `sessions.serve` instead (`--permission-prompt-tool stdio`), which records the decision the same way and holds that FIFO itself, so it is answered the same way. Pending decisions raise attention items (`sessions-pending`, level 2, titled by folder) that `sessions-resolved` clears once answered. Switchboard holds its own sessions with `sessions.serve`, a long-running command (`source.json` `long_running`) running `claude -p` with stream-json input and output: each `swb run input` line is a message, or an interrupt, so sending to a held session takes a write to a FIFO instead of starting Claude, a message sent while Claude works is folded into that turn, and stopping a turn keeps the process. It exits after 15 minutes idle, and a session is resumed the same way on its next message. `sessions_served` lists the held sessions from `core_runs`; `sessions_items` shows them as `background` sessions with host `switchboard`. `sessions.start {prompt, cwd?, model?, attachments?, disallowed?}` starts one (`opus` unless `model` says otherwise) and succeeds once Claude reports its id. `sessions.send {session, text, attachments?, interject?}` writes to a held session, pokes a session another app runs, and otherwise resumes the session under `sessions.serve`, after stopping its `claude --bg` process if it still has one. `sessions.poke {session, text, attachments?, interject?}` writes the message to the session's messaging socket directly (Claude shows it as coming from another session, on the user's behalf). `sessions.stop {session}` interrupts a held session's turn, or `claude stop`s a background one. Attachments are staged with `sessions.attach`, saved by `files/attach` under `data/attachments/`, deleted after 30 days by `sessions.prune-attachments`. `sessions.preview` stages a local image for cards. `sessions.open {session}` stops holding a held session and resumes it in a new terminal, attaches background sessions in one, shows Zed sessions in Zed's agent panel (Zed cannot open a given thread), and otherwise resumes them with `sessions.launch {prompt?, cwd?, session?, attach?}` in the terminal from settings. `sessions.transcript {session}` loads a transcript on demand into `sessions.messages` (one row per user or assistant message, tool calls and results cut to 600 characters, images shown as `[image]`, thinking dropped); the `sessions-transcripts` rule (`line_contains` on every transcript line, `log: false`) then adds lines appended to transcripts opened once (`sessions_transcripts`). Subagents' transcripts and metadata are tracked the same way (`sessions-subagent-lines`, `sessions-subagent-meta`). A watched session (`sessions.watch`; chats started from Switchboard are from the start) raises `core.notify` after every turn (`sessions-finished`), and `sessions.expire` drops decisions nothing waits for any more. Cards read the latest messages through the `sessions.transcript {session, limit}` query. Every chat is also searchable through the `sessions.chats` index over `sessions_search_chats`: `search_add` keeps each prompt and reply's text (`search_texts`) and the files Write and Edit calls touched (`search_files`) from every transcript line, `sessions.search-bash` adds the files Bash calls wrote, moved, deleted or formatted once a minute while any are pending, and `sessions.search-backfill` feeds existing transcripts through the same writer.
 - **`attention`:** items with one open per ref and an optional title; `raise`, `clear`, `snooze`, `wake`. Rules wake due snoozes every minute, `core.notify` for items of level ≥ 2 when raised and each time they wake from a snooze (up to 60 per hour), and raise blocked firings.
-- **`ui`:** boards, grid tiles, the current board per client (`desktop`, `mobile`) and its back/forward history (`ui.back`, `ui.forward`, over `ui_nav`). Each client has one chat board, `chat-<client>`, that `ui.open_chat` points at a session or a new chat; `ui.open_project` and `ui.open_terminal` open a project's or a terminal's board. `ui_defaults` is `Todo` and `PRs` tiles on `main`, and `Todo`, `ProjectLinks`, `PRs` and `ProjectNotes` tiles on each project's grid; `ui-seed` places those of `main` once, on first start. `ui.open` opens links for the desktop webview; `ui.restart` reopens the app.
-- **`workstreams`:** to-dos in lists (`default`, shown as Now, `later` and `blocked`, both of which `workstreams-due-later` moves back to Now once due, and `projects`, whose items are projects with an optional `folder` new chats start in and an optional `notes_file`), and links tying an item to chats (`sessions:<id>`), projects (`workstreams:<id>`), PRs or other URLs. `workstreams.linkables` lists what can be linked. `workstreams.open-repos` switches each repo's primary checkout to the project's latest open PR, and the project's folder to its default branch, and opens them in Zed.
-- **`github`:** your PRs, fetched with `gh` by `github.scan` every 5 minutes. `github_prs` gives each a status: `needs_action` (failing CI, conflicts, changes requested or new comments), `ready` (otherwise approved, auto-merging or queued), `awaiting_review`, `draft`, `merged` or `closed`. A PR's checkout is found among the folders of chats and projects. `files/fix_failing.json` is an example rule, off until copied to `rules/`.
+- **`ui`:** boards, grid tiles, the current board per client (`desktop`, `mobile`) and its back/forward history (`ui.back`, `ui.forward`). `ui.show {client, id, title, component, props}` opens a board, creating it if needed. Modules place their default tiles by rule into `ui.tiles_place {grid, tiles}`, which records them in `ui_defaults` and adds each to the grid once; `ui.reset` restores them. Message drafts are `ui.drafts`, per client. `ui.open` opens links for the desktop webview, `ui.reveal` opens a local file or folder in its default app, refusing apps and executables, and `ui.restart` reopens the app.
+- **`config`:** values the user edits in the Settings card, over `core_settings`, set with `config.set`.
+- **`workstreams`:** to-dos in lists (`default`, shown as Now, `later` and `blocked`, both of which `workstreams-due-later` moves back to Now once due, and `projects`, whose items are projects with an optional `folder` new chats start in and an optional `notes_file`), and links tying an item to any ref: chats, projects, PRs or URLs. Its default tiles place `Todo` on `main`, `ChatLinks` in every chat's header (grid `chat`), and `Todo`, `ProjectFiles` and `ProjectLinks` on each project's grid (`project:<id>`), and `workstreams-chat-contexts` links a chat started from a project or to-do to it.
+- **`github`:** your PRs, fetched with `gh` by `github.scan` every 5 minutes. `github_prs` gives each a status: `needs_action` (failing CI, conflicts, changes requested or new comments), `ready` (otherwise approved, auto-merging or queued), `awaiting_review`, `draft`, `merged` or `closed`. A PR's checkout is found among the folders of chats and projects. `github.open-repos` switches each repo's primary checkout to the project's latest open PR, and the project's folder to its default branch, and opens them in Zed. Its default tiles add `PRs` to `main` and to each project's grid. `files/fix_failing.json` is an example rule, off until copied to `rules/`.
 - **`docs`:** Markdown, HTML and .txt files for previews: `docs.watch`, a `pty` command, restages one while a card shows it, and `docs.save` saves edits to .txt files.
 - **`claude`:** weekly usage, read from `claude -p /usage` every hour.
 - **`voice`:** local dictation on Macs with Apple silicon: `voice.listen` transcribes, sandboxed without network, with what `voice.install` downloads once the user accepts.
 - **`term`:** tmux sessions (`term.open`, `term.close`, synced by `term.list` every minute and by tmux hooks), shown by attaching to them with `term.attach`, a `pty` command. `term.release` ends a chat's idle terminal when the chat is archived.
-- **Cards:** `Root` (injects the shared styles from `cards/lib/theme.ts`, shows a connection bar while not online, and on a phone-sized touch screen sets `data-mobile` on `<html>` and shows boards for the `mobile` client), `Boards` (the shell: a sidebar of dashboards, projects, chats (recent, then archived) and terminals, filtered by a search box, each section with a new-item button, and `Health` at its foot, next to the current board; on `mobile` a drawer opened by a swipe from the left edge, and boards get `layout: "list"`), `Grid` (24-column grid of tiles: drag, resize from the corner grip, add from a filtered card picker (`useCards`), a `<Name>Header` card in a tile's bar when one exists, and a Restore default cards button while the grid lacks any card from `ui_defaults`, which calls `ui.reset`; with `layout: "list"`, its tiles stacked in reading order, with add and remove but no moving), `Health` (weekly usage, and open attention items, disabled rules, runs in an unknown state and recent errors in a modal; Clear all hides errors up to the newest one through `attention.clear_errors`), `Transcript` (a session's messages as markdown with tool calls paired with their results, its pending decision, and a message box with attachments, slash-command completion, dictation, model choice and queued follow-ups, beside preview tabs of files and the chat's terminal, which replace it on phones; without a session, a new chat that starts one with `sessions.start`), `Todo` (to-dos in Now, Later and Blocked sections, dragged to reorder or move between them, with due dates, notes, links and a new chat per to-do), `PRs` (your open PRs by status, and those recently merged), `Project` (a project's header and its own grid, `project:<id>`), `ProjectLinks`, `ProjectNotes` (the project's notes file, else its description, as markdown), `Terminal` (a tmux session through xterm.js, vendored as `cards/lib/xterm.js`, on a `term.attach` run it reuses across remounts). Markdown uses `marked`, vendored as `cards/lib/marked.js`, behind `cards/lib/markdown.ts`, which shows raw HTML as text, local images as chips and keeps only http(s) and mailto links, since card HTML runs in the webview that can start commands. HTML previews run in an iframe sandboxed to an opaque origin: their scripts can use the network but not reach the app. Icons are GitHub's octicons, vendored as `cards/lib/octicons.js`. `badge` is `attention_open`. No seed data.
+- **Cards:** `shell/Root` (shows a connection bar while not online, and on a phone-sized touch screen sets `data-mobile` on `<html>` and shows boards for the `mobile` client), `shell/Boards` (a sidebar of dashboards, projects, chats (recent, then archived) and terminals, filtered by a search box, each section with a new-item button, and `Health` at its foot, next to the current board; on `mobile` a drawer opened by a swipe from the left edge, and boards get `layout: "list"`), `base/Grid` (24-column grid of tiles: drag, resize from the corner grip, add from a filtered card picker (`useCards`), a `<Name>Header` card in a tile's bar when one exists, and a Restore default cards button while the grid lacks any card from `ui_defaults`, which calls `ui.reset`; with `layout: "list"`, its tiles stacked in reading order, with add and remove but no moving), `shell/Health` (weekly usage, and open attention items, disabled rules, runs in an unknown state and recent errors in a modal; Clear all hides errors up to the newest one through `attention.clear_errors`), `chat/Transcript` (a session's messages as markdown with tool calls paired with their results, its pending decision, the tiles of grid `chat` in its header, and a message box with attachments, slash-command completion, dictation, model choice and queued follow-ups, beside preview tabs of files and the chat's terminal, which replace it on phones; without a session, a new chat that starts one with `sessions.start` and records the refs it was started from with `sessions.context_add`), `projects/Todo` (to-dos in Now, Later and Blocked sections, dragged to reorder or move between them, with due dates, notes, links and a new chat per to-do), `github/PRs` (your open PRs by status, and those recently merged), `projects/Project` (a project's header and its own grid, `project:<id>`), `projects/ProjectLinks` (the project's links by type), `projects/ProjectFiles` (the project's scratch folder) and `projects/ProjectDoc` (one of its documents, pinned to the board), `term/Terminal` (a tmux session through xterm.js, vendored in `term`'s lib, on a `term.attach` run it reuses across remounts). Markdown uses `marked`, vendored in `base`'s lib behind `base/lib/markdown`, which shows raw HTML as text, local images as chips and keeps only http(s) and mailto links, since card HTML runs in the webview that can start commands. HTML previews run in an iframe sandboxed to an opaque origin: their scripts can use the network but not reach the app. Icons are GitHub's octicons, vendored in `base`'s lib. Shared styles are `base`'s `styles.css`. `badge` is `attention_open`. No seed data.
 
 ## Deferred
 

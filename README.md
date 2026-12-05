@@ -6,7 +6,6 @@ The UI & data lives in `~/.switchboard` and can be changed at any time while pro
 
 ![Switchboard's default board from template](docs/screenshot.png)
 
-
 ## Install
 
 ### Download
@@ -14,21 +13,26 @@ The UI & data lives in `~/.switchboard` and can be changed at any time while pro
 - **MacOS**: [Switchboard.dmg](https://github.com/guillaume-jones/switchboard/releases/latest/download/Switchboard.dmg)
   - macOS will refuse to open the app at first. Go to System Settings → Privacy & Security and click Open Anyway.
 - **Linux**: [Switchboard.deb](https://github.com/guillaume-jones/switchboard/releases/latest/download/Switchboard.deb) or [Switchboard.rpm](https://github.com/guillaume-jones/switchboard/releases/latest/download/Switchboard.rpm)
-  - `sudo apt install ./Switchboard.deb`  or  `sudo dnf install ./Switchboard.rpm`
-
+  - `sudo apt install ./Switchboard.deb` or `sudo dnf install ./Switchboard.rpm`
 
 ### Template
 
-On first start the app creates `~/.switchboard` from the default [`template/`](template) as a git repo. This is the repo your agents can freely edit to add data or UI. 
+On first start the app creates `~/.switchboard` from the default [`template/`](template) as a git repo. This is the repo your agents can freely edit to add data or UI.
 
-The default template includes:
-- Full chat interface (w/ dictation on Mac)
-- File previews & terminals
-- Projects & todos
-- GitHub PRs
+The default template is a set of modules under `modules/`, each adding sources, cards and settings on top of the ones it requires:
 
-It uses the Claude harness, but this can be swapped out freely. 
-To track every agent session, not just those launched from Switchboard, merge the `hooks` from `claude-hooks.json` into your agent config.
+- `base`: boards, tiles, settings, attention and shared card helpers
+- `term`: terminals
+- `docs`: file previews
+- `chat`: full chat interface (w/ dictation on Mac)
+- `projects`: projects & todos
+- `github`: GitHub PRs
+- `shell`: the root card and boards tying the others together
+
+It uses the Claude harness, but this can be swapped out freely.
+To track every agent session, not just those launched from Switchboard, merge the `hooks` from `modules/chat/sources/sessions/files/claude-hooks.json` into your agent config.
+
+Each module remembers where it came from in `.origin`: `swb module pull` merges upstream changes into your edited copy, `swb module add <git url> <path>` adds a module from another repo, and `swb module push` sends your changes back. See `swb module --help`.
 
 To start from another template instead, use `swb init <git url>`.
 
@@ -36,12 +40,11 @@ To start from another template instead, use `swb init <git url>`.
 
 The app can serve a mobile web app over Tailscale, with notifications & offline caching when the desktop disconnects.
 
-1. Install Tailscale on your desktop and phone, logged into the same account. In the admin console, enable MagicDNS and HTTPS certificates. 
+1. Install Tailscale on your desktop and phone, logged into the same account. In the admin console, enable MagicDNS and HTTPS certificates.
 2. (Linux only) Let the app run `tailscale serve` without root: `sudo tailscale set --operator=$USER`.
-3. Add `"remote": 8443` to `~/.switchboard/settings.json`, then restart the app. 
-4. On the phone, open `https://<desktop>.<tailnet>.ts.net:8443` and add it to the home screen. 
+3. Add `"remote": 8443` to `~/.switchboard/settings.json`, then restart the app.
+4. On the phone, open `https://<desktop>.<tailnet>.ts.net:8443` and add it to the home screen.
 5. (Mac only) To keep the app online, enable "Prevent automatic sleeping on power adapter when the display is off" in Battery settings.
-
 
 ### Build from source
 
@@ -66,4 +69,3 @@ SWITCHBOARD_HOME=/tmp/switchboard-dev make dev
 See [Makefile](Makefile) for other commands, including `check` and `test`.
 
 See [architecture.md](architecture.md) for a full architecture breakdown.
-

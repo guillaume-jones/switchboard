@@ -172,18 +172,31 @@ function Card({ component, props }: { component: Promise<CardComponent>; props: 
   return <Component {...props} />
 }
 
-type RefProps = { ref: string; context?: string; label?: string; size?: Size }
+type RefDetails = { title?: string | null; status?: string | null; tone?: string | null }
+type RefProps = RefDetails & { ref: string; context?: string; label?: string | null; size?: Size }
+type RendererProps = RefProps & { renderer: string }
 
-export function Ref({ ref, context, label, size = 'compact' }: RefProps) {
+/** Lists pass the details they joined from `core_ref_details`, so only a ref shown without them subscribes to its own. */
+export function Ref({ size = 'compact', ...props }: RefProps) {
   const { cards } = useLoadedConfig()
-  const [type] = ref.split(':', 1)
-  const renderer = useQuery<{ type: string; renderer: string | null }>('core_ref_types')?.find(
-    t => t.type === type,
-  )?.renderer
-  const props = useMemo(() => ({ ref, context, label }), [ref, context, label])
-  return renderer && cards.includes(renderer) ? (
-    <CardSlot component={renderer} props={props} size={size} />
-  ) : (
-    <span>{label ?? ref}</span>
+  const [name] = props.ref.split(':', 1)
+  const type = useQuery<{ type: string; renderer: string | null; view: string | null }>('core_ref_types')?.find(
+    t => t.type === name,
   )
+  if (!type?.renderer || !cards.includes(type.renderer)) return <span>{props.label ?? props.title ?? props.ref}</span>
+  const slot = { ...props, renderer: type.renderer, size }
+  return props.title === undefined && type.view ? <LookedUpRef {...slot} view={type.view} /> : <Renderer {...slot} />
+}
+
+function LookedUpRef({ view, ...props }: RendererProps & { view: string }) {
+  const details = useQuery<RefDetails>(view, { ref: props.ref })?.[0]
+  return <Renderer {...props} title={details?.title ?? null} status={details?.status} tone={details?.tone} />
+}
+
+function Renderer({ renderer, size, ref, context, label, title, status, tone }: RendererProps) {
+  const props = useMemo(
+    () => ({ ref, context, label, title, status, tone }),
+    [ref, context, label, title, status, tone],
+  )
+  return <CardSlot component={renderer} props={props} size={size} />
 }

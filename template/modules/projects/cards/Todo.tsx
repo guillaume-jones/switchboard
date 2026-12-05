@@ -12,7 +12,7 @@ import { Icon } from 'base/lib/icons'
 import { useDraft } from 'base/lib/drafts'
 import { useMobile } from 'base/lib/theme'
 import { LinkChips, LinkPicker, refId, refType, useRefTypes, type Link } from 'base/lib/links'
-import { newChat, type ChatContext } from 'chat/lib/sessions'
+import { newChat, type ChatContext } from 'chat/lib/chats'
 
 type Todo = {
   id: number
@@ -635,7 +635,7 @@ function Details({
             <div className="todo-chips">
               {links.map(l => (
                 <span key={l.ref} className="badge" data-tone={l.tone ?? undefined} onClick={onOpen}>
-                  <Ref ref={l.ref} label={l.label ?? l.title} context="menu" />
+                  <Ref {...l} context="menu" />
                   <button
                     title="Unlink"
                     onClick={() => mutate('workstreams.link_remove', { item: todo.id, ref: l.ref }).catch(onError)}

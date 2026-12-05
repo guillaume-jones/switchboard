@@ -1,18 +1,17 @@
-import { useQuery, type CardProps } from 'switchboard'
+import { type CardProps } from 'switchboard'
 import { clip, PLAIN, refId, type Link } from 'base/lib/links'
 
 /** A `pr:` ref: the PR's title and status, opening it on GitHub. */
-export default function PRRef({ ref, label, context }: CardProps<{ ref: string; label?: string; context?: string }>) {
-  const pr = useQuery<Link>('github_ref_details', { ref })?.[0]
+export default function PRRef({ ref, label, status, context, ...details }: CardProps<Link & { context?: string }>) {
   const url = refId(ref)
-  const title = pr?.title ?? label ?? url
-  const tone = pr?.tone ?? undefined
+  const title = details.title ?? label ?? url
+  const tone = details.tone ?? undefined
   return (
     <a
       href={url}
       target="_blank"
       rel="noreferrer"
-      title={pr?.status ? `${title} · ${pr.status.replace('_', ' ')}` : url}
+      title={status ? `${title} · ${status.replace('_', ' ')}` : url}
       className={context === 'chip' ? 'badge' : undefined}
       data-tone={context === 'chip' ? tone : undefined}
       style={{ ...PLAIN, ...(context === 'row' && { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }) }}
@@ -25,9 +24,9 @@ export default function PRRef({ ref, label, context }: CardProps<{ ref: string; 
           <span className="ellipsis" style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
             {title}
           </span>
-          {pr?.status && (
+          {status && (
             <span className="badge" data-tone={tone}>
-              {pr.status.replace('_', ' ')}
+              {status.replace('_', ' ')}
             </span>
           )}
         </>

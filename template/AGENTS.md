@@ -120,7 +120,7 @@ A ref is `<type>:<id>`: `session:<id>`, `project:<id>`, `todo:<id>`, `pr:<url>`,
 - Keep modules generic: anything specific to one environment, team or person (URLs, ids, prompts, word lists) is a `settings` field of the module and a value set in the Settings card or with `swb write config.set key=<source>.<name> value=...`, never hardcoded.
 - Personal code goes in a local-only module (a folder in `modules/` without `.origin`), never in a shared module.
 - Commands call other sources with `$SWB run start <source.command>` and `$SWB write`, never by path into another source's folder. A command may use helper files of a module it requires through `$SWITCHBOARD_HOME/modules/<module>/sources/<source>/files/`.
-- Modules have no git remote of their own: use `swb module diff|pull|push`, never sync module files by hand, never put a .git inside modules/. After a pull with conflicts, resolve the markers and commit, or undo it with `git checkout -- modules/<name>`.
+- Modules have no git remote of their own: use `swb module diff|pull|push`, never sync module files by hand, never put a .git inside modules/. After a pull with conflicts, resolve the markers and commit, or undo it with `git restore --staged --worktree modules/<name>`.
 
 ## This folder
 

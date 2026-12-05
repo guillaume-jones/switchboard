@@ -66,7 +66,17 @@ declare module 'switchboard' {
   export function CardSlot(props: { component: string; props?: Params; size?: Size; id?: string }): ReactNode
   /**
    * Renders a ref (`<type>:<id>`, e.g. `pr:4812`) with the renderer card of its type in `core_ref_types`, which receives
-   * `ref`, `context` and `label`; else shows `label` or the raw ref.
+   * `ref`, `context`, `label`, `title`, `status` and `tone`; else shows `label`, `title` or the raw ref. Pass the `title`,
+   * `status` and `tone` a list already joined from `core_ref_details`: only a ref given no `title` subscribes to its type's
+   * view for them, so a list of refs costs one query rather than one per ref.
    */
-  export function Ref(props: { ref: string; context?: string; label?: string; size?: Size }): ReactElement
+  export function Ref(props: {
+    ref: string
+    context?: string
+    label?: string | null
+    title?: string | null
+    status?: string | null
+    tone?: string | null
+    size?: Size
+  }): ReactElement
 }

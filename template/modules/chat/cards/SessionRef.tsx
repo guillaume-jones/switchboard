@@ -1,22 +1,21 @@
 import type { MouseEvent } from 'react'
-import { useQuery, type CardProps } from 'switchboard'
-import { clip, PLAIN, refId } from 'base/lib/links'
+import { type CardProps } from 'switchboard'
+import { clip, PLAIN, refId, type Link } from 'base/lib/links'
 import { useMobile } from 'base/lib/theme'
-import { openChat } from './lib/sessions'
-
-type Details = { title: string | null; status: string | null; tone: string | null }
+import { openChat } from './lib/chats'
 
 /** A `session:` ref: the chat's title and status, opening the chat. */
 export default function SessionRef({
   ref,
   context,
   label,
-}: CardProps<{ ref: string; context?: string; label?: string }>) {
+  status,
+  ...details
+}: CardProps<Link & { context?: string }>) {
   const client = useMobile() ? 'mobile' : 'desktop'
-  const details = useQuery<Details>('sessions_ref_details', { ref })?.[0]
   const id = refId(ref)
-  const title = details?.title || label || id
-  const tone = details?.tone ?? undefined
+  const title = details.title || label || id
+  const tone = details.tone ?? undefined
   const open = (e: MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
@@ -40,9 +39,9 @@ export default function SessionRef({
         <span className="ellipsis" style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
           {title}
         </span>
-        {details?.status && (
+        {status && (
           <span className="badge" data-tone={tone}>
-            {details.status.replace('_', ' ')}
+            {status.replace('_', ' ')}
           </span>
         )}
       </a>

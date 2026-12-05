@@ -1,6 +1,6 @@
 import { mutate } from 'switchboard'
 import { refId, refType } from 'base/lib/links'
-import { newChat } from 'chat/lib/sessions'
+import { newChat } from 'chat/lib/chats'
 
 export type ProjectItem = {
   id: number

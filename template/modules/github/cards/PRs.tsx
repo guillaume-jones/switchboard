@@ -3,7 +3,7 @@ import { useQuery, type CardProps } from 'switchboard'
 import { Icon, type IconName } from 'base/lib/icons'
 import { Disclosure } from 'base/lib/disclosure'
 import { useMobile } from 'base/lib/theme'
-import { newChat } from 'chat/lib/sessions'
+import { newChat } from 'chat/lib/chats'
 
 type Pr = {
   id: string

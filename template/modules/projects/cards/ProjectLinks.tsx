@@ -40,7 +40,7 @@ export default function ProjectLinks({ project }: CardProps<{ project: number }>
   const row = (l: ProjectLink) => (
     <div key={l.ref} style={ROW}>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <Ref ref={l.ref} label={l.label ?? l.title} context="row" />
+        <Ref {...l} context="row" />
         {!l.own && <div style={SUB}>via {l.item_title}</div>}
       </div>
       {!!l.own && (

@@ -129,8 +129,7 @@ export const PLAIN: CSSProperties = { color: 'inherit', textDecoration: 'none' }
 export function LinkChip({ links, tone, children }: { links: Link[]; tone?: string | null; children?: ReactNode }) {
   const [menu, setMenu] = useState<CSSProperties>()
   if (links.length === 0) return null
-  if (links.length === 1)
-    return <Ref ref={links[0].ref} label={links[0].label ?? links[0].title ?? undefined} context="chip" />
+  if (links.length === 1) return <Ref {...links[0]} context="chip" />
   return (
     <>
       <button
@@ -172,7 +171,7 @@ export function LinkChip({ links, tone, children }: { links: Link[]; tone?: stri
             onClickCapture={() => setMenu(undefined)}
           >
             {links.map(l => (
-              <Ref key={l.ref} ref={l.ref} label={l.label ?? l.title ?? undefined} context="menu" />
+              <Ref key={l.ref} {...l} context="menu" />
             ))}
           </div>
         </>

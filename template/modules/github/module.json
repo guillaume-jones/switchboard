@@ -16,5 +16,31 @@
       "sort": 40,
       "inherits": true
     }
+  ],
+  "settings": [
+    {
+      "key": "github.clone_roots",
+      "label": "Clone folders",
+      "section": "GitHub",
+      "kind": "multiline",
+      "hint": "Folders that are clones of your repos or hold them, one per line, e.g. ~/code. Searched for PR checkouts in addition to your chats' and projects' folders; repos not found anywhere are cloned into the first one.",
+      "default": ""
+    },
+    {
+      "key": "github.worktrees_dir",
+      "label": "Worktrees folder",
+      "section": "GitHub",
+      "kind": "text",
+      "hint": "Where PR branches are checked out as git worktrees, e.g. ~/worktrees. Worktrees there whose PR is merged or closed are removed every hour. Empty: chats about a PR open in its clone and nothing is pruned.",
+      "default": ""
+    },
+    {
+      "key": "github.ignored_checks",
+      "label": "Ignored checks",
+      "section": "GitHub",
+      "kind": "multiline",
+      "hint": "Names of CI checks whose failure never counts as failing, one glob per line, case-insensitive, e.g. *sonar*.",
+      "default": ""
+    }
   ]
 }

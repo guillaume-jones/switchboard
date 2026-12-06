@@ -1,8 +1,6 @@
-SELECT p.url AS id, p.url, p.title, p.folder,
-  p.raw ->> '$.commits.nodes[0].commit.oid' AS head_sha,
-  concat_ws(' and ', iif(p.ci IN ('FAILURE', 'ERROR'), 'failing CI', NULL), iif(p.merge_state = 'DIRTY', 'merge conflicts', NULL)) AS problem
-FROM github.prs p
-WHERE p.state = 'OPEN' AND p.folder IS NOT NULL
-  AND p.raw ->> '$.commits.nodes[0].commit.oid' IS NOT NULL
-  AND (p.ci IN ('FAILURE', 'ERROR') OR p.merge_state = 'DIRTY')
-  AND coalesce(p.ci, '') NOT IN ('PENDING', 'EXPECTED')
+SELECT id, url, title, folder, head_sha,
+  concat_ws(' and ', iif(ci_failing, 'failing CI', NULL), iif(merge_state = 'DIRTY', 'merge conflicts', NULL)) AS problem
+FROM github_prs
+WHERE is_open AND NOT draft AND folder IS NOT NULL AND NOT agent_active AND head_sha IS NOT NULL
+  AND (ci_failing OR merge_state = 'DIRTY')
+  AND coalesce(ci, '') NOT IN ('PENDING', 'EXPECTED')

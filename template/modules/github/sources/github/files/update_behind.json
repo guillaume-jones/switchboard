@@ -1,0 +1,8 @@
+{
+  "id": "github-update-behind",
+  "when": { "view": "github_behind" },
+  "key": "{id}@{head_sha}",
+  "run": "github.update-branch",
+  "args": { "repo": "{repo}", "number": "{number}", "head_sha": "{head_sha}" },
+  "max_per_hour": 10
+}

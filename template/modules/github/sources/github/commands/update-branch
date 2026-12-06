@@ -1,0 +1,10 @@
+#!/bin/bash
+# github.update-branch {repo, number, head_sha}: merges the base branch into a PR's branch, as GitHub's "Update branch"
+# button does, then rescans your PRs.
+set -uo pipefail
+if err=$(gh api -X PUT "repos/$SWB_ARG_REPO/pulls/$SWB_ARG_NUMBER/update-branch" -f expected_head_sha="$SWB_ARG_HEAD_SHA" 2>&1 >/dev/null); then
+  "$SWB" run start github.scan >/dev/null
+  echo '{"outcome":"success","summary":"Updated branch"}'
+else
+  jq -nc --arg summary "$err" '{outcome: "failure", summary: $summary}'
+fi

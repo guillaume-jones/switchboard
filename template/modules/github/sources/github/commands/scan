@@ -1,12 +1,15 @@
 #!/usr/bin/env -S python3 -I
 """github.scan: saves your open PRs and the 100 last updated closed ones, with review, merge and CI state, the number of
-human code comments posted after the latest commit, and the local checkout among your chats' and projects' folders."""
-import datetime, json, os, re, shutil, subprocess, sys
+human code comments posted after the latest commit, the local checkout among the clone folders (github.clone_roots) and
+your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
+mentions the PR's URL or branch (agent_active)."""
+import datetime, json, os, re, shutil, subprocess, sys, time
 
-COMMON = "url headRefName baseRefName number title state isDraft createdAt closedAt repository { nameWithOwner }"
+COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
 OPEN = COMMON + """ reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
   latestOpinionatedReviews(last: 20) { nodes { state } }
-  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state
+    contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
   reviewThreads(last: 30) { nodes { comments(last: 20) { nodes { createdAt author { __typename login } } } } }"""
 QUERY = f"""{{ viewer {{ login }}
   open: search(query: "is:pr author:@me is:open archived:false", type: ISSUE, first: 50) {{ nodes {{ ... on PullRequest {{ {OPEN} }} }} }}
@@ -27,8 +30,16 @@ def milliseconds(iso):
     return iso and int(datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
 
 
+def clone_roots():
+    value = json.loads(swb("query", "config_entries", "key=github.clone_roots"))[0]["value"] or ""
+    roots = [os.path.expanduser(r) for r in value.split()]
+    children = [os.path.join(r, e) for r in roots if os.path.isdir(r) for e in sorted(os.listdir(r))]
+    return roots + [c for c in children if os.path.exists(os.path.join(c, ".git"))]
+
+
 def checkouts():
-    folders = [p["folder"] for p in json.loads(swb("query", "workstreams_items")) if p["folder"]]
+    folders = clone_roots()
+    folders += [p["folder"] for p in json.loads(swb("query", "workstreams_items")) if p["folder"]]
     folders += [s["cwd"] for s in json.loads(swb("query", "sessions.folders", "limit=50"))]
     found = {}
     for folder in dict.fromkeys(folders):
@@ -51,6 +62,25 @@ def checkouts():
     return found
 
 
+def mentioned(markers):
+    """The markers found in Claude transcripts written in the last 30 minutes, except this folder's own chats."""
+    root = os.path.expanduser("~/.claude/projects")
+    own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
+    since = time.time() - 1800
+    found = set()
+    for project in os.listdir(root) if os.path.isdir(root) and markers else []:
+        if project == own:
+            continue
+        for dirpath, _, files in os.walk(os.path.join(root, project)):
+            for name in files:
+                path = os.path.join(dirpath, name)
+                if name.endswith(".jsonl") and os.path.getmtime(path) > since:
+                    with open(path, errors="ignore") as transcript:
+                        text = transcript.read()
+                    found.update(m for m in markers if m in text)
+    return found
+
+
 if not shutil.which("gh"):
     fail("Install the GitHub CLI (gh), then run gh auth login")
 response = subprocess.run(["gh", "api", "graphql", "-f", f"query={QUERY}"], capture_output=True, text=True)
@@ -59,6 +89,7 @@ if response.returncode:
 data = json.loads(response.stdout)["data"]
 me = data["viewer"]["login"]
 folders = checkouts()
+active = mentioned({m for pr in data["open"]["nodes"] if pr for m in (pr["url"], pr["headRefName"])})
 
 prs = []
 for pr in data["open"]["nodes"] + data["closed"]["nodes"]:
@@ -77,6 +108,7 @@ for pr in data["open"]["nodes"] + data["closed"]["nodes"]:
                 "ci": (commit.get("statusCheckRollup") or {}).get("state"),
                 "new_comments": sum(milliseconds(c["createdAt"]) > head_at for c in human),
                 "folder": folders.get(repo.lower()), "created_at": milliseconds(pr["createdAt"]),
-                "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr)})
+                "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr),
+                "agent_active": pr["state"] == "OPEN" and bool({pr["url"], pr["headRefName"]} & active)})
 swb("write", "github.prs_upsert", input=json.dumps(prs))
 print(json.dumps({"outcome": "success", "summary": f"saved {len(prs)} PRs"}))

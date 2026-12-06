@@ -1,0 +1,1 @@
+{ "id": "github-prune-worktrees", "when": { "schedule": "17 * * * *" }, "run": "github.prune-worktrees", "log": false }

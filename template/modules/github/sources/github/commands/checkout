@@ -1,0 +1,71 @@
+#!/bin/bash
+# github.checkout {repo, number, branch?, draft?}: checks out a PR in a git worktree in github.worktrees_dir. With branch,
+# that is the clone or worktree that already has the branch checked out, else a new worktree <name>-<branch>, fast-forwarded
+# to the remote; without, a detached worktree <name>-pr<number> of the PR head. The clone is the repo's checkout found by
+# github.scan, else one in github.clone_roots, else a new one in the first of those; its .venv and node_modules are
+# symlinked into new worktrees. Without github.worktrees_dir, the clone itself is used as is. Opens the folder in Zed, or
+# with draft, writes it to that draft (such as NewChat.cwd).
+set -euo pipefail
+setting() { "$SWB" query config_entries key="$1" | jq -r '.[0].value // ""'; }
+repo=$SWB_ARG_REPO n=$SWB_ARG_NUMBER name=${SWB_ARG_REPO#*/} branch=${SWB_ARG_BRANCH:-}
+roots=$(setting github.clone_roots)
+dir=$(setting github.worktrees_dir)
+dir=${dir/#\~/$HOME}
+base=$("$SWB" query github_prs repo="$repo" | jq -r 'map(.folder // empty) | first // ""')
+base=${base/#\~/$HOME}
+if [ -z "$base" ]; then
+  for r in $roots; do
+    r=${r/#\~/$HOME}
+    for d in "$r" "$r"/*; do
+      [[ $(git -C "$d" config --get remote.origin.url 2>/dev/null) =~ [:/]$repo(\.git)?/?$ ]] && base=$d && break 2
+    done
+  done
+fi
+if [ -z "$base" ]; then
+  read -r first _ <<<"$(echo $roots)"
+  if [ -z "$first" ]; then
+    jq -nc --arg s "No clone of $repo: add the folder holding it to github.clone_roots" '{outcome: "failure", summary: $s}'
+    exit 0
+  fi
+  base=${first/#\~/$HOME}/$name
+  gh repo clone "$repo" "$base" -- --filter=blob:none >&2
+fi
+wt=
+if [ -n "$branch" ]; then
+  git -C "$base" fetch -q origin "$branch"
+  wt=$(git -C "$base" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree /{w=substr($0, 10)} $0 == b {print w; exit}')
+  if [ -z "$wt" ] && [ -n "$dir" ]; then
+    wt=$dir/$name-${branch//\//-}
+    if git -C "$base" show-ref -q --verify "refs/heads/$branch"; then
+      git -C "$base" worktree add -q "$wt" "$branch"
+    else
+      git -C "$base" worktree add -q --track -b "$branch" "$wt" "origin/$branch"
+    fi
+  fi
+  [ -z "$wt" ] || [ "$wt" -ef "$base" ] || git -C "$wt" merge -q --ff-only "origin/$branch" >&2 || true
+elif [ -n "$dir" ]; then
+  wt=$dir/$name-pr$n
+  git -C "$base" fetch -q origin "+pull/$n/head:refs/review/$n"
+  if [ -d "$wt" ]; then
+    git -C "$wt" checkout -q --detach "refs/review/$n"
+  else
+    git -C "$base" worktree add -q --detach "$wt" "refs/review/$n"
+  fi
+fi
+if [ -z "$wt" ]; then
+  wt=$base
+elif ! [ "$wt" -ef "$base" ]; then
+  exclude="$(git -C "$base" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  mkdir -p "$(dirname "$exclude")"
+  for p in .venv node_modules; do grep -qxF "$p" "$exclude" 2>/dev/null || echo "$p" >>"$exclude"; done
+  (cd "$base" && find . -maxdepth 4 -name .git -prune -o \( -name .venv -o -name node_modules \) -prune -print) | while read -r p; do
+    p=${p#./}
+    [ -d "$wt/$(dirname "$p")" ] && [ ! -e "$wt/$p" ] && ln -s "$base/$p" "$wt/$p" || true
+  done
+fi
+if [ -n "${SWB_ARG_DRAFT:-}" ]; then
+  "$SWB" write ui.draft_set key="$SWB_ARG_DRAFT" text="$wt" >/dev/null
+else
+  zed "$wt"
+fi
+jq -nc --arg s "Checked out $name#$n in $wt" '{outcome: "success", summary: $s}'

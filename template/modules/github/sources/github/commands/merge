@@ -1,0 +1,9 @@
+#!/bin/bash
+# github.merge {url}: squash-merges a PR, then rescans your PRs.
+set -uo pipefail
+if err=$(gh pr merge "$SWB_ARG_URL" --squash 2>&1 >/dev/null); then
+  "$SWB" run start github.scan >/dev/null
+  echo '{"outcome":"success","summary":"Merged"}'
+else
+  jq -nc --arg summary "$err" '{outcome: "failure", summary: $summary}'
+fi

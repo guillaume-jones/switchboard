@@ -1,1 +1,1 @@
-{ "timeouts": { "scan": 120 } }
+{ "timeouts": { "scan": 120, "checkout": 300 } }

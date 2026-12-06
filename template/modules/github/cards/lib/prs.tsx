@@ -1,0 +1,58 @@
+import { useEffect, useState } from 'react'
+import { run, useQuery } from 'switchboard'
+import { Icon } from 'base/lib/icons'
+import { newChat } from 'chat/lib/chats'
+
+/**
+ * Opens a new chat about a PR, in its folder. While the PR is open and has a local checkout, `github.checkout` then moves
+ * the chat's folder to a checkout of its branch.
+ */
+export async function newPrChat(
+  pr: { url: string; repo: string; number: number; folder: string | null; branch: string | null; is_open: number },
+  client: string,
+) {
+  const { url, repo, number, folder, branch, is_open } = pr
+  const label = `${repo}#${number}`
+  await newChat(client, { cwd: folder ?? '', links: [{ ref: `pr:${url}`, label, text: `- ${label}: ${url}` }] })
+  if (folder && branch && is_open) await run('github.checkout', { repo, number, branch, draft: 'NewChat.cwd' })
+}
+
+const MERGEABLE = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS']
+/** Approved, neither auto-merging nor queued, and GitHub would squash it now. */
+export const canSquash = (pr: { status: string; auto_merge: number; queued: number; merge_state: string | null }) =>
+  pr.status === 'ready' && !pr.auto_merge && !pr.queued && MERGEABLE.includes(pr.merge_state ?? '')
+
+export function MergeButton({ url, onError }: { url: string; onError: (error: string) => void }) {
+  const [runId, setRunId] = useState('')
+  return runId ? (
+    <Merging runId={runId} onError={onError} onDone={() => setRunId('')} />
+  ) : (
+    <button
+      className="icon ghost"
+      title="Squash and merge"
+      aria-label="Squash and merge"
+      onClick={() =>
+        run('github.merge', { url })
+          .then(setRunId)
+          .catch((e: Error) => onError(e.message))
+      }
+    >
+      <Icon name="git-merge" />
+    </button>
+  )
+}
+
+function Merging({ runId, onError, onDone }: { runId: string; onError: (error: string) => void; onDone: () => void }) {
+  const mergeRun = useQuery<{ state: string; summary: string | null }>('core_runs', { id: runId })?.[0]
+  const finished = !!mergeRun && !['queued', 'running'].includes(mergeRun.state)
+  useEffect(() => {
+    if (!finished) return
+    if (mergeRun.state !== 'success') onError(mergeRun.summary || 'Merge failed')
+    onDone()
+  }, [finished])
+  return (
+    <button className="icon ghost" title="Merging" aria-label="Merging" disabled>
+      <span className="spinner" style={{ margin: 0 }} />
+    </button>
+  )
+}

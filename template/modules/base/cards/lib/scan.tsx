@@ -1,10 +1,26 @@
 import { run, useQuery } from 'switchboard'
 import { Icon } from './icons'
+import { useDraft } from './drafts'
+
+/** The search typed in a card's tile bar, shared by the card and its header. */
+export const useSearch = (card: string, slot?: string) =>
+  useDraft(`${card}.search:${slot?.replace(/\/header$/, '') ?? ''}`)
+
+export const matches = (search: string, ...fields: (string | number | null)[]) =>
+  fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())
 
 type ScanStatus = { running: number; last_scan: string | null; last_state: string | null; last_summary: string | null }
 
-/** Last successful run of `command` from `view`, and a button to run it now, for a tile bar. */
-export function ScanHeader({ view, command }: { view: string; command: string }) {
+/** An optional search field, the last successful run of `command` from `view`, and a button to run it now, for a tile bar. */
+export function ScanHeader({
+  view,
+  command,
+  search,
+}: {
+  view: string
+  command: string
+  search?: ReturnType<typeof useSearch>
+}) {
   const status = useQuery<ScanStatus>(view)?.[0]
   const failed = status?.last_state === 'failure'
   const lastScan = status?.last_scan
@@ -14,6 +30,16 @@ export function ScanHeader({ view, command }: { view: string; command: string })
 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      {search && (
+        <input
+          type="search"
+          placeholder="Search"
+          aria-label="Search"
+          value={search[0]}
+          onChange={e => search[1](e.target.value)}
+          style={{ width: 160, minWidth: 0, flexShrink: 1 }}
+        />
+      )}
       <span
         style={{ display: 'flex', alignItems: 'center', gap: 4, color: failed ? 'var(--bad)' : 'var(--muted)' }}
         title={(failed && (status.last_summary || 'Latest scan failed')) || (time ? 'Last scan' : 'Never scanned')}

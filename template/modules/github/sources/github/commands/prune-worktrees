@@ -1,0 +1,43 @@
+#!/usr/bin/env -S python3 -I
+"""github.prune-worktrees: force-removes the worktrees in github.worktrees_dir whose PR is merged or closed: those on the
+branch of one of your merged or closed PRs, and detached <name>-pr<number> ones from github.checkout. Locked worktrees
+are kept. Does nothing while github.worktrees_dir is empty."""
+import json, os, re, shutil, subprocess, sys
+
+swb = lambda *args: json.loads(subprocess.run([os.environ["SWB"], *args], capture_output=True, text=True, check=True).stdout)
+git = lambda path, *args: subprocess.run(["git", "-C", path, *args], capture_output=True, text=True)
+root = os.path.expanduser(swb("query", "config_entries", "key=github.worktrees_dir")[0]["value"] or "")
+if not root or not os.path.isdir(root):
+    print(json.dumps({"outcome": "success", "summary": "No worktrees folder"}))
+    sys.exit()
+prs = swb("query", "github_prs")
+done = {(pr["repo"].lower(), pr["branch"]) for pr in prs if not pr["is_open"]}
+done -= {(pr["repo"].lower(), pr["branch"]) for pr in prs if pr["is_open"]}
+removed, kept = [], []
+
+for entry in sorted(os.listdir(root)):
+    path = os.path.join(root, entry)
+    if not os.path.isfile(os.path.join(path, ".git")):
+        continue
+    repo = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", git(path, "config", "--get", "remote.origin.url").stdout.strip())
+    if not repo:
+        continue
+    branch = git(path, "branch", "--show-current").stdout.strip()
+    review = re.fullmatch(r".+-pr(\d+)", entry)
+    if branch:
+        finished = (repo[1].lower(), branch) in done
+    elif review and shutil.which("gh"):
+        state = subprocess.run(["gh", "pr", "view", review[1], "-R", repo[1], "--json", "state", "-q", ".state"],
+                               capture_output=True, text=True).stdout.strip()
+        finished = state in ("MERGED", "CLOSED")
+    else:
+        finished = False
+    if finished:
+        result = git(path, "worktree", "remove", "--force", path)
+        if result.returncode:
+            kept.append(f"{path}: {result.stderr.strip()}")
+        else:
+            removed.append(path)
+
+print("\n".join(kept), file=sys.stderr)
+print(json.dumps({"outcome": "success", "summary": f"Removed {len(removed)} worktree(s), kept {len(kept)}"}))

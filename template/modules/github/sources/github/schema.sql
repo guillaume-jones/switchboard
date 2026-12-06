@@ -13,5 +13,14 @@ CREATE TABLE prs (
   created_at INTEGER,
   closed_at INTEGER,
   raw TEXT,
-  fetched_at INTEGER NOT NULL
+  fetched_at INTEGER NOT NULL,
+  agent_active INTEGER
+);
+
+CREATE TABLE posts (
+  url TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  label TEXT,
+  posted_at INTEGER,
+  PRIMARY KEY (url, ref)
 );

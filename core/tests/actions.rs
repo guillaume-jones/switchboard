@@ -408,7 +408,10 @@ fn first_run_creates_a_git_folder_from_the_template() {
     assert!(fs::read_to_string(h.join("modules/base/.origin")).unwrap().contains("template/modules/base"));
     assert!(!h.join("data/spool").exists());
     assert_eq!(engine.query("ui.boards", json!({"client": "desktop"})).unwrap(), json!([]));
-    assert_eq!(fs::read_to_string(h.join(".gitignore")).unwrap(), "data/\nswitchboard.d.ts\n");
+    assert_eq!(
+        fs::read_to_string(h.join(".gitignore")).unwrap(),
+        "data/\nswitchboard.d.ts\n.claude/\n__pycache__/\n.DS_Store\n"
+    );
     let hook = fs::read_to_string(h.join(".git/hooks/pre-commit")).unwrap();
     assert!(hook.contains("exec \"$SWB\" check"), "{hook}");
     let log = std::process::Command::new("git").current_dir(&h).args(["log", "--oneline"]).output().unwrap();

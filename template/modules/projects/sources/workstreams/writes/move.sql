@@ -1,1 +1,1 @@
-UPDATE workstreams.items SET position = :position, list = :list WHERE id = :id
+UPDATE workstreams.items SET position = :position, list = :list, is_new = 0 WHERE id = :id

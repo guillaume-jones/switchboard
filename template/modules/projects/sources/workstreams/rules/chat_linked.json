@@ -1,0 +1,8 @@
+{
+  "id": "workstreams-chat-linked",
+  "when": { "view": "workstreams_chat_refs" },
+  "key": "{session}@{rev}",
+  "into": "sessions.linked_set",
+  "args": { "session": "{session}", "refs": "{refs}", "titles": "{titles}" },
+  "max_per_hour": 5000
+}

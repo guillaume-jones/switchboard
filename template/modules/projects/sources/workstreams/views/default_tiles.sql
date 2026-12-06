@@ -2,6 +2,8 @@ SELECT 'main' AS grid, json_array(json_object('id', 'todo', 'component', 'projec
 UNION ALL
 SELECT 'chat', json_array(json_object('id', 'links', 'component', 'projects/ChatLinks', 'x', 0, 'y', 0, 'w', 24, 'h', 1))
 UNION ALL
+SELECT 'new-chat', json_array(json_object('id', 'item', 'component', 'projects/SuggestItem', 'x', 0, 'y', 0, 'w', 24, 'h', 1))
+UNION ALL
 SELECT 'project:' || p.id, json_array(
   json_object('id', 'todo', 'component', 'projects/Todo', 'props', json_object('project', p.id), 'x', 0, 'y', 0, 'w', 12, 'h', 7),
   json_object('id', 'files', 'component', 'projects/ProjectFiles', 'props', json_object('project', p.id), 'x', 0, 'y', 7, 'w', 12, 'h', 8),

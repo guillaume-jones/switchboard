@@ -46,7 +46,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 
 /**
  * The app shell: a sidebar of dashboards (every board but `Transcript` ones; all but `main` can be closed) and chats
- * (grouped by open project and ungrouped, in sections reordered by dragging their headers; done projects, archived and agent chats collapsed), both filtered by a search box, with Health at its foot, next to
+ * (grouped by the lists in setting `workstreams.sidebar_lists` their open items are in, by open project, and ungrouped, in sections reordered by dragging their headers; done projects, archived and agent chats collapsed), both filtered by a search box, with Health at its foot, next to
  * the current board. Each `client` (`desktop`,
  * `mobile`) has its own current board and one chat board, `chat-<client>`, that `openChat` points at a session or
  * at a new chat. On `mobile` the sidebar is a drawer that follows a swipe from
@@ -295,12 +295,23 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
   const openProjects = projects.filter(p => !p.done)
   const doneProjects = projects.filter(p => p.done)
   const doneShown = showDoneProjects || !!needle
-  const projectLinks = useQuery<ProjectLinkRow>('workstreams_project_links') ?? []
-  const sessionLinks = projectLinks.filter(l => l.type === 'session')
+  const sessionLinks = useQuery<ProjectLinkRow>('workstreams_project_links', { type: 'session' }) ?? []
   const projectChats = (project: number) =>
     sessions.filter(s => sessionLinks.some(l => l.project === project && l.ref === SESSION + s.id))
   const nestedIds = new Set(openProjects.flatMap(p => projectChats(p.id)).map(s => s.id))
-  const ungrouped = sessions.filter(s => !nestedIds.has(s.id))
+  const lists = (useQuery<{ value: string }>('config_entries', { key: 'workstreams.sidebar_lists' })?.[0]?.value ?? '')
+    .split('\n')
+    .map(line => line.trim().match(/^(\S+)\s*(.*)$/))
+    .flatMap(m => (m ? [{ list: m[1], title: m[2] || m[1] }] : []))
+  const listChatRows = useQuery<{ ref: string; list: string }>(
+    'workstreams_list_chats',
+    lists.length ? {} : { list: '' },
+  )
+  const listChats = (list: string) =>
+    sessions.filter(s => !nestedIds.has(s.id) && listChatRows?.some(l => l.list === list && l.ref === SESSION + s.id))
+  const listedIds = new Set(lists.flatMap(l => listChats(l.list)).map(s => s.id))
+  const ungrouped = sessions.filter(s => !nestedIds.has(s.id) && !listedIds.has(s.id))
+  const [startingChat, setStartingChat] = useState<ProjectItem>()
   const [chatDrag, setChatDrag] = useState<ChatDrag | null>(null)
   const dragged = useRef(false)
   const provisionalTitles = useRef(new Set<string>())
@@ -446,11 +457,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
             className="ghost icon small hover-action"
             aria-pressed={chat === `${NEW_CHAT}project-${p.id}`}
             onClick={() => {
-              newProjectChat(
-                client,
-                p,
-                projectLinks.filter(l => l.project === p.id),
-              ).catch(console.error)
+              setStartingChat(p)
               onPick()
             }}
           >
@@ -467,7 +474,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
       </span>
     </NavItem>
   )
-  const sessionItem = (session: Session, isArchived: boolean, project?: number) => {
+  const sessionItem = (session: Session, isArchived: boolean, project?: number, listed?: boolean) => {
     const finished = new Date(session.updated.replace(' ', 'T'))
     const finishedLabel = ['working', 'waiting'].includes(session.status)
       ? ''
@@ -481,7 +488,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
         key={session.id}
         current={chat === session.id}
         project={project}
-        nested={project !== undefined}
+        nested={project !== undefined || listed}
         onPointerDown={e => startChatDrag(e, session, project)}
         onClick={() => !dragged.current && openChat(session.id)}
         title={`${session.title}\n${session.status.replace('_', ' ')} · ${session.cwd ?? 'No folder'} · ${session.updated}`}
@@ -529,6 +536,29 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
   }
 
   const sections = [
+    ...lists.map(({ list, title }) => {
+      const items = listChats(list)
+      const section: Section = {
+        key: `list:${list}`,
+        title,
+        header: items.length > 0 && (
+          <NavItem
+            current={false}
+            group
+            title={`${title}: open the main dashboard`}
+            onPointerDown={e => startSectionDrag(e, section)}
+            onClick={() => !dragged.current && pick('ui.set_board', { client, id: IMPLICIT_MAIN.id })}
+          >
+            <span className="nav-icon">
+              <Icon name="checklist" size={12} />
+            </span>
+            <span className="label">{title}</span>
+          </NavItem>
+        ),
+        items: items.map(session => sessionItem(session, false, undefined, true)),
+      }
+      return section
+    }),
     ...openProjects.map(p => {
       const section: Section = {
         key: `project:${p.id}`,
@@ -571,6 +601,9 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
 
   return (
     <nav className="sidebar" ref={panel} style={style}>
+      {startingChat && (
+        <StartProjectChat item={startingChat} client={client} onStarted={() => setStartingChat(undefined)} />
+      )}
       <div className="sidebar-top">
         <input
           type="search"
@@ -786,6 +819,17 @@ type NavItemProps = {
 }
 
 /** A row that acts as a button; `action` is a button of its own whose clicks don't reach the row. */
+/** Opens a project's new chat once its links (`workstreams_project_links`) have loaded. */
+function StartProjectChat({ item, client, onStarted }: { item: ProjectItem; client: string; onStarted: () => void }) {
+  const links = useQuery<ProjectLinkRow>('workstreams_project_links', { project: item.id })
+  useEffect(() => {
+    if (!links) return
+    newProjectChat(client, item, links).catch(console.error)
+    onStarted()
+  }, [!links])
+  return null
+}
+
 function NavItem({
   current,
   onClick,

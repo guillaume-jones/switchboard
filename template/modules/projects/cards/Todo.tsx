@@ -11,7 +11,7 @@ import { Disclosure } from 'base/lib/disclosure'
 import { Icon } from 'base/lib/icons'
 import { useDraft } from 'base/lib/drafts'
 import { useMobile } from 'base/lib/theme'
-import { LinkChips, LinkPicker, refId, refType, useRefTypes, type Link } from 'base/lib/links'
+import { LinkChips, LinkPicker, refId, refType, useRefTypes, type Link, type RefType } from 'base/lib/links'
 import { newChat, type ChatContext } from 'chat/lib/chats'
 
 type Todo = {
@@ -23,6 +23,7 @@ type Todo = {
   position: number
   done: number
   done_at: number | null
+  is_new: number
 }
 type ItemLink = Link & { item: number; title: string; project_folder?: string | null }
 
@@ -47,8 +48,8 @@ const GROUPS = [
 /**
  * To-dos from `workstreams`, ordered by dragging their handles; each ties together chats, projects, PRs and links. The main
  * list and a project's (`project`) split into Now, Later and Blocked: a drag moves between them, and dropping on a
- * collapsed section's header puts the to-do on top of it. Any other `list` is flat. With `addCommand`, the add box runs
- * that command with `{ text }` instead of adding a to-do.
+ * collapsed section's header puts the to-do on top of it. Any other `list` is flat. A to-do an automation made or reopened
+ * shows New until opened. With `addCommand`, the add box runs that command with `{ text }` instead of adding a to-do.
  */
 export default function TodoList({
   list = NOW,
@@ -64,6 +65,8 @@ export default function TodoList({
   )
   const projectRef = project && `project:${project}`
   const allLinks = useQuery<ItemLink>('workstreams_links') ?? []
+  const types = useRefTypes()
+  const defaultCwd = useQuery<{ value: string }>('config_entries', { key: 'workstreams.default_cwd' })?.[0]?.value ?? ''
   const [expandedDraft, setExpanded] = useDraft(`Todo.expanded:${slot}`)
   const expanded: string[] = expandedDraft ? JSON.parse(expandedDraft) : project ? [LATER] : []
   const [folding, setFolding] = useState<string[]>([])
@@ -156,9 +159,13 @@ export default function TodoList({
       key={todo.id}
       todo={todo}
       links={allLinks.filter(l => l.item === todo.id && l.ref !== projectRef)}
-      cwd={allLinks.find(l => l.item === todo.id && l.project_folder)?.project_folder ?? ''}
+      types={types}
+      cwd={allLinks.find(l => l.item === todo.id && l.project_folder)?.project_folder ?? defaultCwd}
       open={open === todo.id}
-      onToggle={() => setOpen(open === todo.id ? undefined : todo.id)}
+      onToggle={() => {
+        setOpen(open === todo.id ? undefined : todo.id)
+        if (todo.is_new) mutate('workstreams.seen', { id: todo.id }).catch(fail)
+      }}
       dragging={sortable.dragging === todo.id}
       handle={todo.done ? undefined : sortable.handle(todo.id)}
       appear={loaded.current}
@@ -198,6 +205,7 @@ export default function TodoList({
         {[
           ...now.map(t => row(t)),
           ...sections.flatMap(({ id, list, label, todos, shown, rendered }) => {
+            const unseen = todos.filter(t => t.is_new).length
             return [
               <button
                 key={id}
@@ -208,6 +216,11 @@ export default function TodoList({
               >
                 <Icon name="chevron-right" />
                 {label} <span className="count">{todos.length}</span>
+                {unseen > 0 && !shown && (
+                  <span className="badge" data-tone="info">
+                    {unseen} new
+                  </span>
+                )}
               </button>,
               ...(rendered ? todos.map(t => row(t, !shown)) : []),
             ]
@@ -386,6 +399,7 @@ function useSortable(ids: number[], onMove: (id: number, to: number) => void) {
 function Row({
   todo,
   links,
+  types,
   cwd,
   open,
   onToggle,
@@ -397,6 +411,7 @@ function Row({
 }: {
   todo: Todo
   links: ItemLink[]
+  types: RefType[]
   cwd: string
   open: boolean
   onToggle: () => void
@@ -415,7 +430,6 @@ function Row({
   }
   const [mounted, setMounted] = useState(open)
   if (open && !mounted) setMounted(true)
-  const types = useRefTypes()
   const focusTitle = useRef<number | undefined>(undefined)
   const collapse = () => open && onToggle()
   const tone = todo.due && !todo.done ? dueTone(todo.due) : undefined
@@ -526,10 +540,15 @@ function Row({
                 <div className="todo-note">{todo.description.split('\n')[0]}</div>
               </div>
             )}
-            {(links.length > 0 || todo.due) && (
+            {(!!todo.is_new || links.length > 0 || todo.due) && (
               <div className="collapse" data-open={open ? undefined : ''}>
                 <div>
                   <div className="todo-chips" style={{ paddingTop: 4 }} onClick={e => e.stopPropagation()}>
+                    {!!todo.is_new && (
+                      <span className="badge" data-tone="info">
+                        New
+                      </span>
+                    )}
                     <LinkChips links={links} types={types} />
                     {todo.due && (
                       <span className="badge" data-tone={tone}>

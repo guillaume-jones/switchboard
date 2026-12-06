@@ -7,6 +7,7 @@ import { ImageView } from 'chat/lib/image'
 import { IMAGE, TXT } from 'base/lib/markdown'
 import { useScrollMemory } from 'base/lib/memory'
 import { Preview } from 'base/lib/preview'
+import { GridTiles } from 'base/lib/tiles'
 import { FolderPicker, useFolderMissing } from 'chat/lib/sessions'
 import { useMobile } from 'base/lib/theme'
 import { newProjectChat, type ProjectItem, type ProjectLink } from './lib/projects'
@@ -14,8 +15,8 @@ import { newProjectChat, type ProjectItem, type ProjectLink } from './lib/projec
 type Item = ProjectItem & { done: number }
 
 /**
- * A project: an item in the `projects` list whose to-dos link to it (`project:<id>`). A header of actions over
- * the project's own grid, `project:<id>`, whose tiles modules place. Files its cards open (`open-doc`)
+ * A project: an item in the `projects` list whose to-dos link to it (`project:<id>`). A header of actions, after the
+ * tiles modules place on grid `project-header` (given `project`), over the project's own grid, `project:<id>`. Files its cards open (`open-doc`)
  * show in a preview beside the grid, its tabs kept in `sessions_previews` under `project:<id>`.
  */
 export default function Project({ project, layout }: CardProps<{ project: number; layout?: 'list' }>) {
@@ -150,6 +151,7 @@ export default function Project({ project, layout }: CardProps<{ project: number
             onBlur={e => commitFolder(e.currentTarget.value)}
           />
         </div>
+        <GridTiles grid="project-header" props={{ project }} id={`${grid}/header`} />
         <Actions
           actions={[
             (previewTabs.length > 0 || !!lastClosed) && {

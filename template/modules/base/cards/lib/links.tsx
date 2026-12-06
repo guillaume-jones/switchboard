@@ -72,8 +72,8 @@ const rankByContext = (candidates: Link[], context: string) => {
 }
 
 /**
- * One box for every kind of link: `ui.refs` (the details of every module's refs, but muted ones) ranked by
- * `rankByContext` and narrowed by every typed word, and pasted text offered as a ref of its own (`parseRef`).
+ * One box for every kind of link: `ui.refs` (the details of every module's refs, but muted ones, read while the box has
+ * focus) ranked by `rankByContext` and narrowed by every typed word, and pasted text offered as a ref of its own (`parseRef`).
  */
 export function LinkPicker({
   context,
@@ -85,9 +85,10 @@ export function LinkPicker({
   onPick: (link: Link) => void
 }) {
   const [text, setText] = useState('')
+  const [focused, setFocused] = useState(false)
   const types = useRefTypes()
   const pasted = parseRef(text.trim(), types)
-  const all = useQuery<Link>('ui.refs', { text: '', limit: 500 })
+  const all = useQuery<Link>('ui.refs', { text: '', limit: focused ? 500 : 0 })
   const ranked = useMemo(
     () =>
       rankByContext(
@@ -115,6 +116,7 @@ export function LinkPicker({
       onText={setText}
       placeholder="Search or paste a link"
       options={options}
+      onFocus={setFocused}
       onPick={option => {
         onPick(candidates.find(c => c.ref === option.key)!)
         setText('')
@@ -206,12 +208,14 @@ function Combobox({
   onText,
   placeholder,
   options,
+  onFocus,
   onPick,
 }: {
   text: string
   onText: (text: string) => void
   placeholder: string
   options: Option[]
+  onFocus: (focused: boolean) => void
   onPick: (option: Option) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -232,8 +236,14 @@ function Combobox({
         aria-expanded={shown}
         autoComplete="off"
         style={{ width: '100%' }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onFocus={() => {
+          setOpen(true)
+          onFocus(true)
+        }}
+        onBlur={() => {
+          setOpen(false)
+          onFocus(false)
+        }}
         onChange={e => {
           onText(e.target.value)
           setActive(0)

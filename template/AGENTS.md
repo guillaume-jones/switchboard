@@ -109,15 +109,16 @@ A ref is `<type>:<id>`: `session:<id>`, `project:<id>`, `todo:<id>`, `pr:<url>`,
 ```
 
 - `<Ref ref context label>` renders it with the type's `renderer` (a card of the module, given `{ ref, context, label }`), else as text. Contexts: `chip`, `menu`, `row`.
-- `view` exposes `ref, title, status, tone` for the type's refs; `core_ref_details` is all of them, so hosts join it instead of another module's views. A `muted` tone marks a done or archived ref, which pickers skip.
+- `view` exposes `ref, title, status, tone, updated` for the type's refs (`updated`: when it last changed, in Unix ms, or NULL); `core_ref_details` is all of them, so hosts join it instead of another module's views. A `muted` tone marks a done or archived ref, which pickers skip.
 - `pattern` turns pasted text into the ref (its first group, else the match, is the id); pickers try types by `sort` and fall back to `url:`.
-- Hosts branch on `grouped` (several refs collapse into one labelled chip or section), `sort` and `inherits` (a chat linked to a to-do also shows the to-do's refs of that type), never on a type name. What only one type does belongs in that type's module, as a tile on an existing grid (`project:<id>`, or `chat` for every chat's header).
+- Hosts branch on `grouped` (several refs collapse into one labelled chip or section), `sort` and `inherits` (a chat linked to a to-do also shows the to-do's refs of that type), never on a type name. What only one type does belongs in that type's module, as a tile on an existing grid: `project:<id>`, `project-header` for every project's header (given `project`), `chat` for every chat's header (given `session`), or `new-chat` for the new chat box (given `scope`, its drafts' prefix).
 - `core_ref_types` holds the types; `core.ref_type_set` changes one. A module's defaults only fill types not there yet.
 
 ## Where things belong
 
 - Put a change in the module that owns what it changes: the module whose source, card or type it touches. A module names only its own sources, cards and libs, those of the modules in its `requires`, and `core`; `swb check` enforces this for SQL, rules, key bindings, imports and the names in cards. If two modules need each other, the shared part belongs lower down, or in `shell`, which ties the others together.
 - Keep modules generic: anything specific to one environment, team or person (URLs, ids, prompts, word lists) is a `settings` field of the module and a value set in the Settings card or with `swb write config.set key=<source>.<name> value=...`, never hardcoded.
+- An automation that tracks an external ref (a ticket) keeps to-dos with the `workstreams` writers made for it (`add_for`, `set_list`, `reopen`, `set_done`, `ref_moved`, `ref_gone`) and reads `workstreams_items` (`made_for`) and `workstreams_links`, never by adding its own logic to `projects`.
 - Personal code goes in a local-only module (a folder in `modules/` without `.origin`), never in a shared module.
 - Commands call other sources with `$SWB run start <source.command>` and `$SWB write`, never by path into another source's folder. A command may use helper files of a module it requires through `$SWITCHBOARD_HOME/modules/<module>/sources/<source>/files/`.
 - Modules have no git remote of their own: use `swb module diff|pull|push`, never sync module files by hand, never put a .git inside modules/. After a pull with conflicts, resolve the markers and commit, or undo it with `git restore --staged --worktree modules/<name>`.

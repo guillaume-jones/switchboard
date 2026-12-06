@@ -793,8 +793,8 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
         background: 'var(--panel)',
       }}
     >
-      <div className="board-header">
-        <span style={{ flex: 1, fontWeight: 600 }}>
+      <div className="board-header single-line">
+        <span style={{ flex: 1, alignSelf: 'center', fontWeight: 600 }}>
           {scope && links[0] ? `New chat · ${links[0].label}` : 'New chat'}
         </span>
         {dirty ? (
@@ -843,7 +843,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
                       {clip(c.label, 32)} {expanded ? '▾' : `▸ ${children.length}`}
                     </button>
                   ) : (
-                    <Ref ref={c.ref} label={c.label} context="menu" />
+                    <Ref ref={c.ref} label={c.label} context="badge" />
                   )}
                   <button title="Leave out of the message" onClick={remove}>
                     ×

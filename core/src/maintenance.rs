@@ -102,7 +102,9 @@ pub fn init(home: &Path, template: Template, force: bool) -> Result<()> {
                 succeeds(&["config", "core.hooksPath", ".githooks"]);
             }
             succeeds(&["add", "-A"]);
-            let commit = ["commit", "-q", "--no-verify", "-m", "Initial switchboard folder"];
+            // No background maintenance, which would still be writing to .git if the folder is replaced right after.
+            let commit =
+                ["-c", "maintenance.auto=false", "commit", "-q", "--no-verify", "-m", "Initial switchboard folder"];
             if !succeeds(&commit) {
                 // Without a configured git identity.
                 let identity = ["-c", "user.name=Switchboard", "-c", "user.email=switchboard@localhost"];

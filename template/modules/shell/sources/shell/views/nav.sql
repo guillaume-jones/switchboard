@@ -12,7 +12,7 @@ UNION ALL
 SELECT NULL, 'Chat', 'chat/Transcript', json_object('session', NULL), 1000000
 UNION ALL
 SELECT NULL, 'Chat', 'chat/Transcript', json_object('session', s.id), 1000000 + row_number() OVER (ORDER BY s.message_at DESC)
-FROM (SELECT id, message_at FROM sessions_items WHERE hidden = 0 ORDER BY created DESC LIMIT 50) AS s
+FROM (SELECT id, message_at FROM sessions_items WHERE hidden = 0 AND NOT empty ORDER BY created DESC LIMIT 50) AS s
 UNION ALL
 SELECT b.id, b.title, b.component, b.props, 2000000 + row_number() OVER (ORDER BY b.position)
 FROM ui_boards b

@@ -11,7 +11,7 @@ export default function ItemRef({ ref, label, tone, context, ...details }: CardP
   const project = refType(ref) === 'project'
   const text = (
     <>
-      {project && <Icon name="briefcase" />}
+      {project && context !== 'badge' && <Icon name="briefcase" />}
       {context === 'row' ? <span className="ellipsis">{title}</span> : clip(title)}
     </>
   )

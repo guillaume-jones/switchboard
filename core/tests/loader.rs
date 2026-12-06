@@ -769,7 +769,7 @@ const MODULES: &[(&str, &str)] = &[
     ("modules/a/sources/things/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n"),
     (
         "modules/a/sources/things/views/ref_details.sql",
-        "SELECT 'thing:' || id AS ref, 'T' AS title, NULL AS status, NULL AS tone FROM things.items",
+        "SELECT 'thing:' || id AS ref, 'T' AS title, NULL AS status, NULL AS tone, NULL AS updated FROM things.items",
     ),
     ("modules/a/sources/things/writes/add.sql", "INSERT INTO things.items (id) VALUES (:id)"),
     ("modules/a/cards/ThingRef.tsx", "export default () => null\n"),
@@ -804,7 +804,7 @@ fn modules_compose_cards_fragments_ref_types_and_settings() {
     assert_eq!(l.keymap[0]["context"], "card:a/ThingRef && !card:b/Other");
     assert_eq!(l.keymap[0]["action"], "a/ThingRef.go");
     assert_eq!(l.styles, ".chip { color: red }\n.chip .inner { color: blue }\n\n.chip { color: green }\n\n");
-    assert_eq!(l.views["core_ref_details"].columns, ["ref", "title", "status", "tone"]);
+    assert_eq!(l.views["core_ref_details"].columns, ["ref", "title", "status", "tone", "updated"]);
     assert!(l.views["core_settings"].sql.contains("'things.url'"));
     let warnings: Vec<String> = l.warnings.iter().map(ToString::to_string).collect();
     assert!(warnings.iter().any(|w| w.contains("modules/b/keymap.json: warning: cmd-k")), "{warnings:?}");

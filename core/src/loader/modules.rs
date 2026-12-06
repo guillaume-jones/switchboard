@@ -384,7 +384,7 @@ pub(super) fn ref_details_view(modules: &[Module], sources: &[SourceFiles], diag
     let mut selects = Vec::new();
     for module in modules {
         for view in module.ref_types.iter().filter_map(|t| t.view.as_deref()) {
-            let select = format!("SELECT ref, title, status, tone FROM \"{view}\"");
+            let select = format!("SELECT ref, title, status, tone, updated FROM \"{view}\"");
             if !view_exists(view) {
                 diags.error(format!("modules/{}/module.json", module.name), format!("ref_types: no view named {view}"));
             } else if !selects.contains(&select) {
@@ -393,7 +393,7 @@ pub(super) fn ref_details_view(modules: &[Module], sources: &[SourceFiles], diag
         }
     }
     if selects.is_empty() {
-        return "SELECT NULL AS ref, NULL AS title, NULL AS status, NULL AS tone WHERE 0".into();
+        return "SELECT NULL AS ref, NULL AS title, NULL AS status, NULL AS tone, NULL AS updated WHERE 0".into();
     }
     selects.join("\nUNION ALL\n")
 }

@@ -15,6 +15,8 @@ CREATE TABLE runs (
 );
 CREATE INDEX runs_state ON runs (state);
 CREATE INDEX runs_created ON runs (created_at);
+CREATE INDEX runs_command ON runs (command, created_at);
+CREATE INDEX runs_rule ON runs (rule, created_at);
 
 CREATE TABLE firings (
   id INTEGER PRIMARY KEY,

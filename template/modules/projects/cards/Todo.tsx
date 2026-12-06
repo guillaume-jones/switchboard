@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -64,7 +65,16 @@ export default function TodoList({
     project ? { project } : sectioned ? {} : { list },
   )
   const projectRef = project && `project:${project}`
-  const allLinks = useQuery<ItemLink>('workstreams_links') ?? []
+  const allLinks = useQuery<ItemLink>('workstreams_links')
+  const linksOf = useMemo(() => {
+    const byItem = new Map<number, ItemLink[]>()
+    for (const l of allLinks ?? []) {
+      const links = byItem.get(l.item)
+      if (links) links.push(l)
+      else byItem.set(l.item, [l])
+    }
+    return byItem
+  }, [allLinks])
   const types = useRefTypes()
   const defaultCwd = useQuery<{ value: string }>('config_entries', { key: 'workstreams.default_cwd' })?.[0]?.value ?? ''
   const [expandedDraft, setExpanded] = useDraft(`Todo.expanded:${slot}`)
@@ -154,25 +164,28 @@ export default function TodoList({
     added.then(() => setTitle(''), fail)
   }
 
-  const row = (todo: Todo, folded = false) => (
-    <Row
-      key={todo.id}
-      todo={todo}
-      links={allLinks.filter(l => l.item === todo.id && l.ref !== projectRef)}
-      types={types}
-      cwd={allLinks.find(l => l.item === todo.id && l.project_folder)?.project_folder ?? defaultCwd}
-      open={open === todo.id}
-      onToggle={() => {
-        setOpen(open === todo.id ? undefined : todo.id)
-        if (todo.is_new) mutate('workstreams.seen', { id: todo.id }).catch(fail)
-      }}
-      dragging={sortable.dragging === todo.id}
-      handle={todo.done ? undefined : sortable.handle(todo.id)}
-      appear={loaded.current}
-      folded={folded}
-      onError={fail}
-    />
-  )
+  const row = (todo: Todo, folded = false) => {
+    const links = linksOf.get(todo.id) ?? []
+    return (
+      <Row
+        key={todo.id}
+        todo={todo}
+        links={links.filter(l => l.ref !== projectRef)}
+        types={types}
+        cwd={links.find(l => l.project_folder)?.project_folder ?? defaultCwd}
+        open={open === todo.id}
+        onToggle={() => {
+          setOpen(open === todo.id ? undefined : todo.id)
+          if (todo.is_new) mutate('workstreams.seen', { id: todo.id }).catch(fail)
+        }}
+        dragging={sortable.dragging === todo.id}
+        handle={todo.done ? undefined : sortable.handle(todo.id)}
+        appear={loaded.current}
+        folded={folded}
+        onError={fail}
+      />
+    )
+  }
 
   return (
     <div className="todo-list">

@@ -73,13 +73,16 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
   )
   const [showDone, setShowDone] = useState(false)
   const [error, setError] = useState<string>()
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [])
   const client = useMobile() ? 'mobile' : 'desktop'
   const open = prs.filter(pr => pr.is_open)
+  const waiting = open.some(pr => pr.status === 'awaiting_review' && pr.posted_at)
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (!waiting) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [waiting])
   const done = prs.filter(pr => !pr.is_open)
 
   const startChat = (pr: Pr) => newPrChat(pr, client).catch((e: Error) => setError(e.message))

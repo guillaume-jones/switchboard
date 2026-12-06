@@ -13,7 +13,10 @@ export const openChat = (client: string, session: string) =>
     props: JSON.stringify({ session: session || null }),
   })
 
-/** What a new chat is about: `ref` is recorded with the session once it starts, `text` heads its first message. */
+/**
+ * What a new chat is about: `ref` is recorded with the session once it starts, `text` heads its first message (an empty
+ * one adds no line, so the ref is only recorded and shown as a chip).
+ */
 export type ChatContext = { ref: string; label: string; text: string; links?: ChatContext[] }
 
 /**

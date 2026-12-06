@@ -1,4 +1,4 @@
-INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_at, updated_at, host, entrypoint, last_message, last_prompt, decision, origin, message_at)
+INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_at, updated_at, host, entrypoint, last_message, last_prompt, decision, origin, backend, message_at)
 SELECT
   :payload ->> '$.session_id',
   'claude',
@@ -19,6 +19,7 @@ SELECT
     'at', CAST(unixepoch('subsec') * 1000 AS INTEGER)
   ), NULL),
   coalesce(:payload ->> '$.origin', iif(:host IS 'switchboard', NULL, iif(:entrypoint = 'sdk-cli', 'agent', 'me'))),
+  nullif(:backend, ''),
   iif(:payload ->> '$.hook_event_name' IN ('UserPromptSubmit', 'Stop'), coalesce(:payload ->> '$.at', CAST(unixepoch('subsec') * 1000 AS INTEGER)), NULL)
 WHERE (:payload ->> '$.hook_event_name' NOT IN ('SessionStart', 'SessionEnd')
   OR :host IS 'switchboard'
@@ -33,6 +34,7 @@ ON CONFLICT (id) DO UPDATE SET
   host = coalesce(excluded.host, host),
   entrypoint = coalesce(entrypoint, excluded.entrypoint),
   origin = coalesce(origin, excluded.origin),
+  backend = excluded.backend,
   message_at = coalesce(excluded.message_at, message_at),
   last_message = coalesce(excluded.last_message, last_message),
   last_prompt = coalesce(excluded.last_prompt, last_prompt),

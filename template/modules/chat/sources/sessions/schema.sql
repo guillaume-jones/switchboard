@@ -15,6 +15,7 @@ CREATE TABLE items (
   decision TEXT,
   answer TEXT,
   origin TEXT,
+  backend TEXT,
   message_at INTEGER
 );
 CREATE INDEX items_run ON items (run_id);
@@ -285,4 +286,12 @@ CREATE TABLE contexts (
   session TEXT NOT NULL,
   ref TEXT NOT NULL,
   PRIMARY KEY (session, ref)
+);
+
+-- Refs another module links a chat to, with their titles, mirrored whole per chat by sessions.linked_set for search.
+CREATE TABLE linked (
+  session TEXT PRIMARY KEY NOT NULL,
+  refs TEXT NOT NULL, -- JSON array of refs
+  titles TEXT NOT NULL, -- JSON array, one per ref
+  rev INTEGER NOT NULL -- bumped by every set, so a rule keyed on it fires again after each change
 );

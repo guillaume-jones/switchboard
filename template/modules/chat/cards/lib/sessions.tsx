@@ -253,20 +253,38 @@ export const MODELS: Record<string, string> = {
   haiku: 'claude-haiku-5-5',
 }
 
+/** A command other than `claude` that runs chats: a line `<name> <label> <command> [<model it can't run>...]` of config `sessions.backends`. */
+export type Backend = { name: string; label: string; command: string; excluded: string[] }
+
+export function useBackends(): Backend[] {
+  const value = useQuery<{ value: string | null }>('config_entries', { key: 'sessions.backends' })?.[0]?.value ?? ''
+  return useMemo(
+    () =>
+      value
+        .split('\n')
+        .map(line => line.trim().split(/\s+/))
+        .filter(words => words.length > 2)
+        .map(([name, label, command, ...excluded]) => ({ name, label, command, excluded })),
+    [value],
+  )
+}
+
 /**
- * Picks one of `MODELS` by name; `onChange` gets the model's name, `value` is a name too (none shows "Model"). A text
- * field focused before it opened gets focus back once a model is picked.
+ * Picks one of `MODELS` by name, except those `excluded`; `onChange` gets the model's name, `value` is a name too (none
+ * shows "Model"). A text field focused before it opened gets focus back once a model is picked.
  */
 export function ModelSelect({
   value,
   onChange,
   className,
   disabled,
+  excluded = [],
 }: {
   value?: string
   onChange: (name: string, model: string) => void
   className?: string
   disabled?: boolean
+  excluded?: string[]
 }) {
   const typing = useRef<HTMLElement | null>(null)
   return (
@@ -286,11 +304,13 @@ export function ModelSelect({
       }}
     >
       {!value && <option value="">Model</option>}
-      {Object.keys(MODELS).map(name => (
-        <option key={name} value={name}>
-          {name[0].toUpperCase() + name.slice(1)}
-        </option>
-      ))}
+      {Object.keys(MODELS)
+        .filter(name => !excluded.includes(name))
+        .map(name => (
+          <option key={name} value={name}>
+            {name[0].toUpperCase() + name.slice(1)}
+          </option>
+        ))}
     </select>
   )
 }
@@ -315,6 +335,7 @@ export type Session = {
   unread?: number
   model?: string | null
   effort?: string | null
+  backend?: string | null
 }
 
 /** Archives a session, first moving `client` off it to the next chat in the sidebar, else the previous, else a new chat. */
@@ -1187,6 +1208,7 @@ export function Composer({
         cwd: session.cwd ?? '',
         ...(session.model && { model: session.model }),
         ...(session.effort && { effort: session.effort }),
+        ...(session.backend && { backend: session.backend }),
         origin: 'me',
         fork: session.id,
         fork_at: at,

@@ -41,6 +41,13 @@
       "default": "This is a side thread forked from the conversation above, for a question or task the user has on the side. Answer it directly, and do not carry on with your main conversation work. If the user asks you to do something else, go ahead."
     },
     {
+      "key": "sessions.backends",
+      "label": "Backends",
+      "section": "Chats",
+      "kind": "multiline",
+      "hint": "Other commands that run Claude Code, which new chats can pick instead of claude, one per line: <name> <label> <command> [<model it can't run>...], e.g. proxy Proxy proxy-claude fable. The command gets claude's arguments but not Switchboard's hooks file, so put those hooks (files/claude-hooks.json) in ~/.claude/settings.json, and set SWB_BACKEND=<name> in the env of the settings it loads to tell its chats started outside Switchboard apart."
+    },
+    {
       "key": "voice.vocabulary",
       "label": "Vocabulary",
       "section": "Dictation",

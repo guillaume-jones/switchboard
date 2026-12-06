@@ -146,7 +146,8 @@ fn sessions_track_claude_hooks_and_interrupts() {
     let hook = |event: Value| {
         let mut payload = json!({"session_id": "s1", "cwd": "/tmp"});
         payload.as_object_mut().unwrap().extend(event.as_object().unwrap().clone());
-        let params = json!({"payload": payload.to_string(), "host": "dev.zed.Zed", "entrypoint": "sdk-ts"});
+        let params =
+            json!({"payload": payload.to_string(), "host": "dev.zed.Zed", "entrypoint": "sdk-ts", "backend": ""});
         engine.write("sessions.claude_hook", params, card()).unwrap();
         engine.query("sessions_items", json!({"id": "s1"})).unwrap()[0]["status"].as_str().unwrap().to_string()
     };
@@ -186,7 +187,8 @@ fn sessions_keep_the_last_message_and_pending_decisions() {
     let hook = |event: Value, run_id: Option<&str>| {
         let mut payload = json!({"session_id": "s1", "cwd": "/tmp"});
         payload.as_object_mut().unwrap().extend(event.as_object().unwrap().clone());
-        let params = json!({"payload": payload.to_string(), "host": "dev.zed.Zed", "entrypoint": "sdk-ts"});
+        let params =
+            json!({"payload": payload.to_string(), "host": "dev.zed.Zed", "entrypoint": "sdk-ts", "backend": ""});
         let origin = Origin { trigger: "swb".into(), run_id: run_id.map(String::from) };
         engine.write("sessions.claude_hook", params, origin).unwrap();
         engine.query("sessions_items", json!({"id": "s1"})).unwrap()[0].clone()
@@ -244,7 +246,7 @@ fn sessions_held_by_serve_are_live_until_the_run_ends() {
     drop(db);
     let (engine, _rx) = open(&dir.path().join("home"));
     let payload = json!({"session_id": "s1", "cwd": "/tmp", "hook_event_name": "UserPromptSubmit", "prompt": "go"});
-    let params = json!({"payload": payload.to_string(), "host": "switchboard", "entrypoint": "sdk-cli"});
+    let params = json!({"payload": payload.to_string(), "host": "switchboard", "entrypoint": "sdk-cli", "backend": ""});
     engine
         .write("sessions.claude_hook", params, Origin { trigger: "swb".into(), run_id: Some("serve1".into()) })
         .unwrap();
@@ -255,7 +257,7 @@ fn sessions_held_by_serve_are_live_until_the_run_ends() {
     );
     assert_eq!(
         engine.query("sessions_served", json!({})).unwrap(),
-        json!([{"session": "s1", "run_id": "serve1", "cwd": null, "model": null}])
+        json!([{"session": "s1", "run_id": "serve1", "cwd": null, "model": null, "backend": null}])
     );
     engine.finish_run("serve1", true, None).unwrap();
     let session = &engine.query("sessions_items", json!({"id": "s1"})).unwrap()[0];

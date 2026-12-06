@@ -1,7 +1,7 @@
 -- Archived sessions are listed again while they need the user: live and asking for a permission or input. Sessions of automations
 -- start archived (sessions.claude_hook).
 SELECT id, agent, title, provisional, status, cwd, host, entrypoint, kind, short_id, live, last_message, last_prompt, decision, answer, created,
-  message_at, updated, origin, unread AND status IN ('ready', 'question', 'failure', 'errored', 'ended') AS unread, model, effort, thread,
+  message_at, updated, origin, unread AND status IN ('ready', 'question', 'failure', 'errored', 'ended') AS unread, model, effort, backend, thread,
   archived AND NOT coalesce(live AND status IN ('needs_permission', 'needs_input'), 0) AS hidden
 FROM (
 SELECT ids.id, coalesce(s.agent, 'claude') AS agent,
@@ -41,7 +41,7 @@ SELECT ids.id, coalesce(s.agent, 'claude') AS agent,
   coalesce(s.message_at, s.updated_at, a.changed_at, a.started_at) AS message_at,
   datetime(coalesce(s.updated_at, a.changed_at, a.started_at) / 1000, 'unixepoch', 'localtime') AS updated,
   ids.id IN (SELECT session FROM sessions.hidden) AS archived,
-  s.origin, coalesce(s.updated_at > seen.seen_at, 1) AS unread, m.model, e.effort,
+  s.origin, coalesce(s.updated_at > seen.seen_at, 1) AS unread, m.model, e.effort, s.backend,
   ids.id IN (SELECT f.session FROM sessions.forks AS f JOIN sessions.items AS p ON p.id = f.parent WHERE f.opened_at IS NULL) AS thread
 FROM (SELECT id FROM sessions.items UNION SELECT session FROM sessions.agents) AS ids
 LEFT JOIN sessions.items s ON s.id = ids.id

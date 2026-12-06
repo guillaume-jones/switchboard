@@ -1,17 +1,24 @@
 #!/bin/zsh
-# sessions.launch {prompt?, cwd?, session?, attach?}: opens an interactive Claude Code session in the terminal named in
-# settings.json, resuming session if given, or attaching to the background session with short id attach. The run succeeds once the terminal opens; the session is tracked by hooks.
+# sessions.launch {prompt?, cwd?, session?, attach?, backend?}: opens an interactive Claude Code session in the terminal named in
+# settings.json, on backend (a name from config sessions.backends, exported as SWB_BACKEND for files/hook), resuming session if
+# given (on its backend), or attaching to the background session with short id attach. The run succeeds once the terminal opens; the session is tracked by hooks.
 cwd=${SWB_ARG_CWD:-$HOME}
-[[ -n $SWB_ARG_SESSION ]] && model=$("$SWB" query sessions_items id=$SWB_ARG_SESSION | jq -r '.[0].model // empty')
+backend=$SWB_ARG_BACKEND
+[[ -n $SWB_ARG_SESSION ]] && IFS=$'\x1f' read -r model backend <<<"$("$SWB" query sessions_items id=$SWB_ARG_SESSION | jq -r '.[0] // {} | [.model // "", .backend // ""] | join("\u001f")')"
+claude=(claude --settings $SOURCE_DIR/files/claude-hooks.json)
+if [[ -n $backend ]]; then
+  claude=$("$SWB" query config_entries key=sessions.backends | jq -r --arg name $backend '.[0].value // "" | split("\n")[] | [splits("\\s+") | select(. != "")] | select(.[0] == $name) | .[2] // empty' | head -1)
+  [[ -n $claude ]] || { print -r -- "{\"outcome\": \"failure\", \"summary\": \"no backend $backend in sessions.backends\"}"; exit 1 }
+fi
 terminal=$(jq -er .terminal "$SWITCHBOARD_HOME/settings.json" 2>/dev/null) || terminal=Terminal
 script=$SWITCHBOARD_HOME/data/launch/$RUN_ID.command
 mkdir -p ${script:h}
 cat > $script <<SCRIPT
 #!/bin/zsh
 cd ${(q)cwd} || exit 1
-export RUN_ID=${(q)RUN_ID} SWITCHBOARD_HOME=${(q)SWITCHBOARD_HOME} SWB=${(q)SWB} PATH=${(q)PATH}
+export RUN_ID=${(q)RUN_ID} SWITCHBOARD_HOME=${(q)SWITCHBOARD_HOME} SWB=${(q)SWB} PATH=${(q)PATH} SWB_BACKEND=${(q)backend}
 ${SWB_ARG_ATTACH:+exec claude attach ${(q)SWB_ARG_ATTACH}}
-exec claude --settings ${(q)SOURCE_DIR}/files/claude-hooks.json ${SWB_ARG_SESSION:+--resume ${(q)SWB_ARG_SESSION}} ${model:+--model ${(q)model}} ${SWB_ARG_PROMPT:+${(q)SWB_ARG_PROMPT}}
+exec ${(q)claude} ${SWB_ARG_SESSION:+--resume ${(q)SWB_ARG_SESSION}} ${model:+--model ${(q)model}} ${SWB_ARG_PROMPT:+${(q)SWB_ARG_PROMPT}}
 SCRIPT
 chmod +x $script
 if [[ $OSTYPE == darwin* ]]; then

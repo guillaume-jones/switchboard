@@ -29,6 +29,7 @@ import {
   Spinner,
   tilde,
   useArchive,
+  useBackends,
   useDraft,
   useQuotes,
   useSending,
@@ -45,6 +46,7 @@ import { copyCode, IMAGE, renderMarkdown, TXT } from 'base/lib/markdown'
 import { Actions } from 'base/lib/actions'
 import { Preview } from 'base/lib/preview'
 import { Doc } from 'docs/lib/doc'
+import { GridTiles } from 'base/lib/tiles'
 import { useRemembered } from 'base/lib/memory'
 import { ImageView, isUnsent } from './lib/image'
 import { quoteSelection } from './lib/quote'
@@ -259,11 +261,13 @@ function SubagentItem({
   agent,
   folder,
   live,
+  backend,
   fresh,
 }: {
   agent: Subagent
   folder: string | null
   live: boolean
+  backend?: string
   fresh: boolean
 }) {
   const [open, setOpen] = useRemembered(`subagent:${agent.id}`, false)
@@ -272,6 +276,7 @@ function SubagentItem({
   const name = agent.description ?? agent.agent_type ?? 'Subagent'
   const family = Object.keys(MODELS).find(f => agent.model?.includes(f))
   const params = [
+    backend,
     family ? family[0].toUpperCase() + family.slice(1) : agent.model,
     agent.effort,
     agent.cwd && short(agent.cwd),
@@ -356,9 +361,14 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
     [finished.map(a => `${a.id}:${a.tool_id}:${a.description}`).join()],
   )
   const folder = session?.cwd ?? null
+  const backend = useBackends().find(b => b.name === session?.backend)
   const calledBelow = (group: Message[]) => {
     const called = group.flatMap(m => (isCall(m) && finishedByCall.get(m.tool_id)) || [])
-    return called.length > 0 && <Subagents agents={called} memory={called[0].id} folder={folder} live={false} />
+    return (
+      called.length > 0 && (
+        <Subagents agents={called} memory={called[0].id} folder={folder} live={false} backend={backend?.label} />
+      )
+    )
   }
   const running = (
     <Subagents
@@ -366,10 +376,11 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
       memory={`${id}:live`}
       folder={folder}
       live
+      backend={backend?.label}
       fresh={a => opened.current?.has(String(a.id)) === false}
     />
   )
-  return { opened, finishedByCall, calledBelow, running }
+  return { opened, finishedByCall, calledBelow, running, backend }
 }
 
 /** Subagents one per line, or behind a single toggle from four on. */
@@ -378,16 +389,20 @@ function Subagents({
   memory,
   folder,
   live,
+  backend,
   fresh = () => false,
 }: {
   agents: Subagent[]
   memory: string
   folder: string | null
   live: boolean
+  backend?: string
   fresh?: (agent: Subagent) => boolean
 }) {
   const [open, setOpen] = useRemembered(`subagents:${memory}`, false)
-  const rows = agents.map(a => <SubagentItem key={a.id} agent={a} folder={folder} live={live} fresh={fresh(a)} />)
+  const rows = agents.map(a => (
+    <SubagentItem key={a.id} agent={a} folder={folder} live={live} backend={backend} fresh={fresh(a)} />
+  ))
   if (agents.length < 4) return <>{rows}</>
   const label = `${agents.length} subagents`
   const since = agents.map(a => a.started_at ?? '').sort()[0] || undefined
@@ -675,7 +690,8 @@ export default function Transcript({ session, slot }: CardProps<{ session?: stri
 }
 
 type Run = { state: string; summary: string | null }
-const contextLines = (l: ChatContext): string[] => [l.text, ...(l.links ?? []).flatMap(contextLines).map(t => `  ${t}`)]
+const contextLines = (l: ChatContext): string[] =>
+  [l.text, ...(l.links ?? []).flatMap(contextLines).map(t => `  ${t}`)].filter(Boolean)
 const contextRefs = (l: ChatContext): string[] => [l.ref, ...(l.links ?? []).flatMap(contextRefs)]
 
 /**
@@ -691,6 +707,9 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const [pinned, setPinned] = useDraft(`${scope}cwd`)
   const [model, setModel] = useDraft('NewChat.model')
   const [effort, setEffort] = useDraft('NewChat.effort')
+  const [backendName, setBackend] = useDraft('NewChat.backend')
+  const backends = useBackends()
+  const backend = backends.find(b => b.name === backendName)
   const [linksDraft, setLinks] = useDraft(`${scope}links`)
   const links: ChatContext[] = linksDraft ? JSON.parse(linksDraft) : []
   const contexts = useRef<string[]>([])
@@ -748,12 +767,14 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
     if (!prompt || runId) return
     setError('')
     contexts.current = links.flatMap(contextRefs)
-    const full = links.length ? `## Links\n${links.flatMap(contextLines).join('\n')}\n\n${prompt}` : prompt
+    const lines = links.flatMap(contextLines)
+    const full = lines.length ? `## Links\n${lines.join('\n')}\n\n${prompt}` : prompt
     run('sessions.start', {
       ...withAttachments('prompt', full, files),
       cwd: cwd.trim() || '~/Documents',
       model: MODELS[model] ?? MODELS.opus,
       ...(effort && { effort }),
+      ...(backend && { backend: backend.name }),
       origin: 'me',
     }).then(setRunId, (e: Error) => setError(e.message))
   }
@@ -802,6 +823,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
       {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
       {queued && <div className="empty">Queued: the chat appears in the sidebar once it starts</div>}
       <div className="composer-footer">
+        <GridTiles grid="new-chat" props={{ scope }} id="new-chat" />
         {links.length > 0 && (
           <div className="todo-chips" style={{ marginBottom: 6 }}>
             {links.map(l => {
@@ -843,7 +865,21 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
           </div>
         )}
         <div className="chat-options">
-          <ModelSelect value={model || 'opus'} onChange={setModel} />
+          {backends.length > 0 && (
+            <button
+              title={`Runs the chat with ${backend?.command ?? 'claude'}: click for the next backend`}
+              style={{ minWidth: '4em', color: backend && 'color-mix(in srgb, var(--info) 55%, var(--fg))' }}
+              onMouseDown={e => e.preventDefault()}
+              onClick={() => {
+                const next = backends[backends.findIndex(b => b === backend) + 1]
+                setBackend(next?.name ?? '')
+                if (next?.excluded.includes(model || 'opus')) setModel('opus')
+              }}
+            >
+              {backend?.label ?? 'Claude'}
+            </button>
+          )}
+          <ModelSelect value={model || 'opus'} onChange={setModel} excluded={backend?.excluded} />
           <EffortSelect model={MODELS[model] ?? MODELS.opus} value={effort} onChange={setEffort} />
           <FolderPicker
             value={cwd}
@@ -1222,7 +1258,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const loaded = useRef<Message[]>([])
   if (rows) loaded.current = rows
   const messages = loaded.current
-  const { opened, finishedByCall, calledBelow, running } = useSubagents(id, session, !!(row && rows))
+  const { opened, finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!(row && rows))
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
   const mobile = useMobile()
@@ -1450,7 +1486,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     timer = setTimeout(drawBatch, DRAW_PAUSE)
     return () => clearTimeout(timer)
   }, [items])
-  const chips = <ChatTiles session={id} />
+  const chips = <GridTiles grid="chat" props={{ session: id }} id="chat" />
   return (
     <div
       ref={card}
@@ -1506,6 +1542,11 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                   ·{' '}
                 </>
               )}
+              {backend && (
+                <>
+                  <span title={`Runs with ${backend.command}`}>{backend.label}</span> ·{' '}
+                </>
+              )}
               <input
                 key={folder}
                 defaultValue={folder}
@@ -1537,6 +1578,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 className="inline-edit"
                 value={model}
                 disabled={!editable}
+                excluded={backend?.excluded}
                 onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
               />
             </div>
@@ -1804,17 +1846,4 @@ function TranscriptSearch({
       </button>
     </div>
   )
-}
-
-type Tile = { id: string; component: string; props: string }
-
-/** The cards modules place on grid `chat`, shown in every chat's header with its `session`. */
-function ChatTiles({ session }: { session: string }) {
-  const tiles = useQuery<Tile>('ui.tiles', { grid: 'chat' })
-  return tiles?.map(t => <ChatTile key={t.id} tile={t} session={session} />)
-}
-
-function ChatTile({ tile, session }: { tile: Tile; session: string }) {
-  const props = useMemo(() => ({ ...JSON.parse(tile.props || '{}'), session }), [tile.props, session])
-  return <CardSlot component={tile.component} props={props} size="compact" id={`chat/${tile.id}`} />
 }

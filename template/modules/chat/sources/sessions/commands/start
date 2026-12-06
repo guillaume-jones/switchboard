@@ -1,7 +1,7 @@
 #!/bin/zsh
-# sessions.start {prompt, cwd?, model?, effort?, attachments?, disallowed?, origin?, fork?, fork_at?}: starts a Claude Code session held by Switchboard
+# sessions.start {prompt, cwd?, model?, effort?, backend?, attachments?, disallowed?, origin?, fork?, fork_at?}: starts a Claude Code session held by Switchboard
 # (sessions.serve) in cwd (default this folder; ~ is home; a bare name means that folder under ~/Documents) on model (default
-# opus) and thinking effort (default the model's), and succeeds with "started <short id>" once Claude reports its session id. disallowed: space-separated tools
+# opus), thinking effort (default the model's) and backend (a name from config sessions.backends, default claude), and succeeds with "started <short id>" once Claude reports its session id. disallowed: space-separated tools
 # the session can never use. origin: me (only the user's own message box), agent (default: started by an agent) or automation (our own rules).
 # fork, fork_at: starts it as a fork of session fork, ending at its message fork_at, shown as a thread there and loaded at once; its
 # prompt starts with the fork note (config_entries sessions.fork_note), hidden from the transcript.
@@ -27,7 +27,7 @@ Sent by the user from Switchboard:
 $prompt"
 fi
 run=$("$SWB" run start sessions.serve prompt="$(print -r -- $prompt | jq -Rsc 'rtrimstr("\n")')" cwd="$(print -r -- ${cwd:A} | jq -Rr @json)" \
-  model=${SWB_ARG_MODEL:-opus} ${SWB_ARG_EFFORT:+effort=$SWB_ARG_EFFORT} disallowed="$(print -r -- $SWB_ARG_DISALLOWED | jq -Rr @json)" \
+  model=${SWB_ARG_MODEL:-opus} ${SWB_ARG_EFFORT:+effort=$SWB_ARG_EFFORT} ${SWB_ARG_BACKEND:+backend=$SWB_ARG_BACKEND} disallowed="$(print -r -- $SWB_ARG_DISALLOWED | jq -Rr @json)" \
   origin=${SWB_ARG_ORIGIN:-agent} ${SWB_ARG_FORK:+session=$SWB_ARG_FORK} ${SWB_ARG_FORK_AT:+fork_at=$SWB_ARG_FORK_AT} 2>&1) || finish failure "$run"
 dir=$SWITCHBOARD_HOME/data/runs/$run
 zmodload zsh/zselect

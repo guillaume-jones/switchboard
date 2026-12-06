@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""sessions.serve {session?, prompt?, cwd, model?, effort?, disallowed?, permission_mode?, origin?, rewind?, fork_at?}: holds a Claude Code session open for Switchboard, as
-`claude -p` reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
+"""sessions.serve {session?, prompt?, cwd, model?, effort?, backend?, disallowed?, permission_mode?, origin?, rewind?, fork_at?}: holds a Claude Code session open for Switchboard, as
+`claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
 the turn and its background tasks. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
 Exits once Claude has been idle for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
@@ -73,6 +73,14 @@ resume_at = args.get("fork_at") or args.get("rewind") and parent(args["rewind"])
 if args.get("rewind") and not resume_at:
     finish("failure", "cannot rewind to before the first message")
 
+backend = args.get("backend") or ""
+if backend:
+    backends = json.loads(subprocess.run([os.environ["SWB"], "query", "config_entries", "key=sessions.backends"], capture_output=True, text=True).stdout or "[]")
+    lines = (backends[0]["value"] or "").splitlines() if backends else []
+    claude_command = next((words[2] for words in map(str.split, lines) if len(words) > 2 and words[0] == backend), None)
+    if not claude_command:
+        finish("failure", f"no backend {backend} in sessions.backends")
+
 reports = queue.Queue()
 
 
@@ -82,7 +90,7 @@ def report_all():
         if payload["hook_event_name"] == "Stop":
             triaged = subprocess.run([TRIAGE], input=json.dumps(payload), text=True, capture_output=True)
             payload = json.loads(triaged.stdout) if triaged.returncode == 0 else payload
-        subprocess.run([os.environ["SWB"], "write", "sessions.claude_hook", "host=switchboard", "entrypoint=sdk-cli"],
+        subprocess.run([os.environ["SWB"], "write", "sessions.claude_hook", "host=switchboard", "entrypoint=sdk-cli", f"backend={backend}"],
                        input=json.dumps(payload), text=True, capture_output=True)
         reports.task_done()
 
@@ -158,9 +166,10 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
 atexit.register(lambda: decisions and os.path.exists(decisions_path()) and os.remove(decisions_path()))
 
 while True:
-    command = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    command = [claude_command if backend else "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--replay-user-messages", "--thinking-display", "summarized", "--permission-mode", args.get("permission_mode") or "auto",
-               "--permission-prompt-tool", "stdio", "--settings", HOOKS]
+               "--permission-prompt-tool", "stdio"]
+    command += [] if backend else ["--settings", HOOKS]
     command += ["--resume", session or args["session"]] if session or args.get("session") else []
     command += ["--resume-session-at", resume_at] if resume_at else []
     command += ["--fork-session"] if not session and args.get("fork_at") else []

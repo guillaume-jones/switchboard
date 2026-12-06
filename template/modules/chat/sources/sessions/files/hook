@@ -1,5 +1,6 @@
 #!/bin/dash
-# Records a Claude Code hook event (JSON on stdin) in sessions.items, with the host app (bundle id, else $TERM_PROGRAM) and entrypoint it ran under.
+# Records a Claude Code hook event (JSON on stdin) in sessions.items, with the host app (bundle id, else $TERM_PROGRAM), entrypoint and
+# backend ($SWB_BACKEND, a name from config sessions.backends) it ran under.
 # A session Switchboard holds reports through sessions.serve instead, so its own hooks stop here, except for files/decide.
 # A Stop in the Switchboard folder that fails to load is blocked with the errors instead (files/stop), so Claude fixes them first.
 # Any other Stop is triaged first (files/triage) in the background, so the session shows working until then.
@@ -12,7 +13,7 @@ case $payload in *'"Stop"'*)
   [ -n "$block" ] && printf '%s\n' "$block" && exit 0
   triage=1 ;;
 esac
-write() { "${SWB:-swb}" write sessions.claude_hook host="${SWB_SESSION_HOST:-${__CFBundleIdentifier:-$TERM_PROGRAM}}" entrypoint="$CLAUDE_CODE_ENTRYPOINT"; }
+write() { "${SWB:-swb}" write sessions.claude_hook host="${SWB_SESSION_HOST:-${__CFBundleIdentifier:-$TERM_PROGRAM}}" entrypoint="$CLAUDE_CODE_ENTRYPOINT" backend="$SWB_BACKEND"; }
 if [ -n "$triage" ]; then
   printf '%s' "$payload" | python3 "${0%/*}/triage" | write >/dev/null 2>&1 &
 else

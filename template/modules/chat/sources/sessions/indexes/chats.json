@@ -1,12 +1,17 @@
 {
   "view": "sessions_search_chats",
   "key": "{session}",
-  "version": "{turns}:{last_at}:{file_count}:{title}:{folder}",
+  "version": "{turns}:{last_at}:{file_count}:{rev}:{title}:{folder}",
   "ref": "session:{session}",
   "fields": {
     "title": {
       "type": "text",
       "boost": 3,
+      "show": "full"
+    },
+    "item_titles": {
+      "type": "text",
+      "boost": 2,
       "show": "full"
     },
     "transcript": {
@@ -20,6 +25,9 @@
     "folder": {
       "type": "path",
       "show": "full"
+    },
+    "items": {
+      "type": "keyword"
     },
     "last_at": {
       "type": "date"

@@ -300,7 +300,7 @@ button:is([aria-pressed='true'], [aria-current='page']):not(:disabled) {
   padding: 6px calc(10px + var(--bottom-edge, 0px)) calc(10px + var(--bottom-edge, 0px));
   transition: padding 0.15s ease-out;
 }
-:root[data-mobile] .composer-footer:focus-within {
+:root[data-mobile] .composer-footer:has(.composer:focus-within) {
   padding: 4px 6px 6px;
 }
 .chip.file {
@@ -1789,6 +1789,9 @@ button.round,
   padding-left: 46px;
   align-items: flex-start;
 }
+:root[data-mobile] .board-header.single-line {
+  padding-block: 3px;
+}
 .transcript-search {
   display: flex;
   align-items: center;
@@ -1950,6 +1953,9 @@ button.health .dot {
 }
 :root[data-mobile] .folder-picker input {
   font-size: 16px;
+}
+:root[data-mobile] :is(.chat-options > button, .chat-options select, .folder-picker input) {
+  border-radius: 21px;
 }
 .folder-picker input[aria-invalid='true'] {
   border-color: var(--bad);

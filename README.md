@@ -15,27 +15,6 @@ The UI & data lives in `~/.switchboard` and can be changed at any time while pro
 - **Linux**: [Switchboard.deb](https://github.com/guillaume-jones/switchboard/releases/latest/download/Switchboard.deb) or [Switchboard.rpm](https://github.com/guillaume-jones/switchboard/releases/latest/download/Switchboard.rpm)
   - `sudo apt install ./Switchboard.deb` or `sudo dnf install ./Switchboard.rpm`
 
-### Template
-
-On first start the app creates `~/.switchboard` from the default [`template/`](template) as a git repo. This is the repo your agents can freely edit to add data or UI.
-
-The default template is a set of modules under `modules/`, each adding sources, cards and settings on top of the ones it requires:
-
-- `base`: boards, tiles, settings, attention and shared card helpers
-- `term`: terminals
-- `docs`: file previews
-- `chat`: full chat interface (w/ dictation on Mac)
-- `projects`: projects & todos
-- `github`: GitHub PRs
-- `shell`: the root card and boards tying the others together
-
-It uses the Claude harness, but this can be swapped out freely.
-To track every agent session, not just those launched from Switchboard, merge the `hooks` from `modules/chat/sources/sessions/files/claude-hooks.json` into your agent config.
-
-Each module remembers where it came from in `.origin`: `swb module pull` merges upstream changes into your edited copy, `swb module add <git url> <path>` adds a module from another repo, and `swb module push` sends your changes back. See `swb module --help`.
-
-To start from another template instead, use `swb init <git url>`.
-
 ### Use from your phone
 
 The app can serve a mobile web app over Tailscale, with notifications & offline caching when the desktop disconnects.
@@ -57,6 +36,28 @@ make install
 open /Applications/Switchboard.app # MacOS
 switchboard & # Linux
 ```
+
+## Template
+
+On first start the app creates `~/.switchboard` as a git repo from the default [`template/`](template). Your agents can freely edit it to add data or UI.
+
+To start from another template instead, use `swb init <git url>`.
+
+## Modules
+
+`~/.switchboard` is a set of modules under `modules/`, each adding sources, cards and settings on top of the modules it requires. Modules can be added from, pulled from and pushed to other git repos: see `swb --help`.
+
+The default template has:
+
+- `base`: boards, settings, attention, and the helpers and styles every module requires
+- `term`: terminals
+- `docs`: file previews
+- `chat`: full chat interface (w/ dictation on Mac)
+- `projects`: projects & todos
+- `github`: GitHub PRs
+- `shell`: the sidebar and root card, built on `base`, `chat`, `projects` and `term`
+
+`chat` uses the Claude harness, but this can be swapped out freely. To track every agent session, not just those launched from Switchboard, merge the `hooks` from `modules/chat/sources/sessions/files/claude-hooks.json` into your agent config.
 
 ## Develop
 

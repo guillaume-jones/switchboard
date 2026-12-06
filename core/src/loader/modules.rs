@@ -1,6 +1,7 @@
 //! Modules: `modules/<name>/`, described by `module.json` and placed by `.origin`, in dependency order, and the naming
 //! rule: a module names only its own sources and cards, those of the modules it requires, and core's.
 
+use super::sql_text::mentions_word;
 use super::{CORE_SOURCE, Diagnostics, Mode, SourceFiles};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -376,18 +377,21 @@ fn sql(text: &str) -> String {
 
 /// `core_ref_details`: the union of every ref type's details view.
 pub(super) fn ref_details_view(modules: &[Module], sources: &[SourceFiles], diags: &mut Diagnostics) -> String {
-    let view_exists = |view: &str| {
-        view.split_once('_').is_some_and(|(source, file)| {
-            sources.iter().any(|s| s.name == source && s.files.contains_key(&format!("views/{file}.sql")))
-        })
+    let view_sql = |view: &str| {
+        let (source, file) = view.split_once('_')?;
+        sources.iter().find(|s| s.name == source)?.files.get(&format!("views/{file}.sql"))
     };
     let mut selects = Vec::new();
     for module in modules {
         for view in module.ref_types.iter().filter_map(|t| t.view.as_deref()) {
-            let select = format!("SELECT ref, title, status, tone, updated FROM \"{view}\"");
-            if !view_exists(view) {
+            let Some(sql) = view_sql(view) else {
                 diags.error(format!("modules/{}/module.json", module.name), format!("ref_types: no view named {view}"));
-            } else if !selects.contains(&select) {
+                continue;
+            };
+            // `updated` came later: a view that never names it predates it.
+            let updated = if mentions_word(&sql.to_lowercase(), "updated") { "updated" } else { "NULL AS updated" };
+            let select = format!("SELECT ref, title, status, tone, {updated} FROM \"{view}\"");
+            if !selects.contains(&select) {
                 selects.push(select);
             }
         }

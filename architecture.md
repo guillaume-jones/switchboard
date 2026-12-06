@@ -88,7 +88,7 @@ A module is the unit of sharing: a folder of sources, cards, rules and fragments
 
 A ref is `<type>:<id>`, e.g. `pr:https://github.com/o/r/pull/1`, `session:<uuid>`, `rule:<id>`. A module owns the types in its `ref_types`: the engine seeds `core.ref_types` from them when a type is not there yet, so `core.ref_type_set` edits survive reloads.
 
-- `renderer` is the card `<Ref>` shows the ref with, `label` its plural name, `pattern` a regex turning pasted text into the ref (first group, else the match), `view` a view of `ref, title, status, tone, updated` for its refs (`updated` is when the ref last changed, in Unix ms, so pickers can offer recent ones first), `grouped` collapses several into one labelled chip, `sort` orders types, and `inherits` shows a linked item's refs of that type on what links it.
+- `renderer` is the card `<Ref>` shows the ref with, `label` its plural name, `pattern` a regex turning pasted text into the ref (first group, else the match), `view` a view of `ref, title, status, tone, updated` for its refs (`updated` is when the ref last changed, in Unix ms, so pickers can offer recent ones first; a view that never names it gets NULL), `grouped` collapses several into one labelled chip, `sort` orders types, and `inherits` shows a linked item's refs of that type on what links it.
 - `core_ref_details` is the union of every type's `view`, so hosts join it instead of another module's views, and branch on the type's fields rather than its name.
 
 ## Inside a source

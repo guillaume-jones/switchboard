@@ -769,7 +769,7 @@ const MODULES: &[(&str, &str)] = &[
     ("modules/a/sources/things/schema.sql", "CREATE TABLE items (\n  id INTEGER PRIMARY KEY\n);\n"),
     (
         "modules/a/sources/things/views/ref_details.sql",
-        "SELECT 'thing:' || id AS ref, 'T' AS title, NULL AS status, NULL AS tone, NULL AS updated FROM things.items",
+        "SELECT 'thing:' || id AS ref, 'T' AS title, NULL AS status, NULL AS tone FROM things.items",
     ),
     ("modules/a/sources/things/writes/add.sql", "INSERT INTO things.items (id) VALUES (:id)"),
     ("modules/a/cards/ThingRef.tsx", "export default () => null\n"),

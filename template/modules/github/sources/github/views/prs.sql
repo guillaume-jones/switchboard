@@ -4,7 +4,8 @@ SELECT p.url AS id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.new
   CASE
     WHEN p.state <> 'OPEN' THEN lower(p.state)
     WHEN p.draft THEN 'draft'
-    WHEN p.ci_failing OR p.merge_state = 'DIRTY' OR p.review_decision = 'CHANGES_REQUESTED' OR p.new_comments > 0 THEN 'needs_action'
+    WHEN p.review_decision = 'CHANGES_REQUESTED' OR p.new_comments > 0 THEN 'commented'
+    WHEN p.ci_failing OR p.merge_state = 'DIRTY' THEN 'needs_action'
     WHEN p.review_decision = 'APPROVED' OR p.raw ->> '$.autoMergeRequest.enabledAt' IS NOT NULL OR p.raw ->> '$.isInMergeQueue' THEN 'ready'
     ELSE 'awaiting_review'
   END AS status,

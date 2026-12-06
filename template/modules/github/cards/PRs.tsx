@@ -27,6 +27,7 @@ type Pr = {
 }
 
 const GROUPS: [string, string, string][] = [
+  ['commented', 'Commented', 'var(--info)'],
   ['needs_action', 'Needs action', 'var(--warn)'],
   ['ready', 'Ready', 'var(--good)'],
   ['awaiting_review', 'Awaiting review', 'var(--accent)'],

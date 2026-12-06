@@ -39,7 +39,15 @@ export function parseRef(text: string, types: RefType[]): Link | undefined {
     const match = t.pattern ? text.match(new RegExp(t.pattern)) : null
     if (match) return { ref: `${t.type}:${match[1] ?? match[0]}`, label: text }
   }
-  if (/^https?:\/\/\S+$/.test(text)) return { ref: `url:${text}`, label: new URL(text).hostname }
+  if (/^https?:\/\/\S+$/.test(text)) return { ref: `url:${text}`, label: hostname(text) }
+}
+
+const hostname = (url: string) => {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url
+  }
 }
 
 /** Links by type, in `sort` order; a type no module declares comes last. */

@@ -602,7 +602,12 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
   return (
     <nav className="sidebar" ref={panel} style={style}>
       {startingChat && (
-        <StartProjectChat item={startingChat} client={client} onStarted={() => setStartingChat(undefined)} />
+        <StartProjectChat
+          key={startingChat.id}
+          item={startingChat}
+          client={client}
+          onStarted={() => setStartingChat(undefined)}
+        />
       )}
       <div className="sidebar-top">
         <input
@@ -805,6 +810,17 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
   )
 }
 
+/** Opens a project's new chat once its links (`workstreams_project_links`) have loaded. */
+function StartProjectChat({ item, client, onStarted }: { item: ProjectItem; client: string; onStarted: () => void }) {
+  const links = useQuery<ProjectLinkRow>('workstreams_project_links', { project: item.id })
+  useEffect(() => {
+    if (!links) return
+    newProjectChat(client, item, links).catch(console.error)
+    onStarted()
+  }, [!links])
+  return null
+}
+
 type NavItemProps = {
   current: boolean
   onClick: () => void
@@ -819,17 +835,6 @@ type NavItemProps = {
 }
 
 /** A row that acts as a button; `action` is a button of its own whose clicks don't reach the row. */
-/** Opens a project's new chat once its links (`workstreams_project_links`) have loaded. */
-function StartProjectChat({ item, client, onStarted }: { item: ProjectItem; client: string; onStarted: () => void }) {
-  const links = useQuery<ProjectLinkRow>('workstreams_project_links', { project: item.id })
-  useEffect(() => {
-    if (!links) return
-    newProjectChat(client, item, links).catch(console.error)
-    onStarted()
-  }, [!links])
-  return null
-}
-
 function NavItem({
   current,
   onClick,

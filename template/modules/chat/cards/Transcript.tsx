@@ -179,6 +179,9 @@ function Thread({
   useEffect(() => {
     if (uncached) run('sessions.transcript', { session: id }).catch(fail)
   }, [uncached])
+  useEffect(() => {
+    if (session) mutate('sessions.seen', { session: id }).catch(console.error)
+  }, [id, session?.updated])
   const decision = session?.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
   const { finishedByCall, calledBelow, running } = useSubagents(id, session, !!session)
   const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd])

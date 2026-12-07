@@ -863,7 +863,8 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
           {backends.length > 0 && (
             <button
               title={`Runs the chat with ${backend?.command ?? 'claude'}: click for the next backend`}
-              style={{ minWidth: '4em', color: backend && 'color-mix(in srgb, var(--info) 55%, var(--fg))' }}
+              className="backend-toggle"
+              style={{ color: backend && 'color-mix(in srgb, var(--info) 55%, var(--fg))' }}
               onMouseDown={e => e.preventDefault()}
               onClick={() => {
                 const next = backends[backends.findIndex(b => b === backend) + 1]
@@ -871,7 +872,11 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
                 if (next?.excluded.includes(model || 'opus')) setModel('opus')
               }}
             >
-              {backend?.label ?? 'Claude'}
+              {[{ name: '', label: 'Claude' }, ...backends].map(b => (
+                <span key={b.name} data-active={b.name === (backend?.name ?? '') || undefined}>
+                  {b.label}
+                </span>
+              ))}
             </button>
           )}
           <ModelSelect value={model || 'opus'} onChange={setModel} excluded={backend?.excluded} />

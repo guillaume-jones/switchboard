@@ -941,6 +941,7 @@ button.option[aria-pressed='true'] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  outline: none;
 }
 .doc-head {
   flex: none;
@@ -995,17 +996,32 @@ button.option[aria-pressed='true'] {
 .image-stage[data-zoomed] img:active {
   cursor: grabbing;
 }
-:root .doc > textarea.doc-text {
+.doc-text {
   flex: 1;
   min-height: 0;
+  display: grid;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+:root .doc-text > :is(div, textarea) {
+  grid-area: 1 / 1;
+  min-width: 0;
   max-height: none;
-  width: 100%;
   padding: 8px 16px;
-  resize: none;
-  background: transparent;
   border: none;
   border-radius: 0;
   box-shadow: none;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.doc-text > textarea {
+  field-sizing: fixed;
+  overflow: hidden;
+}
+.doc-text-mirror {
+  color: transparent;
+  pointer-events: none;
 }
 .doc-edit-bar {
   flex: none;
@@ -1792,7 +1808,7 @@ button.round,
 :root[data-mobile] .board-header.single-line {
   padding-block: 3px;
 }
-.transcript-search {
+.find-bar {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1801,14 +1817,14 @@ button.round,
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.transcript-search input {
+.find-bar input {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
   font-size: 13px;
 }
-.transcript-search .sub {
+.find-bar .sub {
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;

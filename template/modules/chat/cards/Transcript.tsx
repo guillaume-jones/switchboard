@@ -1443,10 +1443,10 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
       if (reopen === 'terminal') openTerminal()
       else if (reopen) openTab(reopen)
     },
-    ...(previewOpen && {
-      close_tab: () =>
-        closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!),
-    }),
+    close_tab: () =>
+      previewOpen
+        ? closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!)
+        : archive(id, true).catch(fail),
   })
   const togglePreview = () => {
     const reopen = preview.closed.at(-1)

@@ -1,13 +1,13 @@
 #!/usr/bin/env -S python3 -I
 """github.scan: saves your open PRs and the 100 last updated closed ones, with review, merge and CI state, the number of
-human code comments in unresolved threads posted after the latest commit and approval, the local checkout among the clone folders (github.clone_roots) and
+human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
 mentions the PR's URL or branch (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
 OPEN = COMMON + """ reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
-  latestOpinionatedReviews(last: 20) { nodes { state submittedAt } }
+  latestOpinionatedReviews(last: 20) { nodes { state } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state
     contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
   reviewThreads(last: 30) { nodes { isResolved comments(last: 20) { nodes { createdAt author { __typename login } } } } }"""
@@ -97,19 +97,21 @@ for pr in data["open"]["nodes"] + data["closed"]["nodes"]:
         continue
     commit = ((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}
     head_at = milliseconds(commit.get("committedDate")) or 0
-    threads = [t for t in (pr.get("reviewThreads") or {}).get("nodes", []) if not t.get("isResolved")]
-    comments = [c for t in threads for c in t["comments"]["nodes"]]
-    human = [c for c in comments if c["author"] and c["author"]["__typename"] == "User" and c["author"]["login"] != me]
-    opinions = (pr.get("latestOpinionatedReviews") or {}).get("nodes", [])
-    reviews = {r["state"] for r in opinions}
-    seen_at = max([head_at] + [milliseconds(r.get("submittedAt")) or 0 for r in opinions if r["state"] == "APPROVED"])
+    unseen = 0
+    for thread in (pr.get("reviewThreads") or {}).get("nodes", []):
+        if thread.get("isResolved"):
+            continue
+        comments = [(milliseconds(c["createdAt"]), c["author"]) for c in thread["comments"]["nodes"] if c["author"]]
+        seen_at = max([head_at] + [at for at, author in comments if author["login"] == me])
+        unseen += sum(at > seen_at and author["__typename"] == "User" and author["login"] != me for at, author in comments)
+    reviews = {r["state"] for r in (pr.get("latestOpinionatedReviews") or {}).get("nodes", [])}
     # reviewDecision is null in repos that don't require reviews
     decision = pr.get("reviewDecision") or next((s for s in ("CHANGES_REQUESTED", "APPROVED") if s in reviews), None)
     repo = pr["repository"]["nameWithOwner"]
     prs.append({"url": pr["url"], "repo": repo, "number": pr["number"], "title": pr["title"], "state": pr["state"],
                 "draft": pr["isDraft"], "review_decision": decision, "merge_state": pr.get("mergeStateStatus"),
                 "ci": (commit.get("statusCheckRollup") or {}).get("state"),
-                "new_comments": sum(milliseconds(c["createdAt"]) > seen_at for c in human),
+                "new_comments": unseen,
                 "folder": folders.get(repo.lower()), "created_at": milliseconds(pr["createdAt"]),
                 "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr),
                 "agent_active": pr["state"] == "OPEN" and bool({pr["url"], pr["headRefName"]} & active)})

@@ -2,5 +2,15 @@
   "description": "Previews and edits of local Markdown, HTML and text files",
   "requires": {
     "base": ""
-  }
+  },
+  "settings": [
+    {
+      "key": "docs.markdown_formatter",
+      "label": "Markdown formatter",
+      "section": "Docs",
+      "kind": "text",
+      "hint": "Command run on a Markdown file after each save, with the file's path appended and its folder as cwd. Empty: no formatting.",
+      "default": "rumdl fmt"
+    }
+  ]
 }

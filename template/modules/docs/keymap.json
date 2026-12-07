@@ -8,5 +8,10 @@
     "key": "cmd-enter",
     "context": "region:doc",
     "action": "save_file"
+  },
+  {
+    "key": "cmd-f",
+    "context": "region:doc",
+    "action": "find"
   }
 ]

@@ -1,7 +1,9 @@
 #!/usr/bin/env -S python3 -I
-"""docs.save {path, content, base}: saves content to a .txt or Markdown file unless it no longer holds base, then restages it for
-docs_files (docs.read)."""
-import json, os, subprocess, sys
+"""docs.save {path, content, base}: saves content to a .txt or Markdown file unless it no longer holds base, formats a Markdown
+file with the docs.markdown_formatter command, then restages it for docs_files (docs.read)."""
+import json, os, shlex, subprocess, sys
+
+note = ""
 
 args = json.loads(sys.stdin.readline())
 path = args["path"]
@@ -16,7 +18,15 @@ try:
         if not failure:
             with open(file, "wb") as f:
                 f.write(args["content"].encode())
+            formatter = json.loads(
+                subprocess.run([os.environ["SWB"], "query", "config_entries", "key=docs.markdown_formatter"], capture_output=True, check=True).stdout
+            )[0]["value"]
+            if formatter and file.lower().endswith((".md", ".markdown")):
+                try:
+                    subprocess.run([*shlex.split(formatter), file], cwd=os.path.dirname(file), capture_output=True, timeout=10)
+                except (OSError, subprocess.TimeoutExpired) as error:
+                    note = f", unformatted ({error})"
             subprocess.run([os.path.join(os.environ["SOURCE_DIR"], "commands", "read")], check=True)
 except OSError as error:
     failure = f"Can't save {path}: {error.strerror}"
-print(json.dumps({"outcome": "failure" if failure else "success", "summary": failure or f"saved {path}"}))
+print(json.dumps({"outcome": "failure" if failure else "success", "summary": failure or f"saved {path}{note}"}))

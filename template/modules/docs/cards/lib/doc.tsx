@@ -5,6 +5,7 @@ import { copyCode, relativePath, renderMarkdown, TXT } from 'base/lib/markdown'
 import mermaid from './mermaid'
 import { DocPath, useDocWatch } from './doc-path'
 import { useDraft } from 'base/lib/drafts'
+import { FindBar } from 'base/lib/find'
 
 mermaid.initialize({
   startOnLoad: false,
@@ -31,8 +32,9 @@ let diagrams = 0
 
 /**
  * A Markdown file or an editable .txt file, kept current by a `docs.watch` run (useDocWatch).
- * Markdown is edited as text from the pencil; edits save with the button, ⌘S or ⌘↩ (`docs.save`), and a Markdown file's
- * check button saves and shows it rendered. An unsaved edit is a draft (`useDraft`) holding the text it started from.
+ * Markdown is edited as text from the pencil; edits save with the buttons, ⌘S or ⌘↩ (`docs.save`, which also formats
+ * Markdown), and a saved Markdown file shows rendered again. An unsaved edit is a draft (`useDraft`) holding the text it
+ * started from. ⌘F searches the text shown, which in the textarea is highlighted on a mirror behind it.
  * Its path (see `DocPath`), as `./…` inside `cwd`, prefixes quotes of its lines (`data-doc-path`); relative links in it
  * resolve against its folder (`data-cwd`). `readOnly` shows it without its path or editing.
  */
@@ -53,6 +55,12 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
   useEffect(() => {
     if (edit && edit.text === row?.text) change(null)
   }, [draft, row?.text])
+  useEffect(() => {
+    if (saveRun?.state !== 'success') return
+    change(null)
+    setEditing(false)
+    setSaveId('')
+  }, [saveRun?.state])
   const save = () => {
     if (!edit || saving) return
     setError('')
@@ -80,17 +88,23 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
 
   const folder = path.slice(0, path.lastIndexOf('/'))
 
-  const rendered = useRef<HTMLDivElement>(null)
+  const doc = useRef<HTMLDivElement>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const [finding, setFinding] = useState(false)
+  const find = () => {
+    setFinding(true)
+    requestAnimationFrame(() => doc.current?.querySelector<HTMLInputElement>('.find-bar input')?.select())
+  }
   const showRendered = useCallback(
     (el: HTMLDivElement | null) => {
-      rendered.current = el
+      body.current = el
       restoreScroll(el)
     },
     [restoreScroll],
   )
   useEffect(() => {
     let current = true
-    rendered.current?.querySelectorAll('code.language-mermaid').forEach(code => {
+    body.current?.querySelectorAll('code.language-mermaid').forEach(code => {
       const block = code.closest('.code-block')!
       mermaid.render(`mermaid-${++diagrams}`, code.textContent ?? '').then(
         ({ svg }) => {
@@ -119,8 +133,8 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
   useDocWatch(path)
 
   return (
-    <Region name="doc" actions={edit ? { save_file: save } : {}}>
-      <div className="doc" data-read-only={readOnly || undefined}>
+    <Region name="doc" actions={edit ? { find, save_file: save } : { find }}>
+      <div ref={doc} tabIndex={-1} className="doc" data-read-only={readOnly || undefined}>
         {!readOnly && (
           <div className="doc-head">
             <DocPath path={path} cwd={cwd} />
@@ -132,32 +146,39 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
                 aria-label={edit ? 'Save and show rendered' : editing ? 'Show rendered' : 'Edit'}
                 aria-pressed={editing}
                 disabled={saving}
-                onClick={() => {
-                  save()
-                  setEditing(!editing)
-                }}
+                onClick={() => (edit ? save() : setEditing(!editing))}
               >
                 <Icon name={edit ? 'check' : editing ? 'eye' : 'pencil'} />
               </button>
             )}
           </div>
         )}
+        {finding && (
+          <FindBar
+            root={body}
+            deps={[editing, edit?.text ?? row?.text, html]}
+            label="Search this file"
+            onClose={() => setFinding(false)}
+          />
+        )}
         {row?.error ? (
           <div className="empty">{row.error}</div>
         ) : (isText || editing) && row?.text != null ? (
           <>
-            <textarea
-              ref={restoreScroll}
-              onScroll={saveScroll}
-              className="doc-text"
-              aria-label={path}
-              value={edit?.text ?? row.text}
-              readOnly={readOnly || saving}
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              onChange={e => change({ text: e.target.value, base: edit?.base ?? row.text! })}
-            />
+            <div ref={restoreScroll} onScroll={saveScroll} className="doc-text">
+              <div ref={body} className="doc-text-mirror" aria-hidden>
+                {(edit?.text ?? row.text) + ' '}
+              </div>
+              <textarea
+                aria-label={path}
+                value={edit?.text ?? row.text}
+                readOnly={readOnly || saving}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                onChange={e => change({ text: e.target.value, base: edit?.base ?? row.text! })}
+              />
+            </div>
             {edit && (
               <div className="doc-edit-bar">
                 <span role="status">{failed || (saving ? 'Saving…' : 'Unsaved')}</span>

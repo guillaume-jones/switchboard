@@ -31,7 +31,7 @@ export default function PRRef({ ref, label, status, context, ...details }: CardP
           )}
         </>
       ) : (
-        clip(label ?? title)
+        clip(label?.replace(/^[\w.-]+\//, '') ?? title)
       )}
     </a>
   )

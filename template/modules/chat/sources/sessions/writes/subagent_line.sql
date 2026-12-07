@@ -2,8 +2,12 @@ INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, d
 SELECT id, session, activity, at, at, done, model, effort, cwd FROM (
   SELECT l.value ->> '$.agentId' AS id, l.value ->> '$.sessionId' AS session, l.value ->> '$.timestamp' AS at,
     CASE l.value ->> '$.type'
-      WHEN 'assistant' THEN l.value ->> '$.message.stop_reason' IS 'end_turn'
-      WHEN 'user' THEN 0
+      WHEN 'assistant' THEN l.value ->> '$.message.stop_reason' IS 'end_turn' OR EXISTS (
+        SELECT 1 FROM json_each(l.value, '$.message.content') AS c
+        WHERE json_type(l.value, '$.message.content') = 'array' AND c.value ->> '$.name' = 'SubagentHandback')
+      WHEN 'user' THEN CASE WHEN NOT EXISTS (
+        SELECT 1 FROM json_each(l.value, '$.message.content') AS c
+        WHERE json_type(l.value, '$.message.content') = 'array' AND c.value ->> '$.type' = 'tool_result') THEN 0 END
     END AS done,
     nullif(l.value ->> '$.message.model', '<synthetic>') AS model, l.value ->> '$.effort' AS effort, l.value ->> '$.cwd' AS cwd,
     (SELECT trim((c.value ->> '$.name') || ' ' || coalesce(c.value ->> '$.input.description', c.value ->> '$.input.command',

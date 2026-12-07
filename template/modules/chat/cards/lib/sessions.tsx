@@ -804,7 +804,7 @@ export function MessageBox({
   modes?: Exclude<SendMode, 'send'>[]
 }) {
   const [text, setText] = useDraft(draft)
-  const commandRows = useQuery<{ cwd: string; name: string }>('sessions_commands') ?? []
+  const commandRows = useQuery<{ cwd: string; name: string; skill: number }>('sessions_commands') ?? []
   const ownRows = commandRows.filter(c => c.cwd === cwd)
   const commands = [...new Set((ownRows.length ? ownRows : commandRows).map(c => c.name))].filter(
     name => !name.startsWith('_'),
@@ -918,7 +918,10 @@ export function MessageBox({
     if (uploading.length || dictating) return
     for (const [, used] of text.matchAll(/(?:^|\s)\/(\S+)/g))
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
-    onSend(text.trim(), parseFiles(filesDraft), mode)
+    const message = text.trim()
+    const leading = /^\/(\S+)/.exec(message)?.[1]
+    const isSkill = (ownRows.length ? ownRows : commandRows).some(c => c.skill && c.name === leading)
+    onSend(isSkill ? ` ${message}` : message, parseFiles(filesDraft), mode)
     if (mobile) box.current?.blur()
   }
   const [expanded, setExpanded] = useState<false | 'open' | 'closing'>(false)

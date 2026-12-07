@@ -132,6 +132,7 @@ CREATE TABLE folders (
 CREATE TABLE commands (
   cwd TEXT NOT NULL,
   name TEXT NOT NULL,
+  skill INTEGER NOT NULL DEFAULT 0, -- Claude can load it itself, so a message starting with it can be sent as text
   PRIMARY KEY (cwd, name)
 );
 

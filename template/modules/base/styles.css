@@ -1937,6 +1937,16 @@ button.health .dot {
   box-shadow: var(--shadow);
   font-size: 13px;
 }
+.backend-toggle {
+  display: grid;
+  justify-items: center;
+}
+.backend-toggle > span {
+  grid-area: 1 / 1;
+}
+.backend-toggle > span:not([data-active]) {
+  visibility: hidden;
+}
 .folder-picker {
   position: relative;
   flex: 1;

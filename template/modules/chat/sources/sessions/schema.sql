@@ -222,7 +222,7 @@ CREATE TABLE preview_state (
   PRIMARY KEY (session, client)
 );
 
--- What the chats index (indexes/chats.json) searches, from every transcript line (sessions-search-lines) and sessions.search-backfill:
+-- What the chats index (indexes/chats.json) searches, from every transcript line (sessions-search-lines):
 -- each prompt and reply's text, without tool calls, tool results or thinking. Text is last, so counts and dates skip it.
 CREATE TABLE search_texts (
   uuid TEXT PRIMARY KEY NOT NULL,

@@ -62,6 +62,17 @@ function Merging({ runId, onError, onDone }: { runId: string; onError: (error: s
   )
 }
 
+/** The tone of each PR status, the same on every card. `github_ref_details` keeps merged and closed `muted` so pickers skip them. */
+export const PR_TONES: Record<string, string> = {
+  commented: 'info',
+  needs_action: 'warn',
+  ready: 'good',
+  awaiting_review: 'accent',
+  draft: 'muted',
+  merged: 'good',
+  closed: 'muted',
+}
+
 const DAY = 86_400_000
 
 /** How long a PR has waited for review since it was first posted, ticking every minute. */

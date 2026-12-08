@@ -4,7 +4,7 @@ import { Icon, type IconName } from 'base/lib/icons'
 import { Disclosure } from 'base/lib/disclosure'
 import { matches, useSearch } from 'base/lib/scan'
 import { useMobile } from 'base/lib/theme'
-import { canSquash, MergeButton, newPrChat, Waiting } from './lib/prs'
+import { canSquash, MergeButton, newPrChat, PR_TONES, Waiting } from './lib/prs'
 
 type Pr = {
   id: string
@@ -26,13 +26,13 @@ type Pr = {
   posts: string
 }
 
-const GROUPS: [string, string, string][] = [
-  ['commented', 'Commented', 'var(--info)'],
-  ['needs_action', 'Needs action', 'var(--warn)'],
-  ['ready', 'Ready', 'var(--good)'],
-  ['awaiting_review', 'Awaiting review', 'var(--accent)'],
-  ['draft', 'Drafts', 'var(--muted)'],
-  ['merged', 'Merged', 'var(--good)'],
+const GROUPS: [string, string][] = [
+  ['commented', 'Commented'],
+  ['needs_action', 'Needs action'],
+  ['ready', 'Ready'],
+  ['awaiting_review', 'Awaiting review'],
+  ['draft', 'Drafts'],
+  ['merged', 'Merged'],
 ]
 const CI: Record<string, [IconName, string, string]> = {
   SUCCESS: ['check', 'CI passed', 'var(--good)'],
@@ -151,12 +151,12 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
   )
 
   const groups = (rows: Pr[]) =>
-    GROUPS.map(([status, label, color]) => {
+    GROUPS.map(([status, label]) => {
       const matching = rows.filter(pr => pr.status === status)
       return (
         matching.length > 0 && (
           <div key={status}>
-            <div className="group-heading" style={{ '--tone': color } as CSSProperties}>
+            <div className="group-heading" data-tone={PR_TONES[status]}>
               {label} <span className="count">{matching.length}</span>
             </div>
             {matching.map(row)}

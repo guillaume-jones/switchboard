@@ -1,11 +1,12 @@
 import { type CardProps } from 'switchboard'
 import { clip, PLAIN, refId, type Link } from 'base/lib/links'
+import { PR_TONES } from './lib/prs'
 
 /** A `pr:` ref: the PR's title and status, opening it on GitHub. */
 export default function PRRef({ ref, label, status, context, ...details }: CardProps<Link & { context?: string }>) {
   const url = refId(ref)
   const title = details.title ?? label ?? url
-  const tone = details.tone ?? undefined
+  const tone = PR_TONES[status ?? ''] ?? details.tone ?? undefined
   return (
     <a
       href={url}

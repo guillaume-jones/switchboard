@@ -445,7 +445,7 @@ const Working = ({
   const seconds = since ? Math.max(0, Math.round((now - Date.parse(since)) / 1000)) : 0
   const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
   return (
-    <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+    <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, minWidth: 0 }}>
       {icon && (
         <span style={{ color: 'var(--muted)' }}>
           <Icon name={icon} />

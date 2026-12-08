@@ -760,6 +760,8 @@ button.option[aria-pressed='true'] {
   font-weight: normal;
   justify-content: flex-start;
   text-align: left;
+  contain: inline-size;
+  overflow: hidden;
 }
 .transcript-item:not([data-near]) {
   content-visibility: auto;

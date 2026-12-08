@@ -2631,6 +2631,21 @@ button.disclosure[aria-expanded='true'] svg {
   text-decoration: none;
   font-variant-numeric: tabular-nums;
 }
+.deps-pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 1px 0 0 18px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.deps-pr-meta:empty {
+  display: none;
+}
+.deps-pr-meta > .deps-after {
+  margin: 0;
+}
 .deps-after {
   margin: 1px 0 0 18px;
   font-size: 11px;

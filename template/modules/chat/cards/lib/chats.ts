@@ -21,7 +21,8 @@ export type ChatContext = { ref: string; label: string; text: string; links?: Ch
 
 /**
  * Opens a new chat with its drafts set: under `new:<scope>` when given, else the unscoped new chat. With `keep`, drafts
- * already written are kept, so reopening a project's new chat does not clobber it.
+ * already written are kept, so reopening a project's new chat does not clobber it. `cwdRun` starts a command that sets
+ * the folder draft, and returns its run id: sending waits for that run.
  */
 export async function newChat(
   client: string,
@@ -29,14 +30,23 @@ export async function newChat(
     scope = '',
     prompt = '',
     cwd = '',
+    cwdRun,
     links = [],
     keep = false,
-  }: { scope?: string; prompt?: string; cwd?: string; links?: ChatContext[]; keep?: boolean },
+  }: {
+    scope?: string
+    prompt?: string
+    cwd?: string
+    cwdRun?: () => Promise<string>
+    links?: ChatContext[]
+    keep?: boolean
+  },
 ) {
   const prefix = scope ? `NewChat.${scope}.` : 'NewChat.'
   const write = keep ? 'ui.draft_init' : 'ui.draft_set'
   await mutate(write, { key: `${prefix}prompt`, text: prompt })
   await mutate(write, { key: `${prefix}links`, text: links.length ? JSON.stringify(links) : '' })
   await mutate(write, { key: `${prefix}cwd`, text: cwd })
+  if (cwdRun) await mutate('ui.draft_set', { key: `${prefix}cwd_run`, text: await cwdRun() })
   return openChat(client, scope ? NEW_CHAT + scope : '')
 }

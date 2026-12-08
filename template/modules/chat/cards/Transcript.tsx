@@ -700,6 +700,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const [files, setFiles] = useDraft(`${scope}files`)
   const [stash, setStash] = useDraft(`${scope}stash`)
   const [pinned, setPinned] = useDraft(`${scope}cwd`)
+  const [cwdRun, setCwdRun] = useDraft(`${scope}cwd_run`)
   const [model, setModel] = useDraft('NewChat.model')
   const [effort, setEffort] = useDraft('NewChat.effort')
   const [backendName, setBackend] = useDraft('NewChat.backend')
@@ -717,6 +718,9 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const shortId = started?.state === 'success' ? started.summary?.match(/^started (\w+)/)?.[1] : undefined
   const session = useQuery<Session>('sessions_items', { short_id: shortId ?? '' })?.[0]
   const queued = !!runId && !started && !navigator.onLine
+  const folderRun = useQuery<Run>('core_runs', { id: cwdRun })?.[0]
+  const preparing = !!cwdRun && folderRun?.state !== 'success' && folderRun?.state !== 'failure'
+  const [held, setHeld] = useState<{ prompt: string; files: Attachment[] }>()
 
   useEffect(() => {
     if (started?.state !== 'failure') return
@@ -737,6 +741,14 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
       )
     openChat(client, session.id).catch((e: Error) => setError(e.message))
   }, [session?.id, queued])
+
+  useEffect(() => {
+    if (!cwdRun || preparing) return
+    setCwdRun('')
+    if (folderRun?.state === 'failure') setError(`Could not prepare the folder: ${folderRun.summary ?? 'failed'}`)
+    else if (held) start(held.prompt, held.files)
+    setHeld(undefined)
+  }, [cwdRun, preparing])
 
   const cancelDictation = useCancelDictation()
   useActions({ dictate: dictateHotkey, ...(cancelDictation && { cancel_dictation: cancelDictation }) })
@@ -760,6 +772,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
 
   const start = (prompt: string, files: Attachment[]) => {
     if (!prompt || runId) return
+    if (preparing) return setHeld({ prompt, files })
     setError('')
     contexts.current = links.flatMap(contextRefs)
     const lines = links.flatMap(contextLines)
@@ -817,6 +830,11 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
       <div style={{ flex: 1 }} />
       {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
       {queued && <div className="empty">Queued: the chat appears in the sidebar once it starts</div>}
+      {preparing && (
+        <div className="empty">
+          {held ? 'Sends once the folder is ready…' : 'Preparing the folder: sending waits for it…'}
+        </div>
+      )}
       <div className="composer-footer">
         <GridTiles grid="new-chat" props={{ scope }} id="new-chat" />
         {links.length > 0 && (
@@ -895,7 +913,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
             placeholder="Ask Claude"
             onSend={start}
             onError={setError}
-            button={runId && !queued ? <Spinner /> : undefined}
+            button={(runId && !queued) || held ? <Spinner /> : undefined}
             onKeyDown={e => {
               if (e.key !== 'Escape' || !dirty) return
               e.preventDefault()

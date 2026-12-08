@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
-human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, the local checkout among the clone folders (github.clone_roots) and
+human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
+last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
 mentions the PR's URL or branch (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
@@ -107,13 +108,15 @@ prs = []
 for pr in open_prs + closed_prs:
     commit = ((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}
     head_at = milliseconds(commit.get("committedDate")) or 0
-    unseen = 0
+    unseen, bot_at = 0, None
     for thread in (pr.get("reviewThreads") or {}).get("nodes", []):
         if thread.get("isResolved"):
             continue
         comments = [(milliseconds(c["createdAt"]), c["author"]) for c in thread["comments"]["nodes"] if c["author"]]
         seen_at = max([head_at] + [at for at, author in comments if author["login"] == me])
         unseen += sum(at > seen_at and author["__typename"] == "User" and author["login"] != me for at, author in comments)
+        replied_at = max([0] + [at for at, author in comments if author["login"] == me])
+        bot_at = max([bot_at or 0] + [at for at, author in comments if at > replied_at and author["__typename"] == "Bot"]) or None
     reviews = {r["state"] for r in (pr.get("latestOpinionatedReviews") or {}).get("nodes", [])}
     # reviewDecision is null in repos that don't require reviews
     decision = pr.get("reviewDecision") or next((s for s in ("CHANGES_REQUESTED", "APPROVED") if s in reviews), None)
@@ -121,7 +124,7 @@ for pr in open_prs + closed_prs:
     prs.append({"url": pr["url"], "repo": repo, "number": pr["number"], "title": pr["title"], "state": pr["state"],
                 "draft": pr["isDraft"], "review_decision": decision, "merge_state": pr.get("mergeStateStatus"),
                 "ci": (commit.get("statusCheckRollup") or {}).get("state"),
-                "new_comments": unseen,
+                "new_comments": unseen, "bot_comment_at": bot_at,
                 "folder": folders.get(repo.lower()), "created_at": milliseconds(pr["createdAt"]),
                 "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr),
                 "agent_active": pr["state"] == "OPEN" and bool({pr["url"], pr["headRefName"]} & active)})

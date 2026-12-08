@@ -14,7 +14,8 @@ CREATE TABLE prs (
   closed_at INTEGER,
   raw TEXT,
   fetched_at INTEGER NOT NULL,
-  agent_active INTEGER
+  agent_active INTEGER,
+  bot_comment_at INTEGER
 );
 
 CREATE TABLE posts (

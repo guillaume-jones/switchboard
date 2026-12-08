@@ -9,7 +9,7 @@ SELECT p.url AS id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.new
     WHEN p.review_decision = 'APPROVED' OR p.raw ->> '$.autoMergeRequest.enabledAt' IS NOT NULL OR p.raw ->> '$.isInMergeQueue' THEN 'ready'
     ELSE 'awaiting_review'
   END AS status,
-  p.draft, p.review_decision, p.ci_failing, coalesce(p.agent_active, 0) AS agent_active,
+  p.draft, p.review_decision, p.ci_failing, coalesce(p.agent_active, 0) AS agent_active, p.bot_comment_at,
   p.raw ->> '$.commits.nodes[0].commit.oid' AS head_sha,
   coalesce(unixepoch(p.raw ->> '$.updatedAt') * 1000, p.closed_at, p.created_at) AS updated_at,
   (SELECT min(po.posted_at) FROM github.posts po WHERE po.url = p.url) AS posted_at,
@@ -17,7 +17,7 @@ SELECT p.url AS id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.new
    FROM (SELECT po.ref, po.label, po.posted_at FROM github.posts po WHERE po.url = p.url ORDER BY po.posted_at) po) AS posts
 FROM (
   SELECT pr.url, pr.repo, pr.number, pr.title, pr.state, pr.draft, pr.review_decision, pr.merge_state, pr.ci, pr.new_comments,
-    pr.folder, pr.created_at, pr.closed_at, pr.raw, pr.agent_active,
+    pr.folder, pr.created_at, pr.closed_at, pr.raw, pr.agent_active, pr.bot_comment_at,
     coalesce(pr.ci, '') IN ('FAILURE', 'ERROR') AND (
       pr.raw -> '$.commits.nodes[0].commit.statusCheckRollup.contexts' IS NULL OR EXISTS (
         SELECT 1 FROM json_each(pr.raw, '$.commits.nodes[0].commit.statusCheckRollup.contexts.nodes') c

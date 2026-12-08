@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""github.scan: saves your open PRs and the 100 last updated closed ones, with review, merge and CI state, the number of
+"""github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
 mentions the PR's URL or branch (agent_active)."""
@@ -11,15 +11,29 @@ OPEN = COMMON + """ reviewDecision mergeStateStatus isInMergeQueue autoMergeRequ
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state
     contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
   reviewThreads(last: 30) { nodes { isResolved comments(last: 20) { nodes { createdAt author { __typename login } } } } }"""
-QUERY = f"""{{ viewer {{ login }}
-  open: search(query: "is:pr author:@me is:open archived:false", type: ISSUE, first: 50) {{ nodes {{ ... on PullRequest {{ {OPEN} }} }} }}
-  closed: search(query: "is:pr author:@me is:closed sort:updated-desc", type: ISSUE, first: 100) {{ nodes {{ ... on PullRequest {{ {COMMON} }} }} }}
+PAGE = """query($after: String) {{ viewer {{ login }}
+  search(query: "{query}", type: ISSUE, first: {size}, after: $after) {{
+    pageInfo {{ hasNextPage endCursor }} nodes {{ ... on PullRequest {{ {fields} }} }} }}
 }}"""
 
 
 def fail(summary):
     print(json.dumps({"outcome": "failure", "summary": summary}))
     sys.exit(1)
+
+
+def search(query, fields, size):
+    nodes, after = [], []
+    while True:
+        response = subprocess.run(["gh", "api", "graphql", "-f", "query=" + PAGE.format(query=query, size=size, fields=fields),
+                                   *after], capture_output=True, text=True)
+        if response.returncode:
+            fail((response.stderr.strip().splitlines() or ["gh failed"])[0])
+        data = json.loads(response.stdout)["data"]
+        nodes += [n for n in data["search"]["nodes"] if n]
+        if not data["search"]["pageInfo"]["hasNextPage"]:
+            return data["viewer"]["login"], nodes
+        after = ["-f", "after=" + data["search"]["pageInfo"]["endCursor"]]
 
 
 def swb(*args, **options):
@@ -83,18 +97,14 @@ def mentioned(markers):
 
 if not shutil.which("gh"):
     fail("Install the GitHub CLI (gh), then run gh auth login")
-response = subprocess.run(["gh", "api", "graphql", "-f", f"query={QUERY}"], capture_output=True, text=True)
-if response.returncode:
-    fail((response.stderr.strip().splitlines() or ["gh failed"])[0])
-data = json.loads(response.stdout)["data"]
-me = data["viewer"]["login"]
+yesterday = datetime.date.today() - datetime.timedelta(days=1)
+me, open_prs = search("is:pr author:@me is:open archived:false", OPEN, 10)
+_, closed_prs = search(f"is:pr author:@me is:closed closed:>={yesterday}", COMMON, 50)
 folders = checkouts()
-active = mentioned({m for pr in data["open"]["nodes"] if pr for m in (pr["url"], pr["headRefName"])})
+active = mentioned({m for pr in open_prs for m in (pr["url"], pr["headRefName"])})
 
 prs = []
-for pr in data["open"]["nodes"] + data["closed"]["nodes"]:
-    if not pr:
-        continue
+for pr in open_prs + closed_prs:
     commit = ((pr.get("commits") or {}).get("nodes") or [{}])[0].get("commit") or {}
     head_at = milliseconds(commit.get("committedDate")) or 0
     unseen = 0

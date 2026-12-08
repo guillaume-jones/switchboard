@@ -33,4 +33,8 @@ FROM json_each(:payload) AS m
 JOIN json_each(iif(json_type(m.value, '$.message.content') = 'array', m.value -> '$.message.content', '[]')) AS c
 WHERE m.value ->> '$.type' = 'assistant' AND m.value ->> '$.sessionId' IS NOT NULL
   AND c.value ->> '$.type' = 'tool_use' AND c.value ->> '$.name' = 'Bash' AND c.value ->> '$.id' IS NOT NULL
-  AND c.value ->> '$.input.command' IS NOT NULL
+  AND c.value ->> '$.input.command' IS NOT NULL;
+INSERT OR IGNORE INTO sessions.search_providers (session, provider)
+SELECT DISTINCT m.value ->> '$.sessionId', iif(m.value ->> '$.message.id' LIKE 'msg\_bdrk\_%' ESCAPE '\', 'bedrock', 'anthropic')
+FROM json_each(:payload) AS m
+WHERE m.value ->> '$.type' = 'assistant' AND m.value ->> '$.sessionId' IS NOT NULL AND m.value ->> '$.message.id' LIKE 'msg\_%' ESCAPE '\'

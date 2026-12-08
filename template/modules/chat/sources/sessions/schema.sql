@@ -243,6 +243,13 @@ CREATE TABLE search_files (
   PRIMARY KEY (session, path)
 );
 
+-- Which API served a session's replies, from their message ids: `bedrock` for msg_bdrk_ ids, `anthropic` for other msg_ ids.
+CREATE TABLE search_providers (
+  session TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  PRIMARY KEY (session, provider)
+);
+
 -- Bash calls of every session and its subagents, for sessions.search-bash to find the files they touched; parsed_at once it has.
 CREATE TABLE search_commands (
   id TEXT PRIMARY KEY NOT NULL,

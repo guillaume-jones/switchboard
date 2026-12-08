@@ -1,7 +1,7 @@
 {
   "view": "sessions_search_chats",
   "key": "{session}",
-  "version": "{turns}:{last_at}:{file_count}:{rev}:{title}:{folder}",
+  "version": "{turns}:{last_at}:{file_count}:{rev}:{title}:{folder}:{provider}",
   "ref": "session:{session}",
   "fields": {
     "title": {
@@ -28,6 +28,10 @@
     },
     "items": {
       "type": "keyword"
+    },
+    "provider": {
+      "type": "keyword",
+      "show": "full"
     },
     "last_at": {
       "type": "date"

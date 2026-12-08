@@ -1,0 +1,8 @@
+{
+  "id": "sessions-agents-new",
+  "when": { "view": "sessions_unsynced" },
+  "key": "{id}",
+  "run": "sessions.sync",
+  "into": "sessions.agents_sync",
+  "max_per_hour": 120
+}

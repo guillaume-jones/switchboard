@@ -1,10 +1,10 @@
 #!/bin/bash
-# github.checkout {repo, number, branch?, draft?}: checks out a PR in a git worktree in github.worktrees_dir. With branch,
+# github.checkout {repo, number, branch?, draft?, prompt?, model?, origin?}: checks out a PR in a git worktree in github.worktrees_dir. With branch,
 # that is the clone or worktree that already has the branch checked out, else a new worktree <name>-<branch>, fast-forwarded
 # to the remote; without, a clone or worktree with a branch at the PR head, else a detached worktree <name>-pr<number> of it. The clone is the repo's checkout found by
 # github.scan, else one in github.clone_roots, else a new one in the first of those; its .venv and node_modules are
 # symlinked into new worktrees. Without github.worktrees_dir, the clone itself is used as is. Opens the folder in Zed, or
-# with draft, writes it to that draft (such as NewChat.cwd).
+# with draft, writes it to that draft (such as NewChat.cwd), or with prompt, starts a session there (sessions.start).
 set -euo pipefail
 setting() { "$SWB" query config_entries key="$1" | jq -r '.[0].value // ""'; }
 repo=$SWB_ARG_REPO n=$SWB_ARG_NUMBER name=${SWB_ARG_REPO#*/} branch=${SWB_ARG_BRANCH:-}
@@ -67,7 +67,10 @@ elif ! [ "$wt" -ef "$base" ]; then
     [ -d "$wt/$(dirname "$p")" ] && [ ! -e "$wt/$p" ] && ln -s "$base/$p" "$wt/$p" || true
   done
 fi
-if [ -n "${SWB_ARG_DRAFT:-}" ]; then
+if [ -n "${SWB_ARG_PROMPT:-}" ]; then
+  "$SWB" run start sessions.start prompt="$(jq -nc --arg p "$SWB_ARG_PROMPT" '$p')" cwd="$(jq -nc --arg p "$wt" '$p')" \
+    model="${SWB_ARG_MODEL:-opus}" origin="${SWB_ARG_ORIGIN:-agent}" >/dev/null
+elif [ -n "${SWB_ARG_DRAFT:-}" ]; then
   "$SWB" write ui.draft_set key="$SWB_ARG_DRAFT" text="$wt" >/dev/null
 else
   zed "$wt"

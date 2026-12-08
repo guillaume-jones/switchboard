@@ -4,8 +4,8 @@ import { Icon } from 'base/lib/icons'
 import { newChat } from 'chat/lib/chats'
 
 /**
- * Opens a new chat about a PR, in its folder. While the PR is open and has a local checkout, `github.checkout` then moves
- * the chat's folder to a checkout of its branch.
+ * Opens a new chat about a PR, in its folder. While the PR is open and has a local checkout, `github.checkout` moves the
+ * chat's folder to a checkout of its branch before the first message is sent.
  */
 export async function newPrChat(
   pr: { url: string; repo: string; number: number; folder: string | null; branch: string | null; is_open: number },
@@ -13,8 +13,13 @@ export async function newPrChat(
 ) {
   const { url, repo, number, folder, branch, is_open } = pr
   const label = `${repo}#${number}`
-  await newChat(client, { cwd: folder ?? '', links: [{ ref: `pr:${url}`, label, text: `- ${label}: ${url}` }] })
-  if (folder && branch && is_open) await run('github.checkout', { repo, number, branch, draft: 'NewChat.cwd' })
+  await newChat(client, {
+    cwd: folder ?? '',
+    links: [{ ref: `pr:${url}`, label, text: `- ${label}: ${url}` }],
+    ...(folder &&
+      branch &&
+      is_open && { cwdRun: () => run('github.checkout', { repo, number, branch, draft: 'NewChat.cwd' }) }),
+  })
 }
 
 const MERGEABLE = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS']

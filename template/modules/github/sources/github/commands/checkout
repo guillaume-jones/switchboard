@@ -1,7 +1,7 @@
 #!/bin/bash
 # github.checkout {repo, number, branch?, draft?}: checks out a PR in a git worktree in github.worktrees_dir. With branch,
 # that is the clone or worktree that already has the branch checked out, else a new worktree <name>-<branch>, fast-forwarded
-# to the remote; without, a detached worktree <name>-pr<number> of the PR head. The clone is the repo's checkout found by
+# to the remote; without, a clone or worktree with a branch at the PR head, else a detached worktree <name>-pr<number> of it. The clone is the repo's checkout found by
 # github.scan, else one in github.clone_roots, else a new one in the first of those; its .venv and node_modules are
 # symlinked into new worktrees. Without github.worktrees_dir, the clone itself is used as is. Opens the folder in Zed, or
 # with draft, writes it to that draft (such as NewChat.cwd).
@@ -44,12 +44,16 @@ if [ -n "$branch" ]; then
   fi
   [ -z "$wt" ] || [ "$wt" -ef "$base" ] || git -C "$wt" merge -q --ff-only "origin/$branch" >&2 || true
 elif [ -n "$dir" ]; then
-  wt=$dir/$name-pr$n
   git -C "$base" fetch -q origin "+pull/$n/head:refs/review/$n"
-  if [ -d "$wt" ]; then
-    git -C "$wt" checkout -q --detach "refs/review/$n"
-  else
-    git -C "$base" worktree add -q --detach "$wt" "refs/review/$n"
+  head=$(git -C "$base" rev-parse "refs/review/$n")
+  wt=$(git -C "$base" worktree list --porcelain | awk -v h="HEAD $head" '/^worktree /{w=substr($0, 10)} $0 == h {m=w} /^branch / && m == w {print w; exit}')
+  if [ -z "$wt" ]; then
+    wt=$dir/$name-pr$n
+    if [ -d "$wt" ]; then
+      git -C "$wt" checkout -q --detach "refs/review/$n"
+    else
+      git -C "$base" worktree add -q --detach "$wt" "refs/review/$n"
+    fi
   fi
 fi
 if [ -z "$wt" ]; then

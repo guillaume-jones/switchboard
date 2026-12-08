@@ -70,7 +70,7 @@ export const PR_TONES: Record<string, string> = {
   awaiting_review: 'accent',
   draft: 'muted',
   merged: 'good',
-  closed: 'muted',
+  closed: 'bad',
 }
 
 const DAY = 86_400_000

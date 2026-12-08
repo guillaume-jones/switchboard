@@ -61,3 +61,24 @@ function Merging({ runId, onError, onDone }: { runId: string; onError: (error: s
     </button>
   )
 }
+
+const DAY = 86_400_000
+
+/** How long a PR has waited for review since it was first posted, ticking every minute. */
+export function Waiting({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
+  const ms = now - since
+  const minutes = Math.max(0, Math.floor(ms / 60_000))
+  const label =
+    minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(ms / DAY)}d`
+  const color = ms >= 7 * DAY ? 'var(--bad)' : ms >= 3 * DAY ? 'var(--warn)' : undefined
+  return (
+    <span title={`Posted for review ${new Date(since).toLocaleString()}`} style={{ color }}>
+      {label}
+    </span>
+  )
+}

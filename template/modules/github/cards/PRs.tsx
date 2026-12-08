@@ -1,10 +1,10 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { Ref, useQuery, type CardProps } from 'switchboard'
 import { Icon, type IconName } from 'base/lib/icons'
 import { Disclosure } from 'base/lib/disclosure'
 import { matches, useSearch } from 'base/lib/scan'
 import { useMobile } from 'base/lib/theme'
-import { canSquash, MergeButton, newPrChat } from './lib/prs'
+import { canSquash, MergeButton, newPrChat, Waiting } from './lib/prs'
 
 type Pr = {
   id: string
@@ -52,7 +52,6 @@ const BEHIND: [IconName, string, string] = [
 ]
 const AUTO_MERGE: [IconName, string, string] = ['git-merge', 'Auto-merge enabled', 'var(--good)']
 const QUEUED: [IconName, string, string] = ['git-merge', 'In the merge queue', 'var(--warn)']
-const DAY = 86_400_000
 const LINK: CSSProperties = { cursor: 'pointer', color: 'inherit', textDecoration: 'none' }
 
 /**
@@ -76,14 +75,6 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
   const [error, setError] = useState<string>()
   const client = useMobile() ? 'mobile' : 'desktop'
   const open = prs.filter(pr => pr.is_open)
-  const waiting = open.some(pr => pr.status === 'awaiting_review' && pr.posted_at)
-  const [now, setNow] = useState(Date.now)
-  useEffect(() => {
-    if (!waiting) return
-    setNow(Date.now())
-    const timer = setInterval(() => setNow(Date.now()), 60_000)
-    return () => clearInterval(timer)
-  }, [waiting])
   const done = prs.filter(pr => !pr.is_open)
 
   const startChat = (pr: Pr) => newPrChat(pr, client).catch((e: Error) => setError(e.message))
@@ -127,7 +118,7 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
           ))}
           {!!pr.is_open && (
             <>
-              {pr.status === 'awaiting_review' && pr.posted_at && <Waiting ms={now - pr.posted_at} />}
+              {pr.status === 'awaiting_review' && pr.posted_at && <Waiting since={pr.posted_at} />}
               {pr.ci === 'PENDING' && <span className="spinner ci" title="CI running" aria-label="CI running" />}
               {pr.ci === 'EXPECTED' && (
                 <span className="spinner ci waiting" title="CI waiting" aria-label="CI waiting" />
@@ -190,17 +181,5 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
         </Disclosure>
       )}
     </div>
-  )
-}
-
-function Waiting({ ms }: { ms: number }) {
-  const minutes = Math.max(0, Math.floor(ms / 60_000))
-  const label =
-    minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(ms / DAY)}d`
-  const color = ms >= 7 * DAY ? 'var(--bad)' : ms >= 3 * DAY ? 'var(--warn)' : undefined
-  return (
-    <span title={`Posted for review ${new Date(Date.now() - ms).toLocaleString()}`} style={{ color }}>
-      {label}
-    </span>
   )
 }

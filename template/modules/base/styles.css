@@ -2607,7 +2607,7 @@ button.disclosure[aria-expanded='true'] svg {
 }
 :root .deps-pr-line button.icon {
   min-height: 0;
-  width: 22px;
+  width: 18px;
   height: 20px;
   margin: -2px -4px -2px 0;
 }

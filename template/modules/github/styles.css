@@ -1,3 +1,10 @@
 .tile-bar[data-card='github/PRs'] {
   --tone: #f0f6fc;
 }
+.waiting a {
+  color: inherit;
+  text-decoration: none;
+}
+.waiting a:hover {
+  text-decoration: underline;
+}

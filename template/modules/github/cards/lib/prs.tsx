@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Ref, run, useQuery } from 'switchboard'
+import { run, useQuery } from 'switchboard'
 import { Icon } from 'base/lib/icons'
+import { refId, refType } from 'base/lib/links'
 import { newChat } from 'chat/lib/chats'
 
 /**
@@ -77,7 +78,7 @@ const DAY = 86_400_000
 
 /**
  * How long a PR has waited for review since it was first posted, ticking every minute. Given its `posts` (JSON), it counts
- * from the first Slack post instead and links to it.
+ * from the first post whose ref id is a URL instead, labelled with its ref type and linking to it.
  */
 export function Waiting({ since, posts }: { since: number; posts?: string }) {
   const [now, setNow] = useState(Date.now)
@@ -85,17 +86,28 @@ export function Waiting({ since, posts }: { since: number; posts?: string }) {
     const timer = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(timer)
   }, [])
-  const slack = posts
-    ? (JSON.parse(posts) as { ref: string; posted_at: number }[]).find(p => p.ref.startsWith('slack:'))
+  const post = posts
+    ? (JSON.parse(posts) as { ref: string; posted_at: number }[]).find(p => /^https?:/.test(refId(p.ref)))
     : undefined
-  const ms = now - (slack?.posted_at ?? since)
+  const ms = now - (post?.posted_at ?? since)
   const minutes = Math.max(0, Math.floor(ms / 60_000))
-  const label =
+  const age =
     minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(ms / DAY)}d`
   const color = ms >= 7 * DAY ? 'var(--bad)' : ms >= 3 * DAY ? 'var(--warn)' : undefined
+  const type = post && refType(post.ref)
   return (
-    <span title={`Posted for review ${new Date(slack?.posted_at ?? since).toLocaleString()}`} style={{ color }}>
-      {slack ? <Ref ref={slack.ref} label={`Slack: ${label}`} title={null} /> : label}
+    <span
+      className="waiting"
+      title={`Posted for review ${new Date(post?.posted_at ?? since).toLocaleString()}`}
+      style={{ color }}
+    >
+      {post && type ? (
+        <a href={refId(post.ref)} target="_blank" rel="noreferrer">
+          {type[0].toUpperCase() + type.slice(1)}: {age}
+        </a>
+      ) : (
+        age
+      )}
     </span>
   )
 }

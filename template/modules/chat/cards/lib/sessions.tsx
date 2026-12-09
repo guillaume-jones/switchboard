@@ -409,6 +409,7 @@ export function FolderPicker({
   const matches = [...recent, ...nested]
   const open = filter !== undefined && matches.length > 0
   const missing = useFolderMissing(value)
+  const mobile = useMobile()
   const highlighted = matches[Math.min(active, matches.length - 1)]
   const pick = (cwd: string) => {
     onPick(cwd)
@@ -426,7 +427,7 @@ export function FolderPicker({
         {...input}
         value={value}
         onFocus={e => {
-          e.currentTarget.select()
+          if (!mobile) e.currentTarget.select()
           setFilter('')
           setActive(0)
         }}

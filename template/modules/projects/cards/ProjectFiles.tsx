@@ -461,6 +461,10 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
         '-',
         { label: 'Copy path', shortcut: '⌥⌘C', onClick: () => copyText(full(menuNode?.path ?? '')) },
         menuNode && { label: 'Copy relative path', shortcut: '⇧⌥⌘C', onClick: () => copyText(menuNode.path) },
+        !mobile && {
+          label: 'Reveal in Finder',
+          onClick: () => run('ui.reveal', { path: full(menuNode?.path ?? ''), select: true }).catch(fail),
+        },
         recentChat &&
           recentTitle && {
             label: `Insert into “${recentTitle.length > 28 ? `${recentTitle.slice(0, 27)}…` : recentTitle}”`,

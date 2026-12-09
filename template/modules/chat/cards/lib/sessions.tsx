@@ -805,11 +805,13 @@ export function MessageBox({
   modes?: Exclude<SendMode, 'send'>[]
 }) {
   const [text, setText] = useDraft(draft)
-  const commandRows = useQuery<{ cwd: string; name: string; skill: number }>('sessions_commands') ?? []
-  const ownRows = commandRows.filter(c => c.cwd === cwd)
-  const commands = [...new Set((ownRows.length ? ownRows : commandRows).map(c => c.name))].filter(
-    name => !name.startsWith('_'),
-  )
+  const commandRows = useQuery<{ cwd: string; name: string; skill: number }>('sessions_commands')
+  const { scopedRows, commands } = useMemo(() => {
+    const rows = commandRows ?? []
+    const ownRows = rows.filter(c => c.cwd === cwd)
+    const scopedRows = ownRows.length ? ownRows : rows
+    return { scopedRows, commands: [...new Set(scopedRows.map(c => c.name))].filter(name => !name.startsWith('_')) }
+  }, [commandRows, cwd])
   const [caret, setCaret] = useState(text.length)
   const token = /(?:^|\s)\/(\S*)$/.exec(text.slice(0, caret))
   const typed = token?.[1].toLowerCase()
@@ -921,7 +923,7 @@ export function MessageBox({
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
     const message = text.trim()
     const leading = /^\/(\S+)/.exec(message)?.[1]
-    const isSkill = (ownRows.length ? ownRows : commandRows).some(c => c.skill && c.name === leading)
+    const isSkill = scopedRows.some(c => c.skill && c.name === leading)
     onSend(isSkill ? ` ${message}` : message, parseFiles(filesDraft), mode)
     if (mobile) box.current?.blur()
   }

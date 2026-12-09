@@ -962,8 +962,6 @@ function EffortSelect({
   )
 }
 
-const CLOCK_SKEW = 5000
-
 const PAGE = 200
 const FIRST_PAGE = 100
 const PREFETCH_SCREENS = 1

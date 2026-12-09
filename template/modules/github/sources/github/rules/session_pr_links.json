@@ -1,0 +1,8 @@
+{
+  "id": "github-session-pr-links",
+  "when": { "view": "github_session_pr_links" },
+  "key": "{item}:{ref}",
+  "into": "workstreams.link_add",
+  "args": { "item": "{item}", "ref": "{ref}", "label": "{label}" },
+  "max_per_hour": 60
+}

@@ -30,6 +30,7 @@ const GROUPS: [string, string][] = [
   ['commented', 'Commented'],
   ['needs_action', 'Needs action'],
   ['ready', 'Ready'],
+  ['opened', 'Opened'],
   ['awaiting_review', 'Awaiting review'],
   ['draft', 'Drafts'],
   ['merged', 'Merged'],

@@ -7,7 +7,8 @@ SELECT p.url AS id, p.url, p.repo, p.number, p.title, p.ci, p.merge_state, p.new
     WHEN p.review_decision = 'CHANGES_REQUESTED' OR p.new_comments > 0 THEN 'commented'
     WHEN p.ci_failing OR p.merge_state = 'DIRTY' THEN 'needs_action'
     WHEN p.review_decision = 'APPROVED' THEN 'ready'
-    ELSE 'awaiting_review'
+    WHEN EXISTS (SELECT 1 FROM github.posts po WHERE po.url = p.url) THEN 'awaiting_review'
+    ELSE 'opened'
   END AS status,
   p.draft, p.review_decision, p.ci_failing, coalesce(p.agent_active, 0) AS agent_active, p.bot_comment_at,
   p.raw ->> '$.commits.nodes[0].commit.oid' AS head_sha,

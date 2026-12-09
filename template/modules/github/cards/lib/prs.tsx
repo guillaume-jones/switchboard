@@ -69,7 +69,7 @@ export const PR_TONES: Record<string, string> = {
   needs_action: 'warn',
   ready: 'good',
   awaiting_review: 'accent',
-  opened: 'accent',
+  opened: 'agents',
   draft: 'muted',
   merged: 'good',
   closed: 'bad',

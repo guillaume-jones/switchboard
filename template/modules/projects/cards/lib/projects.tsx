@@ -20,6 +20,19 @@ export const openProject = (client: string, id: number, title: string) =>
     props: JSON.stringify({ project: id }),
   })
 
+/** A project as the head of a new chat's context: its scratch folder, and the dashboard an agent can add tiles to. */
+export const projectContext = (item: Pick<ProjectItem, 'id' | 'title' | 'scratch'>) => ({
+  ref: `project:${item.id}`,
+  label: item.title,
+  text: [
+    `- Project: ${item.title}`,
+    item.scratch && `  - Scratch folder for plans, notes and temporary scripts: ${item.scratch}`,
+    `  - Project dashboard: grid \`project:${item.id}\` in the Switchboard folder ~/.switchboard (read its AGENTS.md first)`,
+  ]
+    .filter(Boolean)
+    .join('\n'),
+})
+
 /** The project's own new chat, seeded once with its description, folder and links (`workstreams_project_links`). */
 export const newProjectChat = (client: string, item: ProjectItem, links: ProjectLink[]) =>
   newChat(client, {
@@ -29,9 +42,7 @@ export const newProjectChat = (client: string, item: ProjectItem, links: Project
     cwd: item.folder ?? '',
     links: [
       {
-        ref: `project:${item.id}`,
-        label: item.title,
-        text: `- Project: ${item.title}${item.scratch ? `\n  - Scratch folder for plans, notes and temporary scripts: ${item.scratch}` : ''}`,
+        ...projectContext(item),
         links: links
           .filter(l => refType(l.ref) !== 'session')
           .map(l => ({ ref: l.ref, label: l.label ?? l.title, text: `- ${l.label ?? l.title}: ${refId(l.ref)}` })),

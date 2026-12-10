@@ -115,7 +115,7 @@ export default function PRs({ project, slot }: CardProps<{ project?: number }>) 
             {pr.repo.split('/').pop()}#{pr.number}
           </span>
           {(JSON.parse(pr.posts) as { ref: string; label: string | null }[]).map(post => (
-            <Ref key={post.ref} ref={post.ref} label={post.label} title={null} context="chip" />
+            <Ref key={post.ref} ref={post.ref} label={post.label} title={null} context="inline" />
           ))}
           {!!pr.is_open && (
             <>

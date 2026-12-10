@@ -95,7 +95,9 @@ export function Waiting({ since, posts }: { since: number; posts?: string }) {
     return () => clearInterval(timer)
   }, [])
   const post = posts
-    ? (JSON.parse(posts) as { ref: string; posted_at: number }[]).find(p => /^https?:/.test(refId(p.ref)))
+    ? (JSON.parse(posts) as { ref: string; label: string | null; posted_at: number }[]).find(p =>
+        /^https?:/.test(refId(p.ref)),
+      )
     : undefined
   const ms = now - (post?.posted_at ?? since)
   const minutes = Math.max(0, Math.floor(ms / 60_000))
@@ -111,7 +113,7 @@ export function Waiting({ since, posts }: { since: number; posts?: string }) {
     >
       {post && type ? (
         <a href={refId(post.ref)} target="_blank" rel="noreferrer">
-          {type[0].toUpperCase() + type.slice(1)}: {age}
+          {post.label ?? type[0].toUpperCase() + type.slice(1)}: {age}
         </a>
       ) : (
         age

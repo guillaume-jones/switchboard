@@ -1,7 +1,14 @@
 {
   "id": "workstreams-chat-contexts",
-  "when": { "view": "workstreams_chat_contexts" },
+  "when": {
+    "view": "workstreams_chat_contexts"
+  },
   "key": "{item}:{ref}",
   "into": "workstreams.link_add",
-  "args": { "item": "{item}", "ref": "{ref}", "label": "" }
+  "args": {
+    "item": "{item}",
+    "ref": "{ref}",
+    "label": ""
+  },
+  "max_per_hour": 100
 }

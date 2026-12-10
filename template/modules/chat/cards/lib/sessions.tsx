@@ -664,7 +664,9 @@ export function Sending({
             className="ghost"
             style={QUEUE_BUTTON}
             title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
-            onClick={() => run('sessions.stop', { session: session.id }).catch((e: Error) => onError(e.message))}
+            onClick={() =>
+              run('sessions.stop', { session: session.id, deliver: '1' }).catch((e: Error) => onError(e.message))
+            }
           >
             Interrupt
           </button>
@@ -676,7 +678,7 @@ export function Sending({
 
 export const busy = (session: Session) => ['working', 'waiting'].includes(session.status)
 
-/** A message Claude has been sent but not taken yet, which an interrupt (`sessions.stop`) hands to it at once. */
+/** A message Claude has been sent but not taken yet, which `sessions.stop` with deliver hands to it at once. */
 export const interruptible = (session: Session, entry: Outbox) =>
   session.kind === 'background' && entry.state === 'sending' && !!entry.sent_at
 
@@ -1199,7 +1201,8 @@ export function Composer({
   const send = (prompt: string, files: Attachment[], mode: SendMode) => {
     if (!prompt) {
       if (queued) mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
-      else if (entries.some(e => interruptible(session, e))) run('sessions.stop', { session: session.id }).catch(fail)
+      else if (entries.some(e => interruptible(session, e)))
+        run('sessions.stop', { session: session.id, deliver: '1' }).catch(fail)
       return
     }
     if (mode === 'fork') {

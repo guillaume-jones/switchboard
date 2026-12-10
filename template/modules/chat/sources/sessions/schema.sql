@@ -72,7 +72,8 @@ CREATE TABLE queue (
   files TEXT NOT NULL,
   interject INTEGER NOT NULL,
   queued_at INTEGER NOT NULL,
-  error TEXT
+  error TEXT,
+  held INTEGER NOT NULL DEFAULT 0 -- set by sessions.stop, so only queue_send or a new follow-up sends it
 );
 
 -- @deprecated replaced by in_flight, which keeps one row per message instead of per session

@@ -2,7 +2,8 @@
 """sessions.serve {session?, prompt?, cwd, model?, effort?, backend?, disallowed?, permission_mode?, origin?, rewind?, fork_at?}: holds a Claude Code session open for Switchboard, as
 `claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
-the turn and its background tasks. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
+the turn, its background tasks and every turn starting before the next message; with "deliver" it only ends the turn, so
+Claude takes the message it was sent. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
 Exits once Claude has been idle for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
 Reports the session to sessions.claude_hook as its hooks would, which stop for held sessions (files/hook): only the
 events that change its status, in order, from Claude's output, where a message shows up once Claude takes it.
@@ -224,7 +225,7 @@ while True:
 
     def interrupt():
         global halting
-        halting = True
+        halting = busy
         send({"type": "control_request", "request_id": f"interrupt-{uuid.uuid4()}", "request": {"subtype": "interrupt"}})
 
     def handle(message):
@@ -233,10 +234,11 @@ while True:
             pending.append(message)
             claude.terminate()
         elif message.get("interrupt"):
-            print(f"{time.strftime('%H:%M:%S')} interrupt (busy={busy}, tasks={sorted(tasks)})", file=sys.stderr, flush=True)
-            interrupted = True
-            for task in tasks:
-                stop_task(task)
+            print(f"{time.strftime('%H:%M:%S')} interrupt (busy={busy}, tasks={sorted(tasks)}, deliver={bool(message.get('deliver'))})", file=sys.stderr, flush=True)
+            if not message.get("deliver"):
+                interrupted = True
+                for task in tasks:
+                    stop_task(task)
             interrupt()
         elif message.get("text"):
             interrupted = False
@@ -276,9 +278,10 @@ while True:
                 elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-")):
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):
-                    interrupted = False
+                    busy = True
                 elif event.get("type") == "assistant" and interrupted and not halting:
-                    # Stopped tasks' notifications start a turn of their own once the interrupted one ends.
+                    # Stopped tasks' notifications, and messages sent before the stop that Claude had not taken yet,
+                    # start a turn of their own once the interrupted one ends.
                     print(f"{time.strftime('%H:%M:%S')} interrupting a turn started after a stop", file=sys.stderr, flush=True)
                     interrupt()
                 elif event.get("type") == "system" and event.get("subtype") == "task_started":
@@ -294,7 +297,7 @@ while True:
                         report("PostToolUse")
                     elif not busy and not tasks:
                         report("Stop")
-                if event.get("type") == "result" and event.get("subtype") == "success" and (block := stop_block()):
+                if event.get("type") == "result" and event.get("subtype") == "success" and not interrupted and (block := stop_block()):
                     blocked = True
                     send({"type": "user", "message": {"role": "user", "content": block["reason"]}})
                     continue

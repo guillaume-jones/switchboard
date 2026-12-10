@@ -1,7 +1,7 @@
 SELECT q.session, q.queued_at
 FROM sessions.queue AS q
 JOIN sessions_items AS i ON i.id = q.session
-WHERE q.error IS NULL
+WHERE q.error IS NULL AND NOT q.held
   AND (q.interject OR i.status NOT IN ('working', 'needs_permission'))
   AND NOT EXISTS (
     SELECT 1 FROM sessions.in_flight AS s

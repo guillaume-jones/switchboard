@@ -5,5 +5,6 @@ ON CONFLICT (session) DO UPDATE SET
   files = (SELECT json_group_array(json(f.value)) FROM (SELECT value FROM json_each(files) UNION ALL SELECT value FROM json_each(excluded.files)) AS f),
   interject = max(interject, excluded.interject),
   queued_at = excluded.queued_at,
-  error = NULL;
+  error = NULL,
+  held = 0;
 DELETE FROM sessions.hidden WHERE session = :session

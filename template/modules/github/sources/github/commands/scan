@@ -3,7 +3,7 @@
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
-mentions the PR's URL or branch (agent_active)."""
+was last on the PR's branch (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
@@ -77,13 +77,13 @@ def checkouts():
     return found
 
 
-def mentioned(markers):
-    """The markers found in Claude transcripts written in the last 30 minutes, except this folder's own chats."""
+def active_branches():
+    """The git branch each Claude transcript written in the last 30 minutes was last on, except this folder's own chats."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
     since = time.time() - 1800
     found = set()
-    for project in os.listdir(root) if os.path.isdir(root) and markers else []:
+    for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:
             continue
         for dirpath, _, files in os.walk(os.path.join(root, project)):
@@ -91,8 +91,8 @@ def mentioned(markers):
                 path = os.path.join(dirpath, name)
                 if name.endswith(".jsonl") and os.path.getmtime(path) > since:
                     with open(path, errors="ignore") as transcript:
-                        text = transcript.read()
-                    found.update(m for m in markers if m in text)
+                        branches = re.findall(r'"gitBranch":"([^"]*)"', transcript.read())
+                    found.update(branches[-1:])
     return found
 
 
@@ -102,7 +102,7 @@ yesterday = datetime.date.today() - datetime.timedelta(days=1)
 me, open_prs = search("is:pr author:@me is:open archived:false", OPEN, 10)
 _, closed_prs = search(f"is:pr author:@me is:closed closed:>={yesterday}", COMMON, 50)
 folders = checkouts()
-active = mentioned({m for pr in open_prs for m in (pr["url"], pr["headRefName"])})
+active = active_branches()
 
 prs = []
 for pr in open_prs + closed_prs:
@@ -127,6 +127,6 @@ for pr in open_prs + closed_prs:
                 "new_comments": unseen, "bot_comment_at": bot_at,
                 "folder": folders.get(repo.lower()), "created_at": milliseconds(pr["createdAt"]),
                 "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr),
-                "agent_active": pr["state"] == "OPEN" and bool({pr["url"], pr["headRefName"]} & active)})
+                "agent_active": pr["state"] == "OPEN" and pr["headRefName"] in active})
 swb("write", "github.prs_upsert", input=json.dumps(prs))
 print(json.dumps({"outcome": "success", "summary": f"saved {len(prs)} PRs"}))

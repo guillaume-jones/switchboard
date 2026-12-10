@@ -2,7 +2,7 @@
 """github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
-your chats' and projects' folders, and whether a Claude transcript written in the last 30 minutes outside this folder
+your chats' and projects' folders, and whether a Claude transcript written in the last 15 minutes outside this folder
 was last on the PR's branch (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
@@ -78,10 +78,10 @@ def checkouts():
 
 
 def active_branches():
-    """The git branch each Claude transcript written in the last 30 minutes was last on, except this folder's own chats."""
+    """The git branch each Claude transcript written in the last 15 minutes was last on, except this folder's own chats."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
-    since = time.time() - 1800
+    since = time.time() - 900
     found = set()
     for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:

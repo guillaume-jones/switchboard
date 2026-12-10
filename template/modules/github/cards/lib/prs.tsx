@@ -2,21 +2,24 @@ import { useEffect, useState } from 'react'
 import { run, useQuery } from 'switchboard'
 import { Icon } from 'base/lib/icons'
 import { refId, refType } from 'base/lib/links'
-import { newChat } from 'chat/lib/chats'
+import { newChat, type ChatContext } from 'chat/lib/chats'
 
 /**
  * Opens a new chat about a PR, in its folder. While the PR is open and has a local checkout, `github.checkout` moves the
- * chat's folder to a checkout of its branch before the first message is sent.
+ * chat's folder to a checkout of its branch before the first message is sent. A `parent` context, such as its project,
+ * holds the PR's link.
  */
 export async function newPrChat(
   pr: { url: string; repo: string; number: number; folder: string | null; branch: string | null; is_open: number },
   client: string,
+  parent?: ChatContext,
 ) {
   const { url, repo, number, folder, branch, is_open } = pr
   const label = `${repo}#${number}`
+  const link = { ref: `pr:${url}`, label, text: `- ${label}: ${url}` }
   await newChat(client, {
     cwd: folder ?? '',
-    links: [{ ref: `pr:${url}`, label, text: `- ${label}: ${url}` }],
+    links: [parent ? { ...parent, links: [...(parent.links ?? []), link] } : link],
     ...(folder &&
       branch &&
       is_open && { cwdRun: () => run('github.checkout', { repo, number, branch, draft: 'NewChat.cwd' }) }),

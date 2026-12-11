@@ -3,7 +3,7 @@
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 15 minutes outside this folder
-was last on the PR's branch (agent_active)."""
+was last on the PR's branch or last worked in a folder that has it checked out (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
@@ -78,11 +78,12 @@ def checkouts():
 
 
 def active_branches():
-    """The git branch each Claude transcript written in the last 15 minutes was last on, except this folder's own chats."""
+    """For each Claude transcript written in the last 15 minutes, except this folder's own chats, the git branch it was
+    last on and the branch checked out in its last working folder, since chats started elsewhere keep their start folder's branch."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
     since = time.time() - 900
-    found = set()
+    found, cwds = set(), set()
     for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:
             continue
@@ -91,9 +92,12 @@ def active_branches():
                 path = os.path.join(dirpath, name)
                 if name.endswith(".jsonl") and os.path.getmtime(path) > since:
                     with open(path, errors="ignore") as transcript:
-                        branches = re.findall(r'"gitBranch":"([^"]*)"', transcript.read())
-                    found.update(branches[-1:])
-    return found
+                        text = transcript.read()
+                    found.update(re.findall(r'"gitBranch":"([^"]*)"', text)[-1:])
+                    cwds.update(re.findall(r'"cwd":"([^"]*)"', text)[-1:])
+    for cwd in cwds:
+        found.add(subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True).stdout.strip())
+    return found - {""}
 
 
 if not shutil.which("gh"):

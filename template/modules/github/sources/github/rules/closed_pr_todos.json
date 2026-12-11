@@ -1,0 +1,8 @@
+{
+  "id": "github-closed-pr-todos",
+  "when": { "view": "github_closed_pr_todos" },
+  "key": "{id}@{closed_at}",
+  "into": "workstreams.set_done",
+  "args": { "id": "{id}", "done": 1 },
+  "max_per_hour": 60
+}

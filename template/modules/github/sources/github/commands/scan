@@ -3,7 +3,7 @@
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 15 minutes outside this folder
-was last on the PR's branch or last worked in a folder that has it checked out (agent_active)."""
+was last on the PR's branch in its repo, or last worked in a checkout of it (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
@@ -69,21 +69,29 @@ def checkouts():
         if os.path.basename(common) != ".git":
             continue
         root = os.path.dirname(common)
-        remote = subprocess.run(["git", "-C", root, "config", "--get", "remote.origin.url"],
-                                capture_output=True, text=True).stdout.strip()
-        repo = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", remote)
+        repo = origin_repo(root)
         if repo:
-            found.setdefault(repo[1].lower(), root)
+            found.setdefault(repo, root)
     return found
 
 
+def git(folder, *args):
+    return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True).stdout.strip()
+
+
+def origin_repo(folder):
+    repo = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$", git(folder, "config", "--get", "remote.origin.url"))
+    return repo and repo[1].lower()
+
+
 def active_branches():
-    """For each Claude transcript written in the last 15 minutes, except this folder's own chats, the git branch it was
-    last on and the branch checked out in its last working folder, since chats started elsewhere keep their start folder's branch."""
+    """The (repo, branch) pairs each Claude transcript written in the last 15 minutes, except this folder's own chats, is on:
+    the branch its start folder was last on, and the one checked out in its last working folder, since gitBranch keeps
+    following the start folder after a chat moves to another checkout."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
     since = time.time() - 900
-    found, cwds = set(), set()
+    found = set()
     for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:
             continue
@@ -93,11 +101,13 @@ def active_branches():
                 if name.endswith(".jsonl") and os.path.getmtime(path) > since:
                     with open(path, errors="ignore") as transcript:
                         text = transcript.read()
-                    found.update(re.findall(r'"gitBranch":"([^"]*)"', text)[-1:])
-                    cwds.update(re.findall(r'"cwd":"([^"]*)"', text)[-1:])
-    for cwd in cwds:
-        found.add(subprocess.run(["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True).stdout.strip())
-    return found - {""}
+                    cwds = re.findall(r'"cwd":"([^"]*)"', text)
+                    branches = re.findall(r'"gitBranch":"([^"]*)"', text)
+                    if cwds and branches:
+                        found.add((origin_repo(cwds[0]), branches[-1]))
+                    if cwds:
+                        found.add((origin_repo(cwds[-1]), git(cwds[-1], "branch", "--show-current")))
+    return found
 
 
 if not shutil.which("gh"):
@@ -131,6 +141,6 @@ for pr in open_prs + closed_prs:
                 "new_comments": unseen, "bot_comment_at": bot_at,
                 "folder": folders.get(repo.lower()), "created_at": milliseconds(pr["createdAt"]),
                 "closed_at": milliseconds(pr["closedAt"]), "raw": json.dumps(pr),
-                "agent_active": pr["state"] == "OPEN" and pr["headRefName"] in active})
+                "agent_active": pr["state"] == "OPEN" and (repo.lower(), pr["headRefName"]) in active})
 swb("write", "github.prs_upsert", input=json.dumps(prs))
 print(json.dumps({"outcome": "success", "summary": f"saved {len(prs)} PRs"}))

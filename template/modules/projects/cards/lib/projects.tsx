@@ -9,7 +9,7 @@ export type ProjectItem = {
   folder: string | null
   scratch: string | null
 }
-export type ProjectLink = { ref: string; label: string | null; title: string }
+export type ProjectLink = { ref: string; label: string | null; title: string; tone: string | null; tracked: number }
 
 export const openProject = (client: string, id: number, title: string) =>
   mutate('ui.show', {
@@ -33,7 +33,10 @@ export const projectContext = (item: Pick<ProjectItem, 'id' | 'title' | 'scratch
     .join('\n'),
 })
 
-/** The project's own new chat, seeded once with its description, folder and links (`workstreams_project_links`). */
+/**
+ * The project's own new chat, seeded once with its description, folder and links (`workstreams_project_links`), minus
+ * finished ones and those its to-dos were made for, which an agent finds from the project's own refs.
+ */
 export const newProjectChat = (client: string, item: ProjectItem, links: ProjectLink[]) =>
   newChat(client, {
     scope: `project-${item.id}`,
@@ -44,7 +47,7 @@ export const newProjectChat = (client: string, item: ProjectItem, links: Project
       {
         ...projectContext(item),
         links: links
-          .filter(l => refType(l.ref) !== 'session')
+          .filter(l => refType(l.ref) !== 'session' && l.tone !== 'muted' && !l.tracked)
           .map(l => ({ ref: l.ref, label: l.label ?? l.title, text: `- ${l.label ?? l.title}: ${refId(l.ref)}` })),
       },
     ],

@@ -15,6 +15,7 @@ import { newProjectChat, openProject, type ProjectLink } from 'projects/lib/proj
 import { useDraft } from 'base/lib/drafts'
 import { ScrollBox } from 'base/lib/memory'
 import { ArchiveIcon, ChevronIcon, Icon, TerminalIcon } from 'base/lib/icons'
+import { SearchInput } from 'base/lib/search'
 
 type Board = { id: string; title: string; component: string; props: string; current: number }
 type ProjectItem = {
@@ -621,10 +622,11 @@ function Sidebar({
         />
       )}
       <div className="sidebar-top">
-        <input
+        <SearchInput
           type="search"
           value={search}
           onChange={e => setSearch(e.target.value)}
+          onClear={() => setSearch('')}
           onKeyDown={e => e.key === 'Escape' && setSearch('')}
           placeholder="Search"
           aria-label="Search dashboards and chats"

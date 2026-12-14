@@ -912,6 +912,27 @@ button.round,
   border-radius: 12px;
   font-size: 13px;
 }
+.search-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.search-input > input {
+  flex: 1;
+  min-width: 0;
+}
+.search-input:has(.search-clear) > input {
+  padding-right: 38px;
+}
+:root[data-mobile] .search-input > input::-webkit-search-cancel-button {
+  display: none;
+}
+.search-input > .search-clear {
+  position: absolute;
+  right: 4px;
+  border-radius: 999px;
+}
 .find-bar .sub {
   color: var(--muted);
   font-size: 12px;

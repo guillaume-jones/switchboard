@@ -1,6 +1,7 @@
 import { run, useQuery } from 'switchboard'
 import { Icon } from './icons'
 import { useDraft } from './drafts'
+import { SearchInput } from './search'
 
 /** The search typed in a card's tile bar, shared by the card and its header. */
 export const useSearch = (card: string, slot?: string) =>
@@ -31,12 +32,13 @@ export function ScanHeader({
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       {search && (
-        <input
+        <SearchInput
           type="search"
           placeholder="Search"
           aria-label="Search"
           value={search[0]}
           onChange={e => search[1](e.target.value)}
+          onClear={() => search[1]('')}
           style={{ width: 160, minWidth: 0, flexShrink: 1 }}
         />
       )}

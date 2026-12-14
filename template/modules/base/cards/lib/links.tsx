@@ -1,5 +1,6 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Ref, useQuery } from 'switchboard'
+import { SearchInput } from './search'
 
 export type RefType = {
   type: string
@@ -236,7 +237,7 @@ function Combobox({
 
   return (
     <div style={{ position: 'relative', flex: '1 1 160px', minWidth: 0 }}>
-      <input
+      <SearchInput
         value={text}
         placeholder={placeholder}
         aria-label={placeholder}
@@ -244,6 +245,7 @@ function Combobox({
         aria-expanded={shown}
         autoComplete="off"
         style={{ width: '100%' }}
+        onClear={() => onText('')}
         onFocus={() => {
           setOpen(true)
           onFocus(true)

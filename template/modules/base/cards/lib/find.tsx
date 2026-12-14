@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { Icon } from './icons'
+import { SearchInput } from './search'
 
 const MIN_SEARCH = 2
 const SEARCH_DEBOUNCE = 120
@@ -73,12 +74,14 @@ export function FindBar({
   const step = (by: number) => ranges.length && setCurrent((current + by + ranges.length) % ranges.length)
   return (
     <div className="find-bar">
-      <input
+      <SearchInput
         autoFocus
         value={text}
         placeholder={label}
         aria-label={label}
+        style={{ flex: 1 }}
         onChange={e => setText(e.target.value)}
+        onClear={() => setText('')}
         onKeyDown={e => {
           if (e.key === 'Enter') {
             e.preventDefault()

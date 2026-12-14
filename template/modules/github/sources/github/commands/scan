@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
 """github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
-human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot
+human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot (or a login in github.bot_users)
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a Claude transcript written in the last 15 minutes outside this folder
 was last on the PR's branch in its repo, or last worked in a checkout of it (agent_active)."""
@@ -45,9 +45,12 @@ def milliseconds(iso):
     return iso and int(datetime.datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
 
 
+def setting(key):
+    return json.loads(swb("query", "config_entries", "key=" + key))[0]["value"] or ""
+
+
 def clone_roots():
-    value = json.loads(swb("query", "config_entries", "key=github.clone_roots"))[0]["value"] or ""
-    roots = [os.path.expanduser(r) for r in value.split()]
+    roots = [os.path.expanduser(r) for r in setting("github.clone_roots").split()]
     children = [os.path.join(r, e) for r in roots if os.path.isdir(r) for e in sorted(os.listdir(r))]
     return roots + [c for c in children if os.path.exists(os.path.join(c, ".git"))]
 
@@ -117,6 +120,7 @@ me, open_prs = search("is:pr author:@me is:open archived:false", OPEN, 10)
 _, closed_prs = search(f"is:pr author:@me is:closed closed:>={yesterday}", COMMON, 50)
 folders = checkouts()
 active = active_branches()
+bot_users = {login.lower() for login in setting("github.bot_users").split()}
 
 prs = []
 for pr in open_prs + closed_prs:
@@ -126,11 +130,13 @@ for pr in open_prs + closed_prs:
     for thread in (pr.get("reviewThreads") or {}).get("nodes", []):
         if thread.get("isResolved"):
             continue
-        comments = [(milliseconds(c["createdAt"]), c["author"]) for c in thread["comments"]["nodes"] if c["author"]]
-        seen_at = max([head_at] + [at for at, author in comments if author["login"] == me])
-        unseen += sum(at > seen_at and author["__typename"] == "User" and author["login"] != me for at, author in comments)
-        replied_at = max([0] + [at for at, author in comments if author["login"] == me])
-        bot_at = max([bot_at or 0] + [at for at, author in comments if at > replied_at and author["__typename"] == "Bot"]) or None
+        comments = [(milliseconds(c["createdAt"]), c["author"]["login"],
+                     c["author"]["__typename"] == "Bot" or c["author"]["login"].lower() in bot_users)
+                    for c in thread["comments"]["nodes"] if c["author"]]
+        seen_at = max([head_at] + [at for at, login, _ in comments if login == me])
+        unseen += sum(at > seen_at and not bot and login != me for at, login, bot in comments)
+        replied_at = max([0] + [at for at, login, _ in comments if login == me])
+        bot_at = max([bot_at or 0] + [at for at, _, bot in comments if at > replied_at and bot]) or None
     reviews = {r["state"] for r in (pr.get("latestOpinionatedReviews") or {}).get("nodes", [])}
     # reviewDecision is null in repos that don't require reviews
     decision = pr.get("reviewDecision") or next((s for s in ("CHANGES_REQUESTED", "APPROVED") if s in reviews), None)

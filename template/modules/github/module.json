@@ -43,6 +43,14 @@
       "default": ""
     },
     {
+      "key": "github.bot_users",
+      "label": "Bot users",
+      "section": "GitHub",
+      "kind": "multiline",
+      "hint": "GitHub logins whose review comments count as bot comments rather than human ones, one per line, case-insensitive. GitHub Apps always count as bots.",
+      "default": ""
+    },
+    {
       "key": "github.fix_failing_prompt",
       "label": "Fix failing PR prompt",
       "section": "GitHub",

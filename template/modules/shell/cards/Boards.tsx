@@ -27,7 +27,6 @@ type ProjectItem = {
   created_at: number
 }
 type Terminal = { name: string; cwd: string | null; chat: string | null }
-type ProjectLinkRow = ProjectLink & { project: number; type: string; item: number }
 type NavRow = { id: string | null; title: string; component: string; props: string; seq: number }
 type ChatDrag = { title: string; from?: number; target?: number; x: number; y: number }
 type SectionDrag = { title: string; key: string; target?: string; after?: boolean; x: number; y: number }
@@ -293,9 +292,10 @@ function Sidebar({
   const openProjects = projects.filter(p => !p.done)
   const doneProjects = projects.filter(p => p.done)
   const doneShown = showDoneProjects || !!needle
-  const sessionLinks = useQuery<ProjectLinkRow>('workstreams_project_links', { type: 'session' }) ?? []
-  const projectChats = (project: number) =>
-    sessions.filter(s => sessionLinks.some(l => l.project === project && l.ref === SESSION + s.id))
+  const sessionLinks =
+    useQuery<{ project: number; ref: string; item: number }>('workstreams_project_refs', { type: 'session' }) ?? []
+  const linked = new Set(sessionLinks.map(l => `${l.project} ${l.ref}`))
+  const projectChats = (project: number) => sessions.filter(s => linked.has(`${project} ${SESSION}${s.id}`))
   const nestedIds = new Set(openProjects.flatMap(p => projectChats(p.id)).map(s => s.id))
   const lists = (useQuery<{ value: string }>('config_entries', { key: 'workstreams.sidebar_lists' })?.[0]?.value ?? '')
     .split('\n')
@@ -305,8 +305,9 @@ function Sidebar({
     'workstreams_list_chats',
     lists.length ? {} : { list: '' },
   )
+  const listed = new Set(listChatRows?.map(l => `${l.list} ${l.ref}`))
   const listChats = (list: string) =>
-    sessions.filter(s => !nestedIds.has(s.id) && listChatRows?.some(l => l.list === list && l.ref === SESSION + s.id))
+    sessions.filter(s => !nestedIds.has(s.id) && listed.has(`${list} ${SESSION}${s.id}`))
   const listedIds = new Set(lists.flatMap(l => listChats(l.list)).map(s => s.id))
   const ungrouped = sessions.filter(s => !nestedIds.has(s.id) && !listedIds.has(s.id))
   const [startingChat, setStartingChat] = useState<ProjectItem>()
@@ -829,7 +830,7 @@ function Sidebar({
 
 /** Opens a project's new chat once its links (`workstreams_project_links`) have loaded. */
 function StartProjectChat({ item, client, onStarted }: { item: ProjectItem; client: string; onStarted: () => void }) {
-  const links = useQuery<ProjectLinkRow>('workstreams_project_links', { project: item.id })
+  const links = useQuery<ProjectLink>('workstreams_project_links', { project: item.id })
   useEffect(() => {
     if (!links) return
     newProjectChat(client, item, links).catch(console.error)

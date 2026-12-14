@@ -1,5 +1,5 @@
--- The order ctrl-tab steps through: dashboards, open projects' boards, a new chat, recent chats, then terminals. A NULL id
--- is the client's chat board.
+-- The order ctrl-tab steps through, except recent chats, which Boards adds after the new chat from `sessions.recent`:
+-- dashboards, open projects' boards, a new chat, then terminals. A NULL id is the client's chat board.
 SELECT b.id, b.title, b.component, b.props, row_number() OVER (ORDER BY b.position) AS seq
 FROM ui_boards b
 WHERE b.component NOT IN ('chat/Transcript', 'projects/Project', 'term/Terminal')
@@ -10,9 +10,6 @@ JOIN workstreams_items p ON p.id = b.props ->> '$.project' AND p.list = 'project
 WHERE b.component = 'projects/Project'
 UNION ALL
 SELECT NULL, 'Chat', 'chat/Transcript', json_object('session', NULL), 1000000
-UNION ALL
-SELECT NULL, 'Chat', 'chat/Transcript', json_object('session', s.id), 1000000 + row_number() OVER (ORDER BY s.message_at DESC)
-FROM (SELECT id, message_at FROM sessions_items WHERE hidden = 0 AND NOT empty ORDER BY created DESC LIMIT 50) AS s
 UNION ALL
 SELECT b.id, b.title, b.component, b.props, 2000000 + row_number() OVER (ORDER BY b.position)
 FROM ui_boards b

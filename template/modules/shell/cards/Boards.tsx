@@ -134,8 +134,18 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
   )
   const chat = current?.component === 'chat/Transcript' ? (props.session ?? '') : undefined
   const nav = useQuery<NavRow>('shell_nav')
+  const chats = useQuery<Session>('sessions.recent', { limit: SESSIONS, hidden: 0, agent: 0 })
   const step = (direction: 1 | -1) => {
-    const rows = [...(nav ?? [])].sort((a, b) => a.seq - b.seq)
+    const rows = [
+      ...(nav ?? []),
+      ...(chats ?? []).map((s, i) => ({
+        id: null,
+        title: 'Chat',
+        component: 'chat/Transcript',
+        props: JSON.stringify({ session: s.id }),
+        seq: 1000001 + i,
+      })),
+    ].sort((a, b) => a.seq - b.seq)
     if (!rows.length) return Promise.resolve(0)
     const here = rows.findIndex(n =>
       n.id === null ? chat !== undefined && (JSON.parse(n.props).session ?? '') === chat : n.id === current?.id,

@@ -690,8 +690,8 @@ const contextLines = (l: ChatContext): string[] =>
 const contextRefs = (l: ChatContext): string[] => [l.ref, ...(l.links ?? []).flatMap(contextRefs)]
 
 /**
- * A blank chat: its first message starts a session (`sessions.start`) in the folder above the box (by default the most
- * recent session's), and the chat board then follows that session.
+ * A blank chat: its first message starts a session (`sessions.start`) in the folder above the box (by default setting
+ * `sessions.default_cwd`, else the most recent session's), and the chat board then follows that session.
  */
 function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const client = useMobile() ? 'mobile' : 'desktop'
@@ -710,8 +710,9 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const links: ChatContext[] = linksDraft ? JSON.parse(linksDraft) : []
   const contexts = useRef<string[]>([])
   const [expanded, setExpanded] = useState(false)
+  const fallback = useQuery<{ value: string }>('config_entries', { key: 'sessions.default_cwd' })?.[0]?.value
   const latest = useQuery<Session>('sessions.recent', { limit: 1, hidden: 0, agent: 0 })?.[0]?.cwd
-  const cwd = pinned ? pinned.trim() : latest ? short(latest) : ''
+  const cwd = pinned ? pinned.trim() : fallback || (latest ? short(latest) : '')
   const [runId, setRunId] = useState<string>()
   const [error, setError] = useState('')
   const started = useQuery<Run>('core_runs', { id: runId ?? '' })?.[0]

@@ -17,6 +17,13 @@
   ],
   "settings": [
     {
+      "key": "sessions.default_cwd",
+      "label": "New chat folder",
+      "section": "Chats",
+      "kind": "text",
+      "hint": "Where a new chat outside a project starts, as typed in a folder box (~/ or a name under ~/Documents). Empty: the latest chat's folder."
+    },
+    {
       "key": "sessions.triage_prompt",
       "label": "Status classifier",
       "section": "Chats",

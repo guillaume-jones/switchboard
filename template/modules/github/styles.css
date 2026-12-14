@@ -1,3 +1,44 @@
+.spinner.ci {
+  width: 10px;
+  height: 10px;
+  margin: 0;
+  border-width: 1.5px;
+  border-top-color: var(--warn);
+}
+.spinner.ci.waiting {
+  animation: none;
+  border-top-color: var(--muted);
+}
+.list-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.list-row.trailing {
+  padding-right: 2px;
+}
+.group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 10px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.group-heading::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tone, var(--muted));
+}
+.group-heading .count {
+  color: var(--muted);
+  font-weight: 500;
+}
 .tile-bar[data-card='github/PRs'] {
   --tone: #f0f6fc;
 }

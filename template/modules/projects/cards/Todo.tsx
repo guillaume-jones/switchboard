@@ -76,7 +76,6 @@ export default function TodoList({
     return byItem
   }, [allLinks])
   const types = useRefTypes()
-  const defaultCwd = useQuery<{ value: string }>('config_entries', { key: 'workstreams.default_cwd' })?.[0]?.value ?? ''
   const [expandedDraft, setExpanded] = useDraft(`Todo.expanded:${slot}`)
   const expanded: string[] = expandedDraft ? JSON.parse(expandedDraft) : project ? [LATER] : []
   const [folding, setFolding] = useState<string[]>([])
@@ -172,7 +171,7 @@ export default function TodoList({
         todo={todo}
         links={links.filter(l => l.ref !== projectRef)}
         types={types}
-        cwd={links.find(l => l.project_folder)?.project_folder ?? defaultCwd}
+        cwd={links.find(l => l.project_folder)?.project_folder ?? ''}
         open={open === todo.id}
         onToggle={() => {
           setOpen(open === todo.id ? undefined : todo.id)

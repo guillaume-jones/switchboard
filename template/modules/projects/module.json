@@ -24,13 +24,6 @@
   ],
   "settings": [
     {
-      "key": "workstreams.default_cwd",
-      "label": "To-do chat folder",
-      "section": "Projects",
-      "kind": "text",
-      "hint": "Where a to-do's new chat starts when the to-do is in no project with a folder, as typed in a folder box (~/ or a name under ~/Documents). Empty: the latest chat's folder."
-    },
-    {
       "key": "workstreams.sidebar_lists",
       "label": "Sidebar lists",
       "section": "Projects",

@@ -6,7 +6,7 @@ name=$SWB_ARG_NAME cwd=${SWB_ARG_CWD:-$HOME} chat=$SWB_ARG_CHAT command=$SWB_ARG
 [[ $name =~ '^[A-Za-z0-9_-]+$' ]] || { print -r -- '{"outcome": "failure", "summary": "invalid name"}'; exit 1 }
 (( $+commands[tmux] )) || { "$SWB" write term.tmux_checked installed=0 >/dev/null; print -r -- '{"outcome": "failure", "summary": "tmux is not installed: brew install tmux, or your package manager on Linux"}'; exit 1 }
 if ! tmux has-session -t "=$name" 2>/dev/null; then
-  env -u RUN_ID -u SWB -u SOURCE_DIR -u SWB_ARG_NAME -u SWB_ARG_CWD -u SWB_ARG_CHAT -u SWB_ARG_COMMAND tmux new-session -d -s "$name" -c "$cwd" || exit 1
+  (cd ~ && env -u RUN_ID -u SWB -u SOURCE_DIR -u SWB_ARG_NAME -u SWB_ARG_CWD -u SWB_ARG_CHAT -u SWB_ARG_COMMAND tmux new-session -d -s "$name" -c "$cwd") || exit 1
   for _ in {1..30}; do
     [[ -n ${$(tmux capture-pane -p -t "=$name:")//[[:space:]]/} ]] && break
     sleep 0.1

@@ -1,0 +1,1 @@
+{ "id": "ui-update-modules", "when": { "schedule": "41 * * * *" }, "run": "ui.update-modules" }

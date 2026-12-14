@@ -1,0 +1,17 @@
+#!/bin/zsh
+# ui.update-modules: pulls upstream changes into every module that is behind its origin. Skipped while anything under
+# modules/ is uncommitted, and a pull that conflicts is undone, so it never leaves a merge for someone to finish.
+result() {
+  print -r -- "{\"outcome\": \"$1\", \"summary\": \"$2\"}"
+  exit 0
+}
+[[ -z $(git status --porcelain -- modules) ]] || result success "Skipped: uncommitted changes in modules"
+list=$("$SWB" module list --fetch 2>/dev/null) || result success "Skipped: could not reach the module origins"
+behind=($(print -r -- $list | jq -r '.[] | select(.behind > 0) | .name'))
+(( $#behind )) || result success "Modules are up to date"
+if ! output=$("$SWB" module pull $behind 2>&1); then
+  git restore --staged --worktree modules
+  print -ru2 -- $output
+  result failure "Pulling ${(j:, :)behind} conflicted, so it was undone"
+fi
+result success "Pulled ${(j:, :)behind}"

@@ -70,14 +70,18 @@ def listen(lines, library_path, model_path, vad_path, vocabulary_path):
         return text.strip()
 
     def sentence_end(pcm):
-        """The sample after the last finished sentence, if any. Only for cutting, as timestamps make the text worse."""
-        if not vad.run(pcm).segments:
+        """The pause after the last finished sentence, if any. Only for cutting, as timestamps make the text worse."""
+        speech = vad.run(pcm).segments
+        pauses = [(before.end_sample + after.start_sample) // 2 for before, after in zip(speech, speech[1:])]
+        if not pauses:
             return None
         segments = session.run(pcm, language="en", family=options, timestamps="segment").segments
         # The last segment is left out: it runs into the end of the audio, where Whisper always ends the sentence.
-        for segment, following in reversed(list(zip(segments, segments[1:]))):
+        for segment in reversed(segments[:-1]):
             if segment.t1_ms and segment.text.rstrip().endswith((".", "?", "!")):
-                return (segment.t1_ms + max(segment.t1_ms, following.t0_ms)) // 2 * RATE // 1000
+                # Whisper's timestamps can be off by a word or more, which cutting mid-word would lose from both sides.
+                end = segment.t1_ms * RATE // 1000
+                return min(pauses, key=lambda pause: abs(pause - end))
         return None
 
     def transcribe(pcm):

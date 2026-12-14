@@ -1,0 +1,497 @@
+.transcript-item details[open] > :not(summary) {
+  align-content: unsafe end;
+}
+.composer {
+  display: flex;
+  align-items: flex-end;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+.composer .attach,
+:root[data-mobile] .composer .attach {
+  width: 28px;
+}
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+.composer-row > button {
+  margin-bottom: 9px;
+}
+.composer:focus-within {
+  border-color: var(--accent);
+}
+.composer-footer {
+  padding: 6px calc(10px + var(--bottom-edge, 0px)) calc(10px + var(--bottom-edge, 0px));
+  transition: padding 0.15s ease-out;
+}
+:root[data-mobile] .composer-footer:has(.composer:focus-within) {
+  padding: 4px 6px 6px;
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding-inline: 12px 4px;
+}
+.composer-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+}
+.composer-field textarea {
+  width: 100%;
+}
+.composer-field[data-chips] textarea {
+  color: transparent;
+  caret-color: var(--fg);
+  transition: none;
+  scrollbar-width: none;
+}
+.composer-layer {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.composer-chip {
+  pointer-events: auto;
+  cursor: default;
+  border-radius: 999px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+.composer-chip:not([data-staged]) {
+  opacity: 0.5;
+}
+.composer-chip[data-image][data-staged] {
+  cursor: pointer;
+}
+.composer-chip[data-image] {
+  background: color-mix(in srgb, #a78bfa 22%, transparent);
+}
+.composer-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+:root[data-mobile] .composer:is(:has(textarea:focus), [data-filled]) {
+  flex-wrap: wrap;
+}
+:root[data-mobile] .composer:is(:has(textarea:focus), [data-filled]) .composer-field {
+  flex-basis: 100%;
+}
+.dictation {
+  display: flex;
+  align-items: center;
+  margin-right: 5px;
+}
+/* Above the message box, which is the nearest positioned ancestor. */
+.dictate-status {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  max-width: 100%;
+  flex-wrap: wrap;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+/* Cancel slides out from under the mic over the paperclip. Only transforms and opacity are animated, which keeps iOS
+   smooth while the microphone starts and stops, and takes no room, so nothing is laid out again. */
+:root .composer .dictation .dictate-cancel {
+  width: 28px;
+  margin: 0 2px 0 -30px;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(30px);
+  will-change: transform, opacity;
+  transition:
+    transform 0.2s ease-out,
+    opacity 0.2s ease-out,
+    visibility 0.2s;
+}
+:root
+  .composer
+  .dictation:is([data-phase='starting'], [data-phase='recording'], [data-phase='transcribing'])
+  .dictate-cancel {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+:root .composer .attach {
+  will-change: opacity;
+  transition:
+    opacity 0.2s ease-out,
+    visibility 0.2s;
+}
+:root
+  .composer
+  .composer-buttons:has(.dictation:is([data-phase='starting'], [data-phase='recording'], [data-phase='transcribing']))
+  .attach {
+  opacity: 0;
+  visibility: hidden;
+}
+.composer .dictate {
+  position: relative;
+  isolation: isolate;
+}
+:root .composer .dictation[data-phase='recording'] .dictate {
+  color: var(--bad);
+  background: transparent;
+  transition: color 0.2s;
+}
+/* Drawn smaller than the button, which keeps its tap target. */
+.dictation[data-phase='recording'] .dictate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bad) 16%, transparent);
+}
+.dictate-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+  will-change: opacity;
+  pointer-events: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 70%, transparent);
+}
+.composer .send:has(.spinner):disabled {
+  opacity: 1;
+}
+.composer .send {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.send-modes {
+  display: flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--accent);
+  animation: send-modes 0.18s ease-in-out;
+}
+.send-modes[data-closing] {
+  animation: send-modes-close 0.18s ease-in-out forwards;
+  pointer-events: none;
+}
+.send-modes > button.send {
+  background: transparent;
+}
+.send-modes > button.send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--on-accent) 18%, transparent);
+}
+@keyframes send-modes {
+  from {
+    clip-path: inset(0 0 0 calc(100% - 38px) round 999px);
+  }
+  to {
+    clip-path: inset(0 round 999px);
+  }
+}
+@keyframes send-modes-close {
+  from {
+    clip-path: inset(0 round 999px);
+  }
+  to {
+    clip-path: inset(0 0 0 calc(100% - 38px) round 999px);
+  }
+}
+.dictate-spinner {
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #f4f2ec40;
+  border-top-color: #f4f2ec;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.composer .send .spinner {
+  margin: 0;
+  border-color: color-mix(in srgb, var(--on-accent) 35%, transparent);
+  border-top-color: var(--on-accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .composer :is(.dictation .dictate-cancel, .attach) {
+    transition: none;
+  }
+}
+.composer textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-mobile] .composer textarea {
+  max-height: 25dvh;
+}
+:root .quote-target .message .quote-section {
+  display: inline-flex;
+}
+.image-peek {
+  position: fixed;
+  z-index: 30;
+  padding: 4px;
+  pointer-events: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: opacity 0.12s ease-out;
+}
+@starting-style {
+  .image-peek {
+    opacity: 0;
+  }
+}
+.image-peek img {
+  display: block;
+  max-width: min(480px, calc(100vw - 24px));
+  max-height: min(50dvh, var(--room));
+  border-radius: calc(var(--radius) - 4px);
+}
+.image-peek .empty {
+  display: grid;
+  place-items: center;
+  width: 160px;
+  height: 100px;
+}
+.question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.decision {
+  max-height: 55vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.options input {
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+}
+.options input:not(:focus) {
+  border-color: var(--border);
+}
+.thread {
+  margin: 4px 0 8px;
+  padding-left: 6px;
+  border-left: 4px solid var(--thread);
+}
+.thread-toggle {
+  color: color-mix(in srgb, var(--thread) 60%, var(--fg));
+  font-weight: 600;
+  padding-left: 0;
+}
+.thread:focus-within .collapse[data-open] > * {
+  overflow: visible;
+}
+.subagent {
+  --thread: color-mix(in srgb, var(--claude) 65%, #fff);
+}
+.subagent .subagent {
+  margin: 2px 0;
+}
+.subagent .thread-toggle {
+  font-weight: normal;
+  justify-content: flex-start;
+  text-align: left;
+  contain: inline-size;
+  overflow: hidden;
+}
+.transcript-item:not([data-near]) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+}
+.grow {
+  display: grid;
+  animation: grow 0.1s ease-out;
+}
+.grow.slow {
+  animation-duration: 0.4s;
+}
+.grow > * {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes grow {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+.typing {
+  display: inline-flex;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+.typing i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  animation: typing 1.2s ease-in-out infinite;
+}
+.typing i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.typing i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.diff {
+  margin-top: 2px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff [data-op='+'] {
+  background: color-mix(in srgb, var(--good) 15%, transparent);
+}
+.diff [data-op='-'] {
+  background: color-mix(in srgb, var(--bad) 15%, transparent);
+}
+.diff [data-op=' '] {
+  color: var(--muted);
+}
+.image-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+.image-stage > * {
+  flex: none;
+  margin: auto;
+}
+.image-stage img {
+  display: block;
+  max-width: none;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.image-stage[data-zoomed] {
+  overflow: auto;
+}
+.image-stage[data-zoomed] img {
+  cursor: grab;
+}
+.image-stage[data-zoomed] img:active {
+  cursor: grabbing;
+}
+@keyframes typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-4px);
+  }
+}
+.composer textarea:focus {
+  box-shadow: none;
+}
+:root[data-mobile] .board-header.single-line {
+  padding-block: 3px;
+}
+.chat-options {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.chat-options > button {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.backend-toggle {
+  display: grid;
+  justify-items: center;
+}
+.backend-toggle > span {
+  grid-area: 1 / 1;
+}
+.backend-toggle > span:not([data-active]) {
+  visibility: hidden;
+}
+.folder-picker {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.chat-options select {
+  appearance: none;
+  padding-right: 26px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  cursor: pointer;
+  background: var(--raised)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4 5 1.5 7.5 4M2.5 6 5 8.5 7.5 6'/%3E%3C/svg%3E")
+    no-repeat right 9px center;
+}
+.chat-options select.effort-select {
+  padding-left: 7px;
+  padding-right: 19px;
+  background-position: right 6px center;
+}
+.folder-picker input {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+:root[data-mobile] .folder-picker input {
+  font-size: 16px;
+}
+:root[data-mobile] :is(.chat-options > button, .chat-options select, .folder-picker input) {
+  border-radius: 21px;
+}
+.folder-picker input[aria-invalid='true'] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.folder-list.below {
+  bottom: auto;
+  top: calc(100% + 4px);
+  transform-origin: top;
+  animation-name: folder-list-down;
+}

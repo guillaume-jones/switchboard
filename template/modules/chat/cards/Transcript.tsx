@@ -173,7 +173,7 @@ function Thread({
   }, [uncached])
   useEffect(() => {
     if (session) mutate('sessions.seen', { session: id }).catch(console.error)
-  }, [id, session?.updated])
+  }, [id, !session, session?.unread])
   const decision = session?.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
   const { finishedByCall, calledBelow, running } = useSubagents(id, session, !!session)
   const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd])
@@ -1060,10 +1060,23 @@ function useTranscriptItems({
     working && Array.isArray(newestGroup) && toolCalls(newestGroup).some(([, result]) => !result)
       ? newestGroup[0].uuid
       : undefined
+  // A message never changes, so a group with the same members renders the same element, which React then skips.
+  const reused = useMemo(
+    () => ({ elements: new Map<string, ReactNode>() }),
+    [cwd, editable, runnable, firstPrompt, mobile, below, subagent],
+  )
   const items = useMemo(() => {
     const runCode = runnable ? (code: string) => callbacks.current.onRunCode?.(code) : undefined
-    return shownGroups.map(group => {
+    const elements = new Map<string, ReactNode>()
+    const built = shownGroups.map(group => {
       const uuid = Array.isArray(group) ? group[0].uuid : group.uuid
+      const members = Array.isArray(group) ? `${group.length}:${group.at(-1)!.uuid}` : ''
+      const key = `${uuid}:${members}:${uuid === blockedOn}:${grown.current.has(uuid)}`
+      const kept = reused.elements.get(key)
+      if (kept) {
+        elements.set(key, kept)
+        return kept
+      }
       const groupKind = Array.isArray(group) && kinds.get(uuid)
       const calls = Array.isArray(group) ? group.filter(isCall) : []
       const count = (noun: string) => `${calls.length} ${noun}${calls.length === 1 ? '' : 's'}`
@@ -1082,7 +1095,7 @@ function useTranscriptItems({
           }}
         />
       )
-      return (
+      const element = (
         <div
           key={uuid}
           data-uuid={uuid}
@@ -1235,8 +1248,12 @@ function useTranscriptItems({
           {below?.(Array.isArray(group) ? group : [group])}
         </div>
       )
+      elements.set(key, element)
+      return element
     })
-  }, [shownGroups, denied, kinds, cwd, editable, runnable, firstPrompt, mobile, blockedOn, below, subagent])
+    reused.elements = elements
+    return built
+  }, [shownGroups, denied, kinds, blockedOn, reused])
   return { items, blockedOn }
 }
 
@@ -1385,7 +1402,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
 
   useEffect(() => {
     if (!loading) mutate('sessions.seen', { session: id }).catch(console.error)
-  }, [id, loading, session.updated])
+  }, [id, loading, session.unread])
 
   const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
   useEffect(() => {

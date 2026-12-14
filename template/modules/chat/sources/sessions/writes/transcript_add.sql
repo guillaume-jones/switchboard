@@ -83,7 +83,7 @@ FROM (
 )
 WHERE text NOT LIKE '<local-command-caveat>%' AND text NOT LIKE '<local-command-stdout>Compacted%' AND text NOT LIKE '<system-reminder>%'
   AND NOT (role = 'notification' AND text LIKE '%report was delivered to you as a message from%')
-  AND NOT (role = 'thinking' AND (parent IN (SELECT uuid FROM sessions.messages WHERE role = 'thinking')
+  AND NOT (role = 'thinking' AND (EXISTS (SELECT 1 FROM sessions.messages AS t WHERE t.uuid = parent AND t.role = 'thinking')
     OR parent IN (SELECT p.value ->> '$.uuid' FROM json_each(:payload) AS p WHERE p.value ->> '$.message.content[0].type' = 'thinking')))
 ;
 UPDATE sessions.subagents SET done = 1

@@ -388,8 +388,8 @@ export function FolderPicker({
   below?: boolean
   wrapper?: string
 } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
-  const folders = useQuery<{ cwd: string }>('sessions.folders', { limit: 50 }) ?? []
   const [filter, setFilter] = useState<string>()
+  const folders = useQuery<{ cwd: string }>('sessions.folders', { limit: filter === undefined ? 0 : 50 }) ?? []
   const [active, setActive] = useState(0)
   const needle = filter ?? ''
   const dir = needle.slice(0, needle.lastIndexOf('/') + 1)

@@ -49,7 +49,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
  * (grouped by the lists in setting `workstreams.sidebar_lists` their open items are in, by open project, and ungrouped, in sections reordered by dragging their headers; done projects, archived and agent chats collapsed), both filtered by a search box, with Health at its foot, next to
  * the current board. Each `client` (`desktop`,
  * `mobile`) has its own current board and one chat board, `chat-<client>`, that `openChat` points at a session or
- * at a new chat. On `mobile` the sidebar is a drawer that follows a swipe from
+ * at a new chat. On desktop the sidebar collapses to a rail of initials and icons; on `mobile` it is a drawer that follows a swipe from
  * the left edge, and the board gets `layout: "list"`.
  */
 export default function Boards({ client }: CardProps<{ client: string }>) {
@@ -156,34 +156,6 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
     new_chat: () => showChat(client, '').catch(console.error),
   })
 
-  const sidebar = collapsed ? (
-    <nav className="sidebar collapsed">
-      <button
-        className="ghost icon"
-        title="Show sidebar"
-        aria-label="Show sidebar"
-        onClick={toggleSidebar}
-        style={{ position: 'relative' }}
-      >
-        <Icon name="sidebar-collapse" size={14} />
-        {notified && (
-          <span className="dot" style={{ position: 'absolute', top: 4, right: 4, background: 'var(--notify)' }} />
-        )}
-      </button>
-    </nav>
-  ) : (
-    <Sidebar
-      boards={boards.filter(board => !BOARD_COMPONENTS.includes(board.component))}
-      current={chat === undefined ? current?.id : undefined}
-      chat={chat}
-      client={client}
-      onPick={() => setDrawer(false)}
-      onNext={() => step(1)}
-      onCollapse={mobile ? undefined : toggleSidebar}
-      panel={panel}
-      style={drawerStyle}
-    />
-  )
   return (
     <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
       {mobile && (
@@ -193,7 +165,19 @@ export default function Boards({ client }: CardProps<{ client: string }>) {
           onClick={() => setDrawer(false)}
         />
       )}
-      {sidebar}
+      <Sidebar
+        boards={boards.filter(board => !BOARD_COMPONENTS.includes(board.component))}
+        current={chat === undefined ? current?.id : undefined}
+        chat={chat}
+        client={client}
+        onPick={() => setDrawer(false)}
+        onNext={() => step(1)}
+        collapsed={collapsed}
+        notified={notified}
+        onToggle={mobile ? undefined : toggleSidebar}
+        panel={panel}
+        style={drawerStyle}
+      />
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {mobile && (
           <div
@@ -251,16 +235,30 @@ type SidebarProps = {
   client: string
   onPick: () => void
   onNext: () => Promise<unknown>
-  onCollapse?: () => void
+  collapsed: boolean
+  notified: boolean
+  onToggle?: () => void
   panel: RefObject<HTMLElement | null>
   style?: CSSProperties
 }
 
-function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, panel, style }: SidebarProps) {
+function Sidebar({
+  boards,
+  current,
+  chat,
+  client,
+  onPick,
+  onNext,
+  collapsed,
+  notified,
+  onToggle,
+  panel,
+  style,
+}: SidebarProps) {
   const [showArchived, setShowArchived] = useState(false)
   const [showAgents, setShowAgents] = useState(false)
   const [search, setSearch] = useState('')
-  const needle = search.trim().toLowerCase()
+  const needle = collapsed ? '' : search.trim().toLowerCase()
   const matches = (...texts: (string | null)[]) => !needle || texts.some(text => text?.toLowerCase().includes(needle))
   const archivedShown = showArchived || !!needle
   const agentsShown = showAgents || !!needle
@@ -440,6 +438,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
       key={p.id}
       current={current === `project:${p.id}`}
       project={p.id}
+      name={p.title}
       dropTarget={!!chatDrag && chatDrag.target === p.id && chatDrag.from !== p.id}
       group
       onPointerDown={onPointerDown}
@@ -474,7 +473,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
       </span>
     </NavItem>
   )
-  const sessionItem = (session: Session, isArchived: boolean, project?: number, listed?: boolean) => {
+  const sessionItem = (session: Session, isArchived: boolean, project?: number) => {
     const finished = new Date(session.updated.replace(' ', 'T'))
     const finishedLabel = ['working', 'waiting'].includes(session.status)
       ? ''
@@ -488,7 +487,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
         key={session.id}
         current={chat === session.id}
         project={project}
-        nested={project !== undefined || listed}
+        name={session.title}
         onPointerDown={e => startChatDrag(e, session, project)}
         onClick={() => !dragged.current && openChat(session.id)}
         title={`${session.title}\n${session.status.replace('_', ' ')} · ${session.cwd ?? 'No folder'} · ${session.updated}`}
@@ -545,6 +544,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
           <NavItem
             current={false}
             group
+            name={title}
             title={`${title}: open the main dashboard`}
             onPointerDown={e => startSectionDrag(e, section)}
             onClick={() => !dragged.current && pick('ui.set_board', { client, id: IMPLICIT_MAIN.id })}
@@ -555,7 +555,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
             <span className="label">{title}</span>
           </NavItem>
         ),
-        items: items.map(session => sessionItem(session, false, undefined, true)),
+        items: items.map(session => sessionItem(session, false)),
       }
       return section
     }),
@@ -600,7 +600,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
   const ghostHint = chatDrag ? dragHint : undefined
 
   return (
-    <nav className="sidebar" ref={panel} style={style}>
+    <nav className={collapsed ? 'sidebar collapsed' : 'sidebar'} ref={panel} style={style}>
       {startingChat && (
         <StartProjectChat
           key={startingChat.id}
@@ -621,9 +621,18 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
           autoCorrect="off"
           spellCheck={false}
         />
-        {onCollapse && (
-          <button className="ghost icon" title="Hide sidebar" aria-label="Hide sidebar" onClick={onCollapse}>
-            <Icon name="sidebar-expand" size={14} />
+        {onToggle && (
+          <button
+            className="ghost icon"
+            title={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+            aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+            onClick={onToggle}
+            style={{ position: 'relative' }}
+          >
+            <Icon name={collapsed ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />
+            {collapsed && notified && (
+              <span className="dot" style={{ position: 'absolute', top: 4, right: 4, background: 'var(--notify)' }} />
+            )}
           </button>
         )}
       </div>
@@ -635,6 +644,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
             <NavItem
               key={board.id}
               current={board.id === current}
+              name={board.title}
               onClick={() => pick('ui.set_board', { client, id: board.id })}
               title={board.title}
               action={
@@ -664,7 +674,10 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
               title="New project"
               aria-label="New project"
               className="ghost icon small"
-              onClick={() => setNaming(true)}
+              onClick={() => {
+                if (collapsed) onToggle?.()
+                setNaming(true)
+              }}
             >
               <Icon name="briefcase" size={12} />
             </button>
@@ -717,6 +730,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
         <div className="sidebar-section sidebar-divider">
           <Fold
             label="Archived"
+            icon={<Icon name="archive" />}
             title="Archived chats"
             open={archivedShown}
             onToggle={() => setShowArchived(!showArchived)}
@@ -728,6 +742,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
           </Fold>
           <Fold
             label="Automations"
+            icon={<Icon name="hubot" />}
             title="Archived chats started by agents and automations"
             open={agentsShown}
             onToggle={() => setShowAgents(!showAgents)}
@@ -740,6 +755,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
           {doneProjects.length > 0 && (
             <Fold
               label="Done projects"
+              icon={<Icon name="check-circle" />}
               title="Done projects"
               open={doneShown}
               onToggle={() => setShowDoneProjects(!showDoneProjects)}
@@ -770,6 +786,7 @@ function Sidebar({ boards, current, chat, client, onPick, onNext, onCollapse, pa
             <NavItem
               key={t.name}
               current={current === `term:${t.name}`}
+              name={t.name}
               onClick={() => openTerminal(t.name, t.cwd ?? '', '')}
               title={`${t.name}\n${t.cwd ?? ''}`}
               action={
@@ -825,34 +842,36 @@ type NavItemProps = {
   current: boolean
   onClick: () => void
   title: string
+  name?: string
   action?: ReactNode
   children: ReactNode
   project?: number
-  nested?: boolean
   group?: boolean
   dropTarget?: boolean
   onPointerDown?: (e: ReactPointerEvent<HTMLElement>) => void
 }
 
-/** A row that acts as a button; `action` is a button of its own whose clicks don't reach the row. */
+/** A row that acts as a button; `action` is a button of its own whose clicks don't reach the row. The collapsed sidebar shows the initials of `name` instead of the row. */
 function NavItem({
   current,
   onClick,
   title,
+  name,
   action,
   children,
   project,
-  nested,
   group,
   dropTarget,
   onPointerDown,
 }: NavItemProps) {
   const onKeyDown = (e: KeyboardEvent) => e.target === e.currentTarget && e.key === 'Enter' && onClick()
+  const words = name?.split(/[^\p{L}\p{N}]+/u).filter(Boolean) ?? []
+  const initials = (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? '').slice(0, 2)).toUpperCase()
   return (
     <div
       role="button"
       tabIndex={0}
-      className={['nav-item', nested && 'nested', group && 'group'].filter(Boolean).join(' ')}
+      className={group ? 'nav-item group' : 'nav-item'}
       data-project={project}
       aria-current={current ? 'page' : undefined}
       data-drop-target={dropTarget ? '' : undefined}
@@ -861,20 +880,35 @@ function NavItem({
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
+      {name && <span className="nav-initials rail-only">{initials}</span>}
       {children}
-      {action && <span onClick={e => e.stopPropagation()}>{action}</span>}
+      {action && (
+        <span className="nav-action" onClick={e => e.stopPropagation()}>
+          {action}
+        </span>
+      )}
     </div>
   )
 }
 
-type FoldProps = { label: string; title: string; open: boolean; onToggle: () => void; children: ReactNode }
+type FoldProps = {
+  label: string
+  title: string
+  icon: ReactNode
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}
 
-function Fold({ label, title, open, onToggle, children }: FoldProps) {
+function Fold({ label, title, icon, open, onToggle, children }: FoldProps) {
   return (
     <>
       <NavItem current={false} onClick={onToggle} title={title}>
         <span className="nav-icon">
           <ChevronIcon open={open} />
+        </span>
+        <span className="nav-icon rail-only" data-open={open ? '' : undefined}>
+          {icon}
         </span>
         <span className="label fold-label" data-open={open ? '' : undefined}>
           {label}

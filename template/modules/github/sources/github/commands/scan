@@ -2,8 +2,8 @@
 """github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot (or a login in github.bot_users)
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
-your chats' and projects' folders, and whether a Claude transcript written in the last 15 minutes outside this folder
-was last on the PR's branch in its repo, or last worked in a checkout of it (agent_active)."""
+your chats' and projects' folders, and whether a live Claude session or one whose transcript was written in the last 15 minutes,
+outside this folder, was last on the branch of the PR or of another PR in its stack, or last worked in a checkout of one (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
@@ -88,12 +88,13 @@ def origin_repo(folder):
 
 
 def active_branches():
-    """The (repo, branch) pairs each Claude transcript written in the last 15 minutes, except this folder's own chats, is on:
+    """The (repo, branch) pairs each live Claude session or transcript written in the last 15 minutes, except this folder's own chats, is on:
     the branch its start folder was last on, and the one checked out in its last working folder, since gitBranch keeps
     following the start folder after a chat moves to another checkout."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
     since = time.time() - 900
+    live = {s["id"] for s in json.loads(swb("query", "sessions_states", "live=1"))}
     found = set()
     for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:
@@ -101,7 +102,7 @@ def active_branches():
         for dirpath, _, files in os.walk(os.path.join(root, project)):
             for name in files:
                 path = os.path.join(dirpath, name)
-                if name.endswith(".jsonl") and os.path.getmtime(path) > since:
+                if name.endswith(".jsonl") and (name[:-6] in live or os.path.getmtime(path) > since):
                     with open(path, errors="ignore") as transcript:
                         text = transcript.read()
                     cwds = re.findall(r'"cwd":"([^"]*)"', text)
@@ -120,6 +121,12 @@ me, open_prs = search("is:pr author:@me is:open archived:false", OPEN, 10)
 _, closed_prs = search(f"is:pr author:@me is:closed closed:>={yesterday}", COMMON, 50)
 folders = checkouts()
 active = active_branches()
+stacked = [((pr["repository"]["nameWithOwner"].lower(), pr["headRefName"]), (pr["repository"]["nameWithOwner"].lower(), pr["baseRefName"]))
+           for pr in open_prs]
+heads = {head for head, _ in stacked}
+links = [(head, base) for head, base in stacked if base in heads]
+while any((head in active) != (base in active) for head, base in links):
+    active |= {branch for link in links if active & set(link) for branch in link}
 bot_users = {login.lower() for login in setting("github.bot_users").split()}
 
 prs = []

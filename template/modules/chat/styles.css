@@ -250,7 +250,7 @@
 }
 .message .liked-mark {
   position: absolute;
-  right: -6px;
+  right: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;

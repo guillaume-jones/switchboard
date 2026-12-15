@@ -265,8 +265,9 @@
 }
 :root .message button.liked-mark {
   min-height: 0;
-  outline: 1px dashed var(--good);
-  outline-offset: -1px;
+}
+.message span.liked-mark {
+  background: none;
 }
 .agreed-count {
   display: inline-flex;

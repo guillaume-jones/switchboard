@@ -178,7 +178,7 @@ CREATE TABLE subagents (
   model TEXT,
   effort TEXT,
   cwd TEXT,
-  -- needs_permission or needs_input while the subagent itself waits on the user (sessions.claude_hook), until its next line
+  -- needs_permission or needs_input while the subagent itself waits on the user (sessions.claude_hook), or errored after an API error; cleared by a later line
   status TEXT,
   status_at INTEGER
 );

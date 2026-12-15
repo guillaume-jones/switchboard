@@ -1,5 +1,5 @@
-INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done, model, effort, cwd)
-SELECT id, session, activity, at, at, done, model, effort, cwd FROM (
+INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done, model, effort, cwd, status, status_at)
+SELECT id, session, activity, at, at, done, model, effort, cwd, status, iif(status IS NULL, NULL, unixepoch(at, 'subsec') * 1000) FROM (
   SELECT l.value ->> '$.agentId' AS id, l.value ->> '$.sessionId' AS session, l.value ->> '$.timestamp' AS at,
     CASE l.value ->> '$.type'
       WHEN 'assistant' THEN l.value ->> '$.message.stop_reason' IS 'end_turn' OR EXISTS (
@@ -9,6 +9,7 @@ SELECT id, session, activity, at, at, done, model, effort, cwd FROM (
         SELECT 1 FROM json_each(l.value, '$.message.content') AS c
         WHERE json_type(l.value, '$.message.content') = 'array' AND c.value ->> '$.type' = 'tool_result') THEN 0 END
     END AS done,
+    iif(l.value ->> '$.isApiErrorMessage', 'errored', NULL) AS status,
     nullif(l.value ->> '$.message.model', '<synthetic>') AS model, l.value ->> '$.effort' AS effort, l.value ->> '$.cwd' AS cwd,
     (SELECT trim((c.value ->> '$.name') || ' ' || coalesce(c.value ->> '$.input.description', c.value ->> '$.input.command',
         c.value ->> '$.input.file_path', c.value ->> '$.input.pattern', c.value ->> '$.input.query', c.value ->> '$.input.url', c.value ->> '$.input.skill', ''))
@@ -26,4 +27,9 @@ ON CONFLICT (id) DO UPDATE SET
   model = coalesce(excluded.model, model),
   effort = coalesce(excluded.effort, effort),
   cwd = coalesce(excluded.cwd, cwd),
-  status = iif(unixepoch(excluded.updated_at, 'subsec') * 1000 > status_at, NULL, status)
+  status = CASE
+    WHEN excluded.status IS NOT NULL THEN excluded.status
+    WHEN unixepoch(excluded.updated_at, 'subsec') * 1000 > status_at THEN NULL
+    ELSE status
+  END,
+  status_at = coalesce(excluded.status_at, status_at)

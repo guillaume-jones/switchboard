@@ -79,11 +79,11 @@ const modelName = (model: string | null | undefined) => {
   const family = Object.keys(MODELS).find(f => model?.includes(f))
   return family ? family[0].toUpperCase() + family.slice(1) : model
 }
-const StatusDot = ({ status, tone = TONES[status] }: { status: string; tone?: string }) => (
+const StatusDot = ({ status }: { status: string }) => (
   <span
     className="dot"
     data-status={status}
-    data-tone={tone}
+    data-tone={TONES[status]}
     title={status.replace('_', ' ')}
     style={{ display: 'inline-grid', margin: '0 2px' }}
   />
@@ -309,7 +309,7 @@ function SubagentItem({
         ) : (
           <>
             <Icon name="repo-forked" />
-            {agent.done ? <StatusDot status="finished" tone="good" /> : <StatusDot status="stopped" tone="muted" />}
+            <StatusDot status={agent.status === 'errored' ? 'errored' : agent.done ? 'ready' : 'ended'} />
             <span className="ellipsis">{label}</span>
           </>
         )}
@@ -358,11 +358,12 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
   const agents = useQuery<Subagent>('sessions_subagents', { session: id })
   const opened = useRef<Set<string>>(undefined)
   if (ready && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
-  const asking = (a: Subagent) => !!a.status && !!session && WAITING.includes(session.status)
+  const asking = (a: Subagent) => WAITING.includes(a.status ?? '') && !!session && WAITING.includes(session.status)
   const live = (agents ?? [])
     .filter(
       a =>
         !a.done &&
+        a.status !== 'errored' &&
         (a.background || asking(a) || (session && busy(session))) &&
         Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
     )

@@ -375,6 +375,10 @@ button.chip.file:disabled {
 .folder-list.block-menu {
   z-index: 5;
 }
+.folder-list.block-menu[data-up] {
+  transform-origin: bottom;
+  animation-name: folder-list-up;
+}
 .block-menu button {
   display: flex;
   align-items: center;

@@ -131,7 +131,8 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
       <>
         <div className="block-menu-backdrop" onClick={() => setShown(undefined)} />
         <div
-          className="folder-list menu block-menu fade-in"
+          className="folder-list menu block-menu"
+          data-up={shown.style.bottom === undefined ? undefined : ''}
           role="menu"
           style={{ position: 'fixed', ...shown.style }}
           onClickCapture={() => setShown(undefined)}

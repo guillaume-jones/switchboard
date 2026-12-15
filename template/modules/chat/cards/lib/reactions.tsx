@@ -104,8 +104,8 @@ export function useReactions(session: string, messages: Said[]) {
 }
 
 const MARK: Record<State, string> = {
-  pending: `<button type="button" class="liked-mark" title="Agreed: click to take back" aria-label="Take back agreement">${iconHtml('thumbsup-fill')}</button>`,
-  sent: `<span class="liked-mark" title="Agreed">${iconHtml('thumbsup-fill')}</span>`,
+  pending: `<button type="button" class="liked-mark block-mark" title="Agreed: click to take back" aria-label="Take back agreement">${iconHtml('thumbsup-fill')}</button>`,
+  sent: `<span class="liked-mark block-mark" title="Agreed">${iconHtml('thumbsup-fill')}</span>`,
 }
 /** Whether the source lines `lines` (`3-5`) are inside `range`. */
 const within = (lines: string, range: string) => {

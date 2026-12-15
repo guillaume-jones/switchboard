@@ -268,6 +268,14 @@
 .message span.liked-mark {
   opacity: 0.7;
 }
+.agreed-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--good);
+}
 .agreed-note {
   padding: 2px 0 6px;
   color: var(--muted);

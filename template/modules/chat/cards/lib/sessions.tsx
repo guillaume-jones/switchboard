@@ -1347,17 +1347,27 @@ export function Composer({
         else cancelEdit()
       }}
       actions={
-        editing && (
-          <button
-            type="button"
-            className="ghost icon round"
-            title="Cancel the edit (Esc)"
-            aria-label="Cancel the edit"
-            onClick={cancelEdit}
-          >
-            ✕
-          </button>
-        )
+        <>
+          {agreed.length > 0 && (
+            <span
+              className="agreed-count"
+              title={`Agreeing with ${agreed.length} ${agreed.length === 1 ? 'block' : 'blocks'} in this message`}
+            >
+              <Icon name="thumbsup-fill" /> {agreed.length}
+            </span>
+          )}
+          {editing && (
+            <button
+              type="button"
+              className="ghost icon round"
+              title="Cancel the edit (Esc)"
+              aria-label="Cancel the edit"
+              onClick={cancelEdit}
+            >
+              ✕
+            </button>
+          )}
+        </>
       }
       onStop={
         session.kind === 'background' && busy(session)

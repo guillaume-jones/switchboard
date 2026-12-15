@@ -28,6 +28,7 @@ import {
   setDraft,
   withAttachments,
   WAITING,
+  TONES,
   type Attachment,
   type Session,
 } from './lib/sessions'
@@ -73,6 +74,10 @@ type Subagent = {
 const STALE_SUBAGENT = 30 * 60 * 1000
 const clip = (text: string | null, max: number) =>
   text && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
+const modelName = (model: string | null | undefined) => {
+  const family = Object.keys(MODELS).find(f => model?.includes(f))
+  return family ? family[0].toUpperCase() + family.slice(1) : model
+}
 
 const SKILL = /^Base directory for this skill: .*\/([^/\n]+)$/m
 const TOOL_LINE: CSSProperties = {
@@ -165,6 +170,7 @@ function Thread({
       .join(' ')
       .trim() || asked
   const replies = messages.filter(m => m.role === 'assistant' && !isTool(m)).length
+  const model = modelName(messages.findLast(m => m.model)?.model ?? session?.model)
   const working = !session || busy(session)
   const fail = (e: Error) => onError(e.message)
   const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
@@ -207,8 +213,18 @@ function Thread({
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" /> {replies}{' '}
-            {replies === 1 ? 'reply' : 'replies'}
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" />{' '}
+            {session && (
+              <span
+                className="dot"
+                data-status={session.status}
+                data-tone={TONES[session.status]}
+                title={session.status.replace('_', ' ')}
+                style={{ display: 'inline-grid', margin: '0 2px' }}
+              />
+            )}{' '}
+            {replies} {replies === 1 ? 'reply' : 'replies'}
+            {model && ` · ${model}`}
           </button>
           {!open && (
             <span className="ellipsis" style={{ flex: 1, minWidth: 0, color: 'var(--muted)', fontSize: 12 }}>
@@ -268,14 +284,9 @@ function SubagentItem({
   const [open, setOpen] = useRemembered(`subagent:${agent.id}`, false)
   const opened = useRef(false)
   opened.current ||= open
-  const name = agent.description ?? agent.agent_type ?? 'Subagent'
-  const family = Object.keys(MODELS).find(f => agent.model?.includes(f))
-  const params = [
-    backend,
-    family ? family[0].toUpperCase() + family.slice(1) : agent.model,
-    agent.effort,
-    agent.cwd && short(agent.cwd),
-  ].filter(Boolean)
+  const model = modelName(agent.model)
+  const label = [agent.description ?? agent.agent_type ?? 'Subagent', model].filter(Boolean).join(' · ')
+  const params = [backend, model, agent.effort, agent.cwd && short(agent.cwd)].filter(Boolean)
   return (
     <div className={fresh ? 'thread subagent fade-in' : 'thread subagent'}>
       <button
@@ -288,14 +299,17 @@ function SubagentItem({
       >
         <Icon name={open ? 'chevron-down' : 'chevron-right'} />
         {live ? (
-          <Working
-            icon="repo-forked"
-            since={agent.started_at ?? undefined}
-            label={[name, clip(agent.activity, 70)].filter(Boolean).join(' · ')}
-          />
+          <Working icon="repo-forked" radar since={agent.started_at ?? undefined} label={label} />
         ) : (
           <>
-            <Icon name="repo-forked" /> <span className="ellipsis">{name}</span>
+            <Icon name="repo-forked" />
+            <span
+              className="dot"
+              data-tone={agent.done ? 'good' : 'muted'}
+              title={agent.done ? 'Finished' : 'Stopped'}
+              style={{ display: 'inline-block', margin: '0 2px' }}
+            />
+            <span className="ellipsis">{label}</span>
           </>
         )}
       </button>
@@ -412,7 +426,7 @@ function Subagents({
       >
         <Icon name={open ? 'chevron-down' : 'chevron-right'} />
         {live ? (
-          <Working icon="repo-forked" since={since} label={label} />
+          <Working icon="repo-forked" radar since={since} label={label} />
         ) : (
           <>
             <Icon name="repo-forked" /> {label}
@@ -431,11 +445,13 @@ const Working = ({
   tokens = 0,
   label,
   icon,
+  radar,
 }: {
   since?: string
   tokens?: number
   label?: string
   icon?: IconName
+  radar?: boolean
 }) => {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -451,11 +467,15 @@ const Working = ({
           <Icon name={icon} />
         </span>
       )}
-      <span className="typing">
-        <i />
-        <i />
-        <i />
-      </span>
+      {radar ? (
+        <span className="dot" data-status="working" data-tone={TONES.working} title="Working" />
+      ) : (
+        <span className="typing">
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
       <span className="ellipsis" style={{ minWidth: 0, color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
         {label && `${label} · `}
         {elapsed}

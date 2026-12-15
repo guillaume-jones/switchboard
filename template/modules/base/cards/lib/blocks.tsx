@@ -72,7 +72,7 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
       hovered.current = block
       const line = block.getClientRects()[0] ?? block.getBoundingClientRect()
       const mark = [...block.querySelectorAll('.block-mark')].find(m => m.closest('[data-block]') === block)
-      const right = mark ? mark.getBoundingClientRect().left - 2 : e.currentTarget.getBoundingClientRect().right + 6
+      const right = mark ? mark.getBoundingClientRect().left - 2 : e.currentTarget.getBoundingClientRect().right
       setShown({
         lines: block.dataset.block!,
         style: { top: line.top + Math.min(line.height, 24) / 2, right: window.innerWidth - right },

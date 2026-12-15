@@ -1,6 +1,5 @@
 import { createContext, useMemo } from 'react'
 import { iconHtml, quote, sourceLines } from 'base/lib/markdown'
-import { within } from 'base/lib/blocks'
 import { setDraft, useDraft } from 'base/lib/drafts'
 
 type State = 'sent' | 'pending'
@@ -105,8 +104,14 @@ export function useReactions(session: string, messages: Said[]) {
 }
 
 const MARK: Record<State, string> = {
-  pending: `<button type="button" class="liked-mark" title="Agreed: click to take back" aria-label="Take back agreement">${iconHtml('thumbsup')}</button>`,
-  sent: `<span class="liked-mark" title="Agreed">${iconHtml('thumbsup')}</span>`,
+  pending: `<button type="button" class="liked-mark" title="Agreed: click to take back" aria-label="Take back agreement">${iconHtml('thumbsup-fill')}</button>`,
+  sent: `<span class="liked-mark" title="Agreed">${iconHtml('thumbsup-fill')}</span>`,
+}
+/** Whether the source lines `lines` (`3-5`) are inside `range`. */
+const within = (lines: string, range: string) => {
+  const [a, b] = lines.split('-').map(Number)
+  const [start, end] = range.split('-').map(Number)
+  return a >= start && b <= end
 }
 const OPENING = /(<\w+[^>]*? data-block="(\d+-\d+)"[^>]*)>(<t[hd][^>]*>)?/g
 

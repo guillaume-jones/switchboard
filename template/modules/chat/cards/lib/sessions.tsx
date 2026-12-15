@@ -151,7 +151,7 @@ export function Bubble({
       ...(reactable && state !== 'sent'
         ? [
             {
-              icon: 'thumbsup' as const,
+              icon: state ? ('thumbsup-fill' as const) : ('thumbsup' as const),
               label: state ? 'Take back' : 'Agree',
               active: !!state,
               run: () => agree(lines),
@@ -189,7 +189,7 @@ export function Bubble({
       </div>
       {agreed > 0 && !body.trim() ? (
         <div className="message agreed-note" style={{ opacity }}>
-          <Icon name="thumbsup" /> Agreed
+          Reacted to messages.
         </div>
       ) : (
         <div

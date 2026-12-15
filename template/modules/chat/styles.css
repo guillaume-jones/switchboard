@@ -270,7 +270,8 @@
 }
 .agreed-note {
   padding: 2px 0 6px;
-  color: var(--good);
+  color: var(--muted);
+  font-style: italic;
 }
 .image-peek {
   position: fixed;

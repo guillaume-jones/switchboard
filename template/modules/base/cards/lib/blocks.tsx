@@ -21,13 +21,14 @@ const blockAt = (target: EventTarget | null, root: Element) => {
 
 /**
  * Actions on the Markdown blocks (`data-block`, see `renderMarkdown`) of the element given `handlers`: a bar of icons
- * over the right end of the hovered block's first line; on phones, a menu on a long press (which turns off selecting
+ * over the right end of the hovered block's first line, left of its own `.block-mark` if it has one; on phones, a menu on a long press (which turns off selecting
  * text there) and `onDoubleTap` on a double tap. Render `overlay` beside that element.
  */
 export function useBlockActions(actionsFor: (lines: string) => BlockAction[], onDoubleTap?: (lines: string) => void) {
   const mobile = useMobile()
   const [shown, setShown] = useState<Shown>()
   const root = useRef<HTMLElement>(null)
+  const hovered = useRef<HTMLElement>(undefined)
   const bar = useRef<HTMLDivElement>(null)
   const press = useRef<{ timer?: number; x: number; y: number; long?: boolean; tap?: { lines: string; at: number } }>({
     x: 0,
@@ -66,13 +67,15 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
       const block = blockAt(e.target, e.currentTarget)
       if (!block) return
       clearTimeout(hiding.current)
-      if (block.dataset.block === shown?.lines && hovering) return
+      if (block === hovered.current && hovering) return
       root.current = e.currentTarget
+      hovered.current = block
       const line = block.getClientRects()[0] ?? block.getBoundingClientRect()
-      const message = e.currentTarget.getBoundingClientRect()
+      const mark = [...block.querySelectorAll('.block-mark')].find(m => m.closest('[data-block]') === block)
+      const right = mark ? mark.getBoundingClientRect().left - 2 : e.currentTarget.getBoundingClientRect().right + 6
       setShown({
         lines: block.dataset.block!,
-        style: { top: line.top + Math.min(line.height, 24) / 2, right: window.innerWidth - message.right - 6 },
+        style: { top: line.top + Math.min(line.height, 24) / 2, right: window.innerWidth - right },
       })
     },
     onMouseLeave: leave,
@@ -143,7 +146,7 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
     ) : (
       <div
         ref={bar}
-        className="block-actions fade-in"
+        className="block-actions"
         style={shown.style}
         onMouseEnter={() => clearTimeout(hiding.current)}
         onMouseLeave={leave}
@@ -156,7 +159,10 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
             title={action.label}
             aria-label={action.label}
             aria-pressed={action.active}
-            onClick={action.run}
+            onClick={() => {
+              action.run()
+              setShown(undefined)
+            }}
           >
             <Icon name={action.icon} />
           </button>

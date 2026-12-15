@@ -354,7 +354,6 @@ button.chip.file:disabled {
   flex-direction: row-reverse;
   gap: 1px;
   transform: translateY(-50%);
-  transition: top 0.12s ease-out;
   border-radius: 6px;
   background: var(--raised);
   box-shadow: var(--shadow);

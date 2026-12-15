@@ -336,9 +336,16 @@ button.chip.file:disabled {
 .message .chip.file[data-image] {
   background: color-mix(in srgb, #a78bfa 16%, var(--raised));
 }
-.message [data-hovered]:not([data-hovered] [data-hovered]) {
+.message [data-block] {
   border-radius: 3px;
-  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  transition: background-color 0.15s ease-out;
+}
+.message [data-hovered] {
+  background: color-mix(in srgb, var(--fg) 3.5%, transparent);
+}
+:root[data-holding-block] * {
+  -webkit-user-select: none;
+  user-select: none;
 }
 .block-actions {
   position: fixed;
@@ -347,6 +354,7 @@ button.chip.file:disabled {
   flex-direction: row-reverse;
   gap: 1px;
   transform: translateY(-50%);
+  transition: top 0.12s ease-out;
   border-radius: 6px;
   background: var(--raised);
   box-shadow: var(--shadow);

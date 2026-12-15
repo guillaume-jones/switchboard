@@ -9,16 +9,14 @@ type Shown = { lines: string; style: CSSProperties; menu?: boolean }
 const LONG_PRESS = 450
 const DOUBLE_TAP = 300
 const SLOP = 10
+const HIDE_DELAY = 150
+
+/** Stops iOS selecting text around a held block, which `user-select` on the block alone does not. */
+const holding = (on: boolean) => document.documentElement.toggleAttribute('data-holding-block', on)
 
 const blockAt = (target: EventTarget | null, root: Element) => {
   const block = (target as Element | null)?.closest?.<HTMLElement>('[data-block]')
   return block && root.contains(block) ? block : undefined
-}
-/** Whether the source lines `lines` (`3-5`) are inside `range`. */
-export const within = (lines: string, range: string) => {
-  const [a, b] = lines.split('-').map(Number)
-  const [start, end] = range.split('-').map(Number)
-  return a >= start && b <= end
 }
 
 /**
@@ -35,6 +33,12 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
     x: 0,
     y: 0,
   })
+  const hiding = useRef<number>(undefined)
+  const release = () => {
+    clearTimeout(press.current.timer)
+    holding(false)
+  }
+  useEffect(() => () => clearTimeout(hiding.current), [])
   const hovering = !!shown && !shown.menu
   useEffect(() => {
     if (!hovering) return
@@ -43,21 +47,26 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
     return () => window.removeEventListener('scroll', hide, true)
   }, [hovering])
   useEffect(() => {
-    const blocks = shown && [...(root.current?.querySelectorAll<HTMLElement>('[data-block]') ?? [])]
-    const marked = blocks?.filter(block => within(block.dataset.block!, shown!.lines)) ?? []
+    const marked = shown
+      ? [...(root.current?.querySelectorAll<HTMLElement>(`[data-block="${shown.lines}"]`) ?? [])]
+      : []
     marked.forEach(block => block.setAttribute('data-hovered', ''))
     return () => marked.forEach(block => block.removeAttribute('data-hovered'))
   }, [shown?.lines])
   const leave = (e: MouseEvent) => {
     const to = e.relatedTarget as Node | null
-    if (!(to instanceof Node && (root.current?.contains(to) || bar.current?.contains(to)))) setShown(undefined)
+    if (to instanceof Node && (root.current?.contains(to) || bar.current?.contains(to))) return
+    clearTimeout(hiding.current)
+    hiding.current = window.setTimeout(() => setShown(undefined), HIDE_DELAY)
   }
   const handlers = {
     'data-blocks': '',
     onMouseMove(e: MouseEvent<HTMLElement>) {
       if (mobile) return
       const block = blockAt(e.target, e.currentTarget)
-      if (!block || (block.dataset.block === shown?.lines && hovering)) return
+      if (!block) return
+      clearTimeout(hiding.current)
+      if (block.dataset.block === shown?.lines && hovering) return
       root.current = e.currentTarget
       const line = block.getClientRects()[0] ?? block.getBoundingClientRect()
       const message = e.currentTarget.getBoundingClientRect()
@@ -74,6 +83,7 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
       if (!block) return
       root.current = e.currentTarget
       Object.assign(press.current, { x: e.clientX, y: e.clientY })
+      holding(true)
       press.current.timer = window.setTimeout(() => {
         press.current.long = true
         getSelection()?.removeAllRanges()
@@ -89,10 +99,10 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
       }, LONG_PRESS)
     },
     onPointerMove(e: PointerEvent) {
-      if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > SLOP) clearTimeout(press.current.timer)
+      if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > SLOP) release()
     },
-    onPointerUp: () => clearTimeout(press.current.timer),
-    onPointerCancel: () => clearTimeout(press.current.timer),
+    onPointerUp: release,
+    onPointerCancel: release,
     onContextMenu(e: MouseEvent<HTMLElement>) {
       if (mobile && blockAt(e.target, e.currentTarget)) e.preventDefault()
     },
@@ -131,7 +141,13 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
         </div>
       </>
     ) : (
-      <div ref={bar} className="block-actions" style={shown.style} onMouseLeave={leave}>
+      <div
+        ref={bar}
+        className="block-actions fade-in"
+        style={shown.style}
+        onMouseEnter={() => clearTimeout(hiding.current)}
+        onMouseLeave={leave}
+      >
         {actions.map(action => (
           <button
             key={action.label}

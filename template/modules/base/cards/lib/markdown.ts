@@ -1,6 +1,6 @@
 import { run } from 'switchboard'
 import { Marked, type Token, type Tokens } from './marked'
-import { OCTICONS, type Octicon } from './octicons'
+import { ICONS, type IconName } from './icons'
 
 const escape = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const linkable = (href: string) => /^(https?:|mailto:)/i.test(href)
@@ -23,10 +23,10 @@ export const fileChip = (path: string, label = escape(path.split('/').pop()!)) =
   `<button type="button" class="chip file" data-local="${escape(path)}"${IMAGE.test(path) ? ' data-image' : DOC.test(path) ? ' data-doc' : ''} title="${escape(path)}">${label}</button>`
 
 /** An icon as HTML, for Markdown rendered as a string. */
-export const iconHtml = (name: Octicon) =>
-  `<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${OCTICONS[name]}</svg>`
+export const iconHtml = (name: IconName) =>
+  `<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${ICONS[name]}</svg>`
 
-type Placed = { line?: number; section?: string }
+type Placed = { line?: number }
 /** The source lines `token` spans, once `place` gave it its first line. */
 const spanOf = (token: Token) => {
   const { line } = token as Token & Placed
@@ -47,14 +47,14 @@ const marked = new Marked({
     },
     image: ({ href, text }) => (localFile(href) ? fileChip(href, text ? escape(text) : undefined) : escape(text)),
     heading(token) {
-      const { tokens, depth, section } = token as Tokens.Heading & Placed
+      const { tokens, depth } = token as Tokens.Heading
       const inline = this.parser.parseInline(tokens)
-      return `<h${depth}${blockAttr(section ?? spanOf(token))} data-heading="${escape(slug(inline))}">${inline}</h${depth}>\n`
+      return `<h${depth}${blockAttr(spanOf(token))} data-heading="${escape(slug(inline))}">${inline}</h${depth}>\n`
     },
     paragraph(token) {
-      const { tokens, section, line } = token as Tokens.Paragraph & Placed
+      const { tokens, line } = token as Tokens.Paragraph & Placed
       const rows = this.parser.parseInline(tokens).split('<br>')
-      if (section || !line || rows.length === 1) return `<p${blockAttr(section ?? spanOf(token))}>${rows[0]}</p>\n`
+      if (!line || rows.length === 1) return `<p${blockAttr(spanOf(token))}>${rows[0]}</p>\n`
       return `<p>${rows.map((row, i) => `<span${blockAttr(`${line + i}-${line + i}`)}>${row}</span>`).join('<br>')}</p>\n`
     },
     listitem(item) {
@@ -128,9 +128,7 @@ const place = (token: Token, line: number) => {
 
 /**
  * Each top-level block's HTML, its first tag marked with the source lines it came from (`data-lines="3-5"`). Each line
- * of text, list item, table row and code block is a block (`data-block="3-3"`), see `useBlockActions`, but a heading's
- * block is its section, up to the next heading as high or higher. A paragraph of only bold text (and maybe a colon) is a
- * heading below all others.
+ * of text, heading, list item, table row and code block is a block (`data-block="3-3"`), see `useBlockActions`.
  */
 const renderBlocks = (text: string) => {
   const source = text.replace(/\r\n|\r/g, '\n')
@@ -159,18 +157,6 @@ const renderBlocks = (text: string) => {
       return { token, start, end }
     })
     .filter(b => b.token.type !== 'space')
-  const depthOf = ({ token }: (typeof blocks)[number]) => {
-    if (token.type === 'heading') return (token as Tokens.Heading).depth
-    const [first, ...rest] = token.type === 'paragraph' ? (token as Tokens.Paragraph).tokens : []
-    return first?.type === 'strong' && rest.every(t => t.type === 'text' && /^:?\s*$/.test(t.raw)) ? 7 : undefined
-  }
-  blocks.forEach((block, i) => {
-    const depth = depthOf(block)
-    if (depth === undefined) return
-    const next = blocks.findIndex((b, j) => j > i && (depthOf(b) ?? Infinity) <= depth)
-    const end = (next < 0 ? blocks.at(-1)! : blocks[next - 1]).end
-    Object.assign(block.token, { section: `${block.start}-${end}` })
-  })
   return blocks
     .map(({ token, start, end }) =>
       marked

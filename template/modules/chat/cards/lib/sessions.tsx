@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,7 +14,29 @@ import {
   type RefObject,
 } from 'react'
 import { mutate, Region, run, useQuery } from 'switchboard'
-import { clickedCode, copyCode, DOC, fileChip, IMAGE, renderMarkdown, sendOpenDoc } from 'base/lib/markdown'
+import {
+  clickedCode,
+  copyCode,
+  DOC,
+  fileChip,
+  IMAGE,
+  quote,
+  renderMarkdown,
+  sendOpenDoc,
+  sendQuote,
+  sourceLines,
+} from 'base/lib/markdown'
+import { useBlockActions, type BlockAction } from 'base/lib/blocks'
+import {
+  markLiked,
+  normalize,
+  parseReactions,
+  pendingOf,
+  Reactions,
+  reactionsKey,
+  takeReactions,
+  withReactions,
+} from './reactions'
 import { unsentPath, useImage } from './image'
 import { useMobile } from 'base/lib/theme'
 import { Icon } from 'base/lib/icons'
@@ -65,7 +88,9 @@ const escapeHtml = (value: string) => value.replace(/[&<>"]/g, c => `&#${c.charC
 /**
  * A transcript message: your messages with an accent bar, Claude's with a Claude-orange bar. `faded` for ones not yet in
  * the transcript. Attachments in your messages show as chips where they appear in the text; saved ones open the file on
- * desktop, and images show on hover (see `ImagePeek`).
+ * desktop, and images show on hover (see `ImagePeek`). Your agreements (`<reactions>`) show on the reply blocks they
+ * agree with, not in your message. Blocks of other messages can be quoted, and those of the reply `uuid` agreed with
+ * (`Reactions`), see `useBlockActions`.
  */
 export function Bubble({
   role,
@@ -75,6 +100,7 @@ export function Bubble({
   action,
   onRunCode,
   author,
+  uuid,
 }: {
   role: string
   author?: string
@@ -83,14 +109,19 @@ export function Bubble({
   faded?: boolean
   action?: ReactNode
   onRunCode?: (code: string) => void
+  uuid?: string
 }) {
   const opacity = faded ? 0.5 : undefined
   const mobile = useMobile()
-  const { body, html } = useMemo(() => {
+  const reactions = useContext(Reactions)
+  const reactable = role === 'assistant' && !author && uuid && reactions
+  const liked = reactable ? reactions.liked.get(uuid) : undefined
+  const { body, html, agreed } = useMemo(() => {
     const chips: string[] = []
+    const { text: said, agreed } = role === 'user' ? parseReactions(text) : { text, agreed: [] }
     const body =
       role === 'user'
-        ? text
+        ? said
             .replace(CONTEXT, '```$1\n$2\n```')
             .replace(ATTACHMENT, (_, path?: string, unsent?: string, older?: string) => {
               const label = escapeHtml(path?.split('/').pop() ?? unsent ?? older!)
@@ -102,10 +133,41 @@ export function Bubble({
               return `ATTACHMENTCHIP${chips.length - 1}END`
             })
         : text
-    return { body, html: renderMarkdown(body).replace(/ATTACHMENTCHIP(\d+)END/g, (_, i) => chips[Number(i)]) }
+    return {
+      body,
+      agreed: agreed.length,
+      html: renderMarkdown(body).replace(/ATTACHMENTCHIP(\d+)END/g, (_, i) => chips[Number(i)]),
+    }
   }, [role, text, mobile])
+  const shown = useMemo(() => markLiked(html, body, liked), [html, body, liked])
+  const textOf = (lines: string) => normalize(sourceLines(body, lines))
+  const agree = (lines: string) => {
+    if (reactable && liked?.get(textOf(lines)) !== 'sent') reactions.toggle(textOf(lines))
+  }
+  const box = useRef<HTMLDivElement>(null)
+  const blocks = useBlockActions((lines): BlockAction[] => {
+    const state = liked?.get(textOf(lines))
+    return [
+      ...(reactable && state !== 'sent'
+        ? [
+            {
+              icon: 'thumbsup' as const,
+              label: state ? 'Take back' : 'Agree',
+              active: !!state,
+              run: () => agree(lines),
+            },
+          ]
+        : []),
+      {
+        icon: 'reply',
+        label: 'Reply',
+        run: () => box.current && sendQuote(box.current, quote(sourceLines(body, lines))),
+      },
+      { icon: 'copy', label: 'Copy', menu: true, run: () => navigator.clipboard.writeText(sourceLines(body, lines)) },
+    ]
+  }, agree)
   return (
-    <div style={{ ...BUBBLE, ...(role === 'user' && !author ? USER : ASSISTANT) }}>
+    <div ref={box} style={{ ...BUBBLE, ...(role === 'user' && !author ? USER : ASSISTANT) }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted)', opacity }}>
           <span
@@ -125,17 +187,28 @@ export function Bubble({
           </span>
         )}
       </div>
-      <div
-        className="message"
-        style={{ opacity }}
-        data-runnable={onRunCode ? '' : undefined}
-        onClick={e => {
-          copyCode(e, body)
-          const code = clickedCode(e.target, '.run-code')
-          if (code !== undefined) onRunCode?.(code)
-        }}
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
+      {agreed > 0 && !body.trim() ? (
+        <div className="message agreed-note" style={{ opacity }}>
+          <Icon name="thumbsup" /> Agreed
+        </div>
+      ) : (
+        <div
+          className="message"
+          style={{ opacity }}
+          data-runnable={onRunCode ? '' : undefined}
+          {...(role !== 'user' ? blocks.handlers : {})}
+          onClick={e => {
+            copyCode(e, body)
+            const code = clickedCode(e.target, '.run-code')
+            if (code !== undefined) onRunCode?.(code)
+            const lines = (e.target as Element).closest('button.liked-mark')?.closest<HTMLElement>('[data-block]')
+              ?.dataset.block
+            if (lines) agree(lines)
+          }}
+          dangerouslySetInnerHTML={{ __html: shown }}
+        />
+      )}
+      {blocks.overlay}
     </div>
   )
 }
@@ -572,7 +645,9 @@ const filesKey = (session: string) => `Composer.files.${session}`
 /** Puts a queued or failed follow-up back into its message box, ahead of anything typed since. */
 function unqueue(entry: Outbox) {
   const { session } = entry
-  setDraft(draftKey(session), current => [outboxText(entry), current].filter(Boolean).join('\n\n'))
+  setDraft(draftKey(session), current =>
+    [takeReactions(session, outboxText(entry)), current].filter(Boolean).join('\n\n'),
+  )
   setDraft(filesKey(session), current => {
     const files = [...parseFiles(entry.files), ...parseFiles(current)]
     return files.length ? JSON.stringify(files) : ''
@@ -791,6 +866,7 @@ export function MessageBox({
   cwd,
   onStop,
   modes,
+  sendEmpty,
 }: {
   draft: string
   files: string
@@ -805,6 +881,8 @@ export function MessageBox({
   onStop?: () => void
   /** Other sends: a long press on send shows them, and the composer region has an action for each. */
   modes?: Exclude<SendMode, 'send'>[]
+  /** Whether sending without text sends something. */
+  sendEmpty?: boolean
 }) {
   const [text, setText] = useDraft(draft)
   const commandRows = useQuery<{ cwd: string; name: string; skill: number }>('sessions_commands')
@@ -1098,7 +1176,7 @@ export function MessageBox({
               <PaperclipIcon />
             </button>
             <DictateButton key={draft} insert={insertSpeech} onActive={setDictating} onError={onError} />
-            {onStop && !text.trim() && !dictating ? (
+            {onStop && !text.trim() && !sendEmpty && !dictating ? (
               <button type="button" className="primary icon round send" title="Stop" aria-label="Stop" onClick={onStop}>
                 <StopIcon />
               </button>
@@ -1138,7 +1216,7 @@ export function MessageBox({
               <button
                 type="submit"
                 className="primary icon round send"
-                disabled={!text.trim() || uploading.length > 0 || dictating}
+                disabled={!(text.trim() || sendEmpty) || uploading.length > 0 || dictating}
                 title={modes?.length ? `Send (hold to ${modes.join(' or ')})` : 'Send'}
                 aria-label="Send"
                 onPointerDown={() => {
@@ -1187,18 +1265,21 @@ export function Composer({
   const editing = !!useQuery('sessions_rewinds', { session: session.id })?.length
   const fail = (e: Error) => onError(e.message)
   const [fork, setFork] = useState<{ run: string; prompt: string; files: Attachment[] }>()
+  const [reacted, setReacted] = useDraft(reactionsKey(session.id))
+  const agreed = pendingOf(reacted)
   const forking = useQuery<{ state: string; summary: string | null }>('core_runs', { id: fork?.run ?? '' })?.[0]
   useEffect(() => {
     if (!fork || !forking || ['queued', 'running'].includes(forking.state)) return
     setFork(undefined)
     if (forking.state === 'success') return
     onError(forking.summary ?? 'Could not fork the chat')
-    setDraft(draftKey(session.id), fork.prompt)
+    setDraft(draftKey(session.id), takeReactions(session.id, fork.prompt))
     setDraft(filesKey(session.id), fork.files.length ? JSON.stringify(fork.files) : '')
   }, [forking?.state])
   const cancelEdit = () =>
     mutate('sessions.rewind_cancel', { session: session.id }).then(() => setDraft(draftKey(session.id), ''), fail)
-  const send = (prompt: string, files: Attachment[], mode: SendMode) => {
+  const send = (typed: string, files: Attachment[], mode: SendMode) => {
+    const prompt = withReactions(agreed, typed)
     if (!prompt) {
       if (queued) mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
       else if (entries.some(e => interruptible(session, e)))
@@ -1212,6 +1293,7 @@ export function Composer({
       if (fork) return
       setDraft(draftKey(session.id), '')
       setDraft(filesKey(session.id), '')
+      setReacted('')
       run('sessions.start', {
         ...withAttachments('prompt', prompt, files),
         cwd: session.cwd ?? '',
@@ -1224,7 +1306,8 @@ export function Composer({
       }).then(
         run => setFork({ run, prompt, files }),
         (e: Error) => {
-          setDraft(draftKey(session.id), prompt)
+          setDraft(draftKey(session.id), typed)
+          setReacted(JSON.stringify(agreed))
           fail(e)
         },
       )
@@ -1234,6 +1317,7 @@ export function Composer({
     const ids = attachments.split(',')
     setDraft(draftKey(session.id), '')
     setDraft(filesKey(session.id), '')
+    setReacted('')
     const message = { text: prompt, at: Date.now() }
     if (mode !== 'queue') setPending(session.id, sends => [...sends, message])
     mutate('sessions.queue_add', {
@@ -1255,6 +1339,7 @@ export function Composer({
       onSend={send}
       onError={onError}
       modes={replies ? ['queue', 'fork'] : ['queue']}
+      sendEmpty={agreed.length > 0}
       onKeyDown={e => {
         if (e.key !== 'Escape' || !(queued || editing)) return
         e.preventDefault()

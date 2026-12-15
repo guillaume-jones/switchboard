@@ -241,8 +241,36 @@
 :root[data-mobile] .composer textarea {
   max-height: 25dvh;
 }
-:root .quote-target .message .quote-section {
+.message:has(.liked-mark) {
+  position: relative;
+}
+.message [data-liked]:not([data-liked] [data-liked]) {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+}
+.message .liked-mark {
+  position: absolute;
+  right: -6px;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 20%, var(--panel));
+}
+:root .message button.liked-mark {
+  min-height: 0;
+}
+.message span.liked-mark {
+  opacity: 0.7;
+}
+.agreed-note {
+  padding: 2px 0 6px;
+  color: var(--good);
 }
 .image-peek {
   position: fixed;

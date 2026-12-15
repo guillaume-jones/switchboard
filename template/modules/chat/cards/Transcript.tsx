@@ -43,6 +43,7 @@ import { GridTiles } from 'base/lib/tiles'
 import { useRemembered } from 'base/lib/memory'
 import { ImageView, isUnsent } from './lib/image'
 import { quoteSelection } from './lib/quote'
+import { parseReactions, Reactions, takeReactions, useReactions } from './lib/reactions'
 import { dictateHotkey, useCancelDictation } from './lib/dictate'
 
 type Message = {
@@ -133,6 +134,7 @@ const editMessage = (
   composer: () => HTMLTextAreaElement | null | undefined,
 ) =>
   mutate('sessions.rewind', { session: session.id, uuid }).then(() => {
+    text = takeReactions(session.id, text)
     setDraft(draftKey(session.id), text)
     requestAnimationFrame(() => {
       const box = composer()
@@ -172,7 +174,8 @@ function Thread({
   }, [])
   const messages = rows.filter(m => m.uuid) as (ThreadRow & Message)[]
   const sending = useSending(id, messages)
-  const asked = messages[0]?.text ?? ''
+  const reactions = useReactions(id, messages)
+  const asked = parseReactions(messages[0]?.text ?? '').text
   const preview =
     asked
       .split('\n')
@@ -215,55 +218,57 @@ function Thread({
       .catch(fail)
   return (
     <Region name="thread" actions={{ stop }}>
-      <div ref={box} className="thread">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <button
-            type="button"
-            className="ghost small thread-toggle"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-          >
-            <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" />{' '}
-            {session && <StatusDot status={session.status} />} {replies} {replies === 1 ? 'reply' : 'replies'}
-            {model && ` · ${model}`}
-          </button>
-          {!open && (
-            <span className="ellipsis" style={{ flex: 1, minWidth: 0, color: 'var(--muted)', fontSize: 12 }}>
-              {preview}
-            </span>
-          )}
-          <button
-            type="button"
-            className="ghost icon small"
-            style={{ marginLeft: 'auto' }}
-            title="Open as a chat"
-            aria-label="Open as a chat"
-            onClick={openFork}
-          >
-            <Icon name="link-external" />
-          </button>
-        </div>
-        <div className="collapse" data-open={open || undefined}>
-          <div>
-            {items}
-            {session && <Sending session={session} sends={sending} onError={onError} />}
-            {typing && (
-              <div style={{ ...BUBBLE, borderBottom: 'none' }}>
-                <Working since={lastVisible?.at} tokens={spent} />
-              </div>
+      <Reactions.Provider value={reactions}>
+        <div ref={box} className="thread">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              className="ghost small thread-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" />{' '}
+              {session && <StatusDot status={session.status} />} {replies} {replies === 1 ? 'reply' : 'replies'}
+              {model && ` · ${model}`}
+            </button>
+            {!open && (
+              <span className="ellipsis" style={{ flex: 1, minWidth: 0, color: 'var(--muted)', fontSize: 12 }}>
+                {preview}
+              </span>
             )}
-            {compacting && (
-              <div style={{ ...BUBBLE, borderBottom: 'none' }}>
-                <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
-              </div>
-            )}
-            {running}
-            {decision && session && <DecisionPanel session={session} decision={decision} onError={onError} />}
-            {session && <QueuedMessage session={session} onError={onError} />}
-            {session && <Composer session={session} onError={onError} />}
+            <button
+              type="button"
+              className="ghost icon small"
+              style={{ marginLeft: 'auto' }}
+              title="Open as a chat"
+              aria-label="Open as a chat"
+              onClick={openFork}
+            >
+              <Icon name="link-external" />
+            </button>
+          </div>
+          <div className="collapse" data-open={open || undefined}>
+            <div>
+              {items}
+              {session && <Sending session={session} sends={sending} onError={onError} />}
+              {typing && (
+                <div style={{ ...BUBBLE, borderBottom: 'none' }}>
+                  <Working since={lastVisible?.at} tokens={spent} />
+                </div>
+              )}
+              {compacting && (
+                <div style={{ ...BUBBLE, borderBottom: 'none' }}>
+                  <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
+                </div>
+              )}
+              {running}
+              {decision && session && <DecisionPanel session={session} decision={decision} onError={onError} />}
+              {session && <QueuedMessage session={session} onError={onError} />}
+              {session && <Composer session={session} onError={onError} />}
+            </div>
           </div>
         </div>
-      </div>
+      </Reactions.Provider>
     </Region>
   )
 }
@@ -1258,6 +1263,7 @@ function useTranscriptItems({
               author={subagent ? (group.role === 'user' ? 'Agent' : 'Subagent') : undefined}
               label={`${new Date(group.at).toLocaleTimeString()}${group.tokens ? ` · ${Math.round(group.tokens / 1000)}k` : ''}`}
               text={group.text}
+              uuid={group.uuid}
               onRunCode={mobile ? undefined : runCode}
               action={
                 group.role === 'user' &&
@@ -1320,6 +1326,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const loaded = useRef<Message[]>([])
   if (rows) loaded.current = rows
   const messages = loaded.current
+  const reactions = useReactions(id, messages)
   const { opened, finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!(row && rows))
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
@@ -1550,267 +1557,269 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   }, [items])
   const chips = <GridTiles grid="chat" props={{ session: id }} id="chat" />
   return (
-    <div
-      ref={card}
-      className="quote-target"
-      data-cwd={cwd}
-      style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--panel)' }}
-    >
-      <div className="board-header">
-        <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-          <input
-            key={session.title}
-            defaultValue={session.title}
-            placeholder={loading ? undefined : 'Title (empty restores the default)'}
-            aria-label="Session title"
-            title="Rename"
-            className="inline-edit ellipsis"
-            style={{ display: 'block', width: '100%', fontWeight: 600 }}
-            onKeyDown={e => {
-              if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') {
-                e.stopPropagation()
-                e.currentTarget.value = session.title
-                e.currentTarget.blur()
-              }
-            }}
-            onBlur={e => {
-              if (e.currentTarget.value.trim() !== session.title)
-                mutate('sessions.rename', { id, title: e.currentTarget.value }).catch(fail)
-            }}
-          />
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-            <div
-              className="ellipsis"
-              style={{ minWidth: 0, color: 'var(--muted)', fontSize: 12, visibility: loading ? 'hidden' : undefined }}
-              title={session.cwd ?? undefined}
-            >
-              {!['switchboard', 'dev.switchboard.app'].includes(session.host ?? '') && (
-                <>
-                  {mobile ? (
-                    hostName(session)
-                  ) : (
-                    <a
-                      href="#"
-                      title={session.kind === 'background' ? 'Open in a terminal' : `Open in ${hostName(session)}`}
-                      onClick={e => {
-                        e.preventDefault()
-                        run('sessions.open', { session: id }).catch(fail)
-                      }}
-                    >
-                      {hostName(session)}
-                    </a>
-                  )}{' '}
-                  ·{' '}
-                </>
-              )}
-              {backend && (
-                <>
-                  <span title={`Runs with ${backend.command}`}>{backend.label}</span> ·{' '}
-                </>
-              )}
-              <input
-                key={folder}
-                defaultValue={folder}
-                placeholder="No folder"
-                aria-label="Session folder"
-                disabled={!editable}
-                title={
-                  !editable
-                    ? 'Close the session to change its folder'
-                    : 'Change folder: the session resumes there on its next message'
+    <Reactions.Provider value={reactions}>
+      <div
+        ref={card}
+        className="quote-target"
+        data-cwd={cwd}
+        style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, background: 'var(--panel)' }}
+      >
+        <div className="board-header">
+          <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+            <input
+              key={session.title}
+              defaultValue={session.title}
+              placeholder={loading ? undefined : 'Title (empty restores the default)'}
+              aria-label="Session title"
+              title="Rename"
+              className="inline-edit ellipsis"
+              style={{ display: 'block', width: '100%', fontWeight: 600 }}
+              onKeyDown={e => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') {
+                  e.stopPropagation()
+                  e.currentTarget.value = session.title
+                  e.currentTarget.blur()
                 }
-                className="inline-edit"
-                onKeyDown={e => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
-                  if (e.key === 'Escape') {
-                    e.stopPropagation()
-                    e.currentTarget.value = folder
-                    e.currentTarget.blur()
+              }}
+              onBlur={e => {
+                if (e.currentTarget.value.trim() !== session.title)
+                  mutate('sessions.rename', { id, title: e.currentTarget.value }).catch(fail)
+              }}
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+              <div
+                className="ellipsis"
+                style={{ minWidth: 0, color: 'var(--muted)', fontSize: 12, visibility: loading ? 'hidden' : undefined }}
+                title={session.cwd ?? undefined}
+              >
+                {!['switchboard', 'dev.switchboard.app'].includes(session.host ?? '') && (
+                  <>
+                    {mobile ? (
+                      hostName(session)
+                    ) : (
+                      <a
+                        href="#"
+                        title={session.kind === 'background' ? 'Open in a terminal' : `Open in ${hostName(session)}`}
+                        onClick={e => {
+                          e.preventDefault()
+                          run('sessions.open', { session: id }).catch(fail)
+                        }}
+                      >
+                        {hostName(session)}
+                      </a>
+                    )}{' '}
+                    ·{' '}
+                  </>
+                )}
+                {backend && (
+                  <>
+                    <span title={`Runs with ${backend.command}`}>{backend.label}</span> ·{' '}
+                  </>
+                )}
+                <input
+                  key={folder}
+                  defaultValue={folder}
+                  placeholder="No folder"
+                  aria-label="Session folder"
+                  disabled={!editable}
+                  title={
+                    !editable
+                      ? 'Close the session to change its folder'
+                      : 'Change folder: the session resumes there on its next message'
                   }
-                }}
-                onBlur={e => {
-                  const cwd = e.currentTarget.value.trim()
-                  if (cwd && cwd !== folder) run('sessions.move', { session: id, cwd }).catch(fail)
-                  else e.currentTarget.value = folder
-                }}
-              />{' '}
-              ·{' '}
-              <ModelSelect
-                className="inline-edit"
-                value={model}
-                disabled={!editable}
-                excluded={backend?.excluded}
-                onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
-              />
+                  className="inline-edit"
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                    if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      e.currentTarget.value = folder
+                      e.currentTarget.blur()
+                    }
+                  }}
+                  onBlur={e => {
+                    const cwd = e.currentTarget.value.trim()
+                    if (cwd && cwd !== folder) run('sessions.move', { session: id, cwd }).catch(fail)
+                    else e.currentTarget.value = folder
+                  }}
+                />{' '}
+                ·{' '}
+                <ModelSelect
+                  className="inline-edit"
+                  value={model}
+                  disabled={!editable}
+                  excluded={backend?.excluded}
+                  onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
+                />
+              </div>
+              {mobile && chips}
             </div>
-            {mobile && chips}
           </div>
+          {!mobile && chips}
+          <Actions
+            actions={[
+              !loading && {
+                label: previewOpen ? 'Hide preview' : 'Show preview',
+                text: previewOpen ? (mobile ? 'Open chat' : 'Hide preview') : 'Open preview',
+                icon: <Icon name={previewOpen ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />,
+                pressed: previewOpen,
+                onClick: togglePreview,
+              },
+              !loading && {
+                label: 'Terminal in this folder',
+                text: 'Open terminal',
+                icon: <TerminalIcon />,
+                onClick: () => openTerminal(),
+              },
+              !loading && {
+                label: session.hidden ? 'Unarchive' : 'Archive',
+                icon: <ArchiveIcon unarchive={!!session.hidden} />,
+                onClick: () => (session.hidden ? mutate('sessions.unhide', { id }) : archive(id, true)).catch(fail),
+              },
+              !loading && {
+                label: 'Search this chat (⌘F)',
+                text: 'Search',
+                pressed: searching,
+                onClick: () => setSearching(!searching),
+              },
+              !loading && {
+                label: watching ? 'Notifying after every turn' : 'Notify me after every turn',
+                text: watching ? 'Stop notifying' : 'Notify me after every turn',
+                icon: <BellIcon off={!watching} />,
+                pressed: watching,
+                onClick: () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail),
+              },
+              { label: 'Copy ID', onClick: () => navigator.clipboard.writeText(id).catch(fail) },
+              { label: 'Reload transcript', onClick: () => run('sessions.transcript', { session: id }).catch(fail) },
+            ]}
+          />
         </div>
-        {!mobile && chips}
-        <Actions
-          actions={[
-            !loading && {
-              label: previewOpen ? 'Hide preview' : 'Show preview',
-              text: previewOpen ? (mobile ? 'Open chat' : 'Hide preview') : 'Open preview',
-              icon: <Icon name={previewOpen ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />,
-              pressed: previewOpen,
-              onClick: togglePreview,
-            },
-            !loading && {
-              label: 'Terminal in this folder',
-              text: 'Open terminal',
-              icon: <TerminalIcon />,
-              onClick: () => openTerminal(),
-            },
-            !loading && {
-              label: session.hidden ? 'Unarchive' : 'Archive',
-              icon: <ArchiveIcon unarchive={!!session.hidden} />,
-              onClick: () => (session.hidden ? mutate('sessions.unhide', { id }) : archive(id, true)).catch(fail),
-            },
-            !loading && {
-              label: 'Search this chat (⌘F)',
-              text: 'Search',
-              pressed: searching,
-              onClick: () => setSearching(!searching),
-            },
-            !loading && {
-              label: watching ? 'Notifying after every turn' : 'Notify me after every turn',
-              text: watching ? 'Stop notifying' : 'Notify me after every turn',
-              icon: <BellIcon off={!watching} />,
-              pressed: watching,
-              onClick: () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail),
-            },
-            { label: 'Copy ID', onClick: () => navigator.clipboard.writeText(id).catch(fail) },
-            { label: 'Reload transcript', onClick: () => run('sessions.transcript', { session: id }).catch(fail) },
-          ]}
-        />
-      </div>
-      <Preview
-        id={id}
-        open={previewRows && previewStates ? preview.shown : undefined}
-        active={preview.active}
-        onSelect={openTab}
-        onClose={closePreviewTab}
-        onCollapse={() => showPreview(false)}
-        tabs={preview.tabs.map(tab => {
-          if (tab === 'terminal')
+        <Preview
+          id={id}
+          open={previewRows && previewStates ? preview.shown : undefined}
+          active={preview.active}
+          onSelect={openTab}
+          onClose={closePreviewTab}
+          onCollapse={() => showPreview(false)}
+          tabs={preview.tabs.map(tab => {
+            if (tab === 'terminal')
+              return {
+                key: tab,
+                label: 'Terminal',
+                icon: <TerminalIcon size={12} />,
+                content: (
+                  <CardSlot component="term/Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />
+                ),
+              }
+            const path = tab.slice('doc:'.length)
+            const unsent = isUnsent(path)
+            const image = unsent || IMAGE.test(path)
+            const name = unsent ? 'Unsent image' : path.split('/').pop()!
             return {
               key: tab,
-              label: 'Terminal',
-              icon: <TerminalIcon size={12} />,
-              content: (
-                <CardSlot component="term/Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />
-              ),
+              label: name,
+              title: unsent ? name : path,
+              icon: <Icon name={image ? 'image' : TXT.test(path) ? 'file' : 'markdown'} />,
+              content: image ? <ImageView key={tab} path={path} cwd={cwd} /> : <Doc key={tab} path={path} cwd={cwd} />,
             }
-          const path = tab.slice('doc:'.length)
-          const unsent = isUnsent(path)
-          const image = unsent || IMAGE.test(path)
-          const name = unsent ? 'Unsent image' : path.split('/').pop()!
-          return {
-            key: tab,
-            label: name,
-            title: unsent ? name : path,
-            icon: <Icon name={image ? 'image' : TXT.test(path) ? 'file' : 'markdown'} />,
-            content: image ? <ImageView key={tab} path={path} cwd={cwd} /> : <Doc key={tab} path={path} cwd={cwd} />,
-          }
-        })}
-      >
-        {searching && (
-          <FindBar
-            root={scroller}
-            deps={[messages]}
-            label="Search this chat"
-            upward
-            onClose={() => setSearching(false)}
-          />
-        )}
-        <div
-          style={{
-            position: 'relative',
-            flex: 1,
-            minHeight: 0,
-            display: 'flex',
-            flexDirection: 'column',
-          }}
+          })}
         >
+          {searching && (
+            <FindBar
+              root={scroller}
+              deps={[messages]}
+              label="Search this chat"
+              upward
+              onClose={() => setSearching(false)}
+            />
+          )}
           <div
-            ref={scroller}
-            onScroll={e => {
-              scrolledAt.current = Date.now()
-              const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
-              setAway(scrollTop < -AWAY_FROM_END)
-              if (
-                rows &&
-                rows.length >= limit &&
-                scrollHeight - clientHeight + scrollTop < clientHeight * PREFETCH_SCREENS
-              )
-                setLimit(limit + PAGE)
-            }}
             style={{
+              position: 'relative',
               flex: 1,
               minHeight: 0,
-              overflow: 'auto',
-              overscrollBehavior: 'contain',
-              overflowAnchor: 'none',
               display: 'flex',
-              flexDirection: 'column-reverse',
+              flexDirection: 'column',
             }}
           >
-            <div>
-              {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
-              {items}
-              <Sending session={session} sends={sending} onError={setError} />
-              {opened.current && (
-                <div
-                  className="collapse"
-                  data-open={typing || undefined}
-                  style={
-                    typing
-                      ? undefined
-                      : last?.role === 'assistant' && !isTool(last)
-                        ? { transitionDuration: '.4s', transitionTimingFunction: 'ease-out' }
-                        : { transition: 'none' }
-                  }
-                >
-                  <div>
-                    <div style={BUBBLE}>
-                      <Working since={lastVisible?.at} tokens={spent} />
+            <div
+              ref={scroller}
+              onScroll={e => {
+                scrolledAt.current = Date.now()
+                const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
+                setAway(scrollTop < -AWAY_FROM_END)
+                if (
+                  rows &&
+                  rows.length >= limit &&
+                  scrollHeight - clientHeight + scrollTop < clientHeight * PREFETCH_SCREENS
+                )
+                  setLimit(limit + PAGE)
+              }}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                overflow: 'auto',
+                overscrollBehavior: 'contain',
+                overflowAnchor: 'none',
+                display: 'flex',
+                flexDirection: 'column-reverse',
+              }}
+            >
+              <div>
+                {error && <div style={{ ...BUBBLE, color: 'var(--bad)' }}>{error}</div>}
+                {items}
+                <Sending session={session} sends={sending} onError={setError} />
+                {opened.current && (
+                  <div
+                    className="collapse"
+                    data-open={typing || undefined}
+                    style={
+                      typing
+                        ? undefined
+                        : last?.role === 'assistant' && !isTool(last)
+                          ? { transitionDuration: '.4s', transitionTimingFunction: 'ease-out' }
+                          : { transition: 'none' }
+                    }
+                  >
+                    <div>
+                      <div style={BUBBLE}>
+                        <Working since={lastVisible?.at} tokens={spent} />
+                      </div>
                     </div>
                   </div>
-                </div>
-              )}
-              {running}
-              {compacting && (
-                <div style={BUBBLE}>
-                  <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
-                </div>
-              )}
-              <QueuedMessage session={session} onError={setError} />
+                )}
+                {running}
+                {compacting && (
+                  <div style={BUBBLE}>
+                    <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
+                  </div>
+                )}
+                <QueuedMessage session={session} onError={setError} />
+              </div>
             </div>
+            {away && (
+              <button
+                type="button"
+                className="icon round fade-in"
+                title="Jump to latest"
+                aria-label="Jump to latest"
+                style={{ position: 'absolute', bottom: 12, left: 12, zIndex: 2, boxShadow: 'var(--shadow)' }}
+                onClick={() => requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }))}
+              >
+                <Icon name="arrow-down" size={14} />
+              </button>
+            )}
           </div>
-          {away && (
-            <button
-              type="button"
-              className="icon round fade-in"
-              title="Jump to latest"
-              aria-label="Jump to latest"
-              style={{ position: 'absolute', bottom: 12, left: 12, zIndex: 2, boxShadow: 'var(--shadow)' }}
-              onClick={() => requestAnimationFrame(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }))}
-            >
-              <Icon name="arrow-down" size={14} />
-            </button>
-          )}
-        </div>
-        <div className="composer-footer">
-          {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
-          <Composer
-            session={session}
-            replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
-            onError={setError}
-          />
-        </div>
-      </Preview>
-    </div>
+          <div className="composer-footer">
+            {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
+            <Composer
+              session={session}
+              replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
+              onError={setError}
+            />
+          </div>
+        </Preview>
+      </div>
+    </Reactions.Provider>
   )
 }

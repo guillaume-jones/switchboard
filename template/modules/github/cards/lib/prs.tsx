@@ -6,21 +6,28 @@ import { newChat, type ChatContext } from 'chat/lib/chats'
 
 /**
  * Opens a new chat about a PR, in its folder. While the PR is open and has a local checkout, `github.checkout` moves the
- * chat's folder to a checkout of its branch before the first message is sent. A `parent` context, such as its project,
- * holds the PR's link; a `scope` opens that scoped new chat instead of the unscoped one.
+ * chat's folder to a checkout of its branch before the first message is sent. The PR heads the chat's context, with
+ * `links` (such as its project) under it; a `scope` opens that scoped new chat instead of the unscoped one.
  */
 export async function newPrChat(
-  pr: { url: string; repo: string; number: number; folder: string | null; branch: string | null; is_open: number },
+  pr: {
+    url: string
+    repo: string
+    number: number
+    title: string | null
+    folder: string | null
+    branch: string | null
+    is_open: number
+  },
   client: string,
-  { parent, scope = '' }: { parent?: ChatContext; scope?: string } = {},
+  { links = [], scope = '' }: { links?: ChatContext[]; scope?: string } = {},
 ) {
-  const { url, repo, number, folder, branch, is_open } = pr
+  const { url, repo, number, title, folder, branch, is_open } = pr
   const label = `${repo}#${number}`
-  const link = { ref: `pr:${url}`, label, text: `- ${label}: ${url}` }
   await newChat(client, {
     scope,
     cwd: folder ?? '',
-    links: [parent ? { ...parent, links: [...(parent.links ?? []), link] } : link],
+    links: [{ ref: `pr:${url}`, label, text: `- PR ${label}${title ? ` "${title}"` : ''}: ${url}`, links }],
     ...(folder &&
       branch &&
       is_open && {

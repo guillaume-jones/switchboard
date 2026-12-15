@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
+import { Icon, type IconName } from './icons'
+import { useMobile } from './theme'
+
+/** `menu` actions only show in the long-press menu on phones. */
+export type BlockAction = { icon: IconName; label: string; run: () => void; active?: boolean; menu?: boolean }
+type Shown = { lines: string; style: CSSProperties; menu?: boolean }
+
+const LONG_PRESS = 450
+const DOUBLE_TAP = 300
+const SLOP = 10
+
+const blockAt = (target: EventTarget | null, root: Element) => {
+  const block = (target as Element | null)?.closest?.<HTMLElement>('[data-block]')
+  return block && root.contains(block) ? block : undefined
+}
+/** Whether the source lines `lines` (`3-5`) are inside `range`. */
+export const within = (lines: string, range: string) => {
+  const [a, b] = lines.split('-').map(Number)
+  const [start, end] = range.split('-').map(Number)
+  return a >= start && b <= end
+}
+
+/**
+ * Actions on the Markdown blocks (`data-block`, see `renderMarkdown`) of the element given `handlers`: a bar of icons
+ * over the right end of the hovered block's first line; on phones, a menu on a long press (which turns off selecting
+ * text there) and `onDoubleTap` on a double tap. Render `overlay` beside that element.
+ */
+export function useBlockActions(actionsFor: (lines: string) => BlockAction[], onDoubleTap?: (lines: string) => void) {
+  const mobile = useMobile()
+  const [shown, setShown] = useState<Shown>()
+  const root = useRef<HTMLElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
+  const press = useRef<{ timer?: number; x: number; y: number; long?: boolean; tap?: { lines: string; at: number } }>({
+    x: 0,
+    y: 0,
+  })
+  const hovering = !!shown && !shown.menu
+  useEffect(() => {
+    if (!hovering) return
+    const hide = () => setShown(undefined)
+    window.addEventListener('scroll', hide, true)
+    return () => window.removeEventListener('scroll', hide, true)
+  }, [hovering])
+  useEffect(() => {
+    const blocks = shown && [...(root.current?.querySelectorAll<HTMLElement>('[data-block]') ?? [])]
+    const marked = blocks?.filter(block => within(block.dataset.block!, shown!.lines)) ?? []
+    marked.forEach(block => block.setAttribute('data-hovered', ''))
+    return () => marked.forEach(block => block.removeAttribute('data-hovered'))
+  }, [shown?.lines])
+  const leave = (e: MouseEvent) => {
+    const to = e.relatedTarget as Node | null
+    if (!(to instanceof Node && (root.current?.contains(to) || bar.current?.contains(to)))) setShown(undefined)
+  }
+  const handlers = {
+    'data-blocks': '',
+    onMouseMove(e: MouseEvent<HTMLElement>) {
+      if (mobile) return
+      const block = blockAt(e.target, e.currentTarget)
+      if (!block || (block.dataset.block === shown?.lines && hovering)) return
+      root.current = e.currentTarget
+      const line = block.getClientRects()[0] ?? block.getBoundingClientRect()
+      const message = e.currentTarget.getBoundingClientRect()
+      setShown({
+        lines: block.dataset.block!,
+        style: { top: line.top + Math.min(line.height, 24) / 2, right: window.innerWidth - message.right - 6 },
+      })
+    },
+    onMouseLeave: leave,
+    onPointerDown(e: PointerEvent<HTMLElement>) {
+      clearTimeout(press.current.timer)
+      press.current.long = false
+      const block = e.pointerType === 'touch' && blockAt(e.target, e.currentTarget)
+      if (!block) return
+      root.current = e.currentTarget
+      Object.assign(press.current, { x: e.clientX, y: e.clientY })
+      press.current.timer = window.setTimeout(() => {
+        press.current.long = true
+        getSelection()?.removeAllRanges()
+        const { top, bottom } = block.getBoundingClientRect()
+        const below = bottom + 4 < window.innerHeight * 0.6
+        setShown({
+          lines: block.dataset.block!,
+          menu: true,
+          style: below
+            ? { top: Math.max(bottom, 0) + 4, left: 12 }
+            : { bottom: window.innerHeight - Math.max(top, 60) + 4, top: 'auto', left: 12 },
+        })
+      }, LONG_PRESS)
+    },
+    onPointerMove(e: PointerEvent) {
+      if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > SLOP) clearTimeout(press.current.timer)
+    },
+    onPointerUp: () => clearTimeout(press.current.timer),
+    onPointerCancel: () => clearTimeout(press.current.timer),
+    onContextMenu(e: MouseEvent<HTMLElement>) {
+      if (mobile && blockAt(e.target, e.currentTarget)) e.preventDefault()
+    },
+    onClickCapture(e: MouseEvent<HTMLElement>) {
+      if (press.current.long) {
+        press.current.long = false
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      const block = mobile && onDoubleTap && blockAt(e.target, e.currentTarget)
+      if (!block || (e.target as Element).closest('a, button')) return
+      const lines = block.dataset.block!
+      const { tap } = press.current
+      press.current.tap =
+        tap?.lines === lines && e.timeStamp - tap.at < DOUBLE_TAP ? undefined : { lines, at: e.timeStamp }
+      if (!press.current.tap) onDoubleTap(lines)
+    },
+  }
+  const actions = shown ? actionsFor(shown.lines).filter(a => shown.menu || !a.menu) : []
+  const overlay =
+    !shown || !actions.length ? null : shown.menu ? (
+      <>
+        <div className="block-menu-backdrop" onClick={() => setShown(undefined)} />
+        <div
+          className="folder-list menu block-menu fade-in"
+          role="menu"
+          style={{ position: 'fixed', ...shown.style }}
+          onClickCapture={() => setShown(undefined)}
+        >
+          {actions.map(action => (
+            <button key={action.label} type="button" role="menuitem" onClick={action.run}>
+              <Icon name={action.icon} /> {action.label}
+            </button>
+          ))}
+        </div>
+      </>
+    ) : (
+      <div ref={bar} className="block-actions" style={shown.style} onMouseLeave={leave}>
+        {actions.map(action => (
+          <button
+            key={action.label}
+            type="button"
+            className="ghost icon small"
+            title={action.label}
+            aria-label={action.label}
+            aria-pressed={action.active}
+            onClick={action.run}
+          >
+            <Icon name={action.icon} />
+          </button>
+        ))}
+      </div>
+    )
+  return { handlers, overlay }
+}

@@ -22,9 +22,17 @@ const localFile = (href: string) => !/^([a-z][a-z0-9+.-]*:|[#?])/i.test(href) &&
 export const fileChip = (path: string, label = escape(path.split('/').pop()!)) =>
   `<button type="button" class="chip file" data-local="${escape(path)}"${IMAGE.test(path) ? ' data-image' : DOC.test(path) ? ' data-doc' : ''} title="${escape(path)}">${label}</button>`
 
-const svg = (name: Octicon) =>
+/** An icon as HTML, for Markdown rendered as a string. */
+export const iconHtml = (name: Octicon) =>
   `<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${OCTICONS[name]}</svg>`
-const SECTION_ACTIONS = `<span class="section-actions"><button type="button" class="ghost icon small quote-section" title="Add to chat" aria-label="Add section to chat">${svg('reply')}</button><button type="button" class="ghost icon small copy-section" title="Copy this section" aria-label="Copy section">${svg('copy')}</button></span>`
+
+type Placed = { line?: number; section?: string }
+/** The source lines `token` spans, once `place` gave it its first line. */
+const spanOf = (token: Token) => {
+  const { line } = token as Token & Placed
+  return line && `${line}-${line + token.raw.trimEnd().split('\n').length - 1}`
+}
+const blockAttr = (lines?: string | 0) => (lines ? ` data-block="${lines}"` : '')
 
 /** Markdown to HTML for agent text. Raw HTML is shown as text, local images as chips, and only http(s) and mailto links are kept. */
 const marked = new Marked({
@@ -39,15 +47,25 @@ const marked = new Marked({
     },
     image: ({ href, text }) => (localFile(href) ? fileChip(href, text ? escape(text) : undefined) : escape(text)),
     heading(token) {
-      const { tokens, depth, section } = token as Tokens.Heading & { section: string }
+      const { tokens, depth, section } = token as Tokens.Heading & Placed
       const inline = this.parser.parseInline(tokens)
-      return `<h${depth} data-section="${section}" data-heading="${escape(slug(inline))}">${inline}${SECTION_ACTIONS}</h${depth}>\n`
+      return `<h${depth}${blockAttr(section ?? spanOf(token))} data-heading="${escape(slug(inline))}">${inline}</h${depth}>\n`
     },
     paragraph(token) {
-      const { tokens, section } = token as Tokens.Paragraph & { section?: string }
-      return section
-        ? `<p data-section="${section}">${this.parser.parseInline(tokens)}${SECTION_ACTIONS}</p>\n`
-        : `<p>${this.parser.parseInline(tokens)}</p>\n`
+      const { tokens, section, line } = token as Tokens.Paragraph & Placed
+      const rows = this.parser.parseInline(tokens).split('<br>')
+      if (section || !line || rows.length === 1) return `<p${blockAttr(section ?? spanOf(token))}>${rows[0]}</p>\n`
+      return `<p>${rows.map((row, i) => `<span${blockAttr(`${line + i}-${line + i}`)}>${row}</span>`).join('<br>')}</p>\n`
+    },
+    listitem(item) {
+      return `<li${blockAttr(spanOf(item))}>${this.parser.parse(item.tokens)}</li>\n`
+    },
+    table(token) {
+      const { header, rows, line } = token as Tokens.Table & Placed
+      const row = (cells: Tokens.TableCell[], at: number) =>
+        `<tr${blockAttr(line && `${line + at}-${line + at}`)}>${cells.map(cell => this.tablecell(cell)).join('')}</tr>\n`
+      const body = rows.map((cells, i) => row(cells, i + 2)).join('')
+      return `<div class="table-block" data-table="${spanOf(token) || ''}">${TABLE_ACTIONS}<table>\n<thead>\n${row(header, 0)}</thead>\n${body && `<tbody>${body}</tbody>`}</table></div>\n`
     },
     link({ href, tokens }) {
       const label = this.parser.parseInline(tokens)
@@ -60,6 +78,7 @@ const marked = new Marked({
   },
 })
 
+const TABLE_ACTIONS = '<div class="code-actions"><button type="button" class="ghost copy-table">Copy</button></div>'
 const CODE_ACTIONS =
   '<div class="code-actions"><button type="button" class="ghost run-code" title="Paste into the chat\'s terminal">Terminal</button><button type="button" class="ghost copy-code">Copy</button></div>'
 
@@ -88,10 +107,30 @@ const linkPaths = (html: string) => {
     .join('')
 }
 
+/** Gives `token` its first source line, and the blocks nested in it (list items, quoted paragraphs) theirs. */
+const place = (token: Token, line: number) => {
+  Object.assign(token, { line })
+  const children =
+    token.type === 'list'
+      ? (token as Tokens.List).items
+      : token.type === 'list_item' || token.type === 'blockquote'
+        ? (token as Tokens.ListItem).tokens
+        : []
+  let at = 0
+  for (const child of children) {
+    const first = child.raw.split('\n')[0]
+    const found = first ? token.raw.indexOf(first, at) : -1
+    if (found < 0) continue
+    place(child, line + token.raw.slice(0, found).split('\n').length - 1)
+    at = found + first.length
+  }
+}
+
 /**
- * Each top-level block's HTML, its first tag marked with the source lines it came from (`data-lines="3-5"`), and each
- * heading with those of its section, up to the next heading as high or higher. A paragraph of only bold text (and maybe
- * a colon) is a heading below all others.
+ * Each top-level block's HTML, its first tag marked with the source lines it came from (`data-lines="3-5"`). Each line
+ * of text, list item, table row and code block is a block (`data-block="3-3"`), see `useBlockActions`, but a heading's
+ * block is its section, up to the next heading as high or higher. A paragraph of only bold text (and maybe a colon) is a
+ * heading below all others.
  */
 const renderBlocks = (text: string) => {
   const source = text.replace(/\r\n|\r/g, '\n')
@@ -116,6 +155,7 @@ const renderBlocks = (text: string) => {
         line += newlines(at, at + token.raw.length)
         at += token.raw.length
       }
+      place(token, start)
       return { token, start, end }
     })
     .filter(b => b.token.type !== 'space')
@@ -149,7 +189,11 @@ export const renderMarkdown = (text: string, cache = true) => {
   let html = rendered.get(text)
   if (html === undefined) {
     html = linkPaths(renderBlocks(text))
-      .replace(/<pre( data-lines="[^"]*")?>/g, `<div class="code-block"$1>${CODE_ACTIONS}<pre>`)
+      .replace(
+        /<pre(?: data-lines="([^"]*)")?>/g,
+        (_, lines?: string) =>
+          `<div class="code-block"${lines ? ` data-lines="${lines}"` : ''}${blockAttr(lines)}>${CODE_ACTIONS}<pre>`,
+      )
       .replace(/<\/pre>/g, '</pre></div>')
     if (!cache) return html
     if (rendered.size > 2000) rendered.clear()
@@ -173,7 +217,7 @@ export const relativePath = (path: string, base?: string | null) =>
   base && path.startsWith(`${base.replace(/\/$/, '')}/`) ? `.${path.slice(base.replace(/\/$/, '').length)}` : path
 
 /** Lines `start`-`end` (1-based, inclusive) of `text`. */
-const sourceLines = (text: string, lines: string) => {
+export const sourceLines = (text: string, lines: string) => {
   const [start, end] = lines.split('-').map(Number)
   return text
     .replace(/\r\n|\r/g, '\n')
@@ -200,20 +244,13 @@ export const sendQuote = (from: Element, text: string) =>
 export const sendOpenDoc = (from: Element, path: string) =>
   !from.dispatchEvent(new CustomEvent('open-doc', { bubbles: true, cancelable: true, detail: path }))
 
-const flash = (button: HTMLElement, done: string) => {
-  const was = button.innerHTML
-  button.innerHTML = done
-  setTimeout(() => (button.innerHTML = was), 1500)
-}
-
 /** The code of the block whose `selector` button was clicked, if one was. */
 export const clickedCode = (target: EventTarget, selector: string) =>
   (target as Element).closest(selector)?.closest('.code-block')!.querySelector('pre')!.textContent ?? undefined
 
 /**
  * Click handler for markdown rendered from `source`: scrolls to the heading of a clicked `#anchor` link, opens a clicked local path (a Markdown, .txt or image file in the chat's preview),
- * copies or quotes the section of a heading's button, or copies the code block whose Copy button was clicked. Quotes
- * from inside a `[data-doc-path]` element reference its lines in that file.
+ * or copies the code block or table whose Copy button was clicked.
  */
 export const copyCode = (event: { target: EventTarget; preventDefault(): void }, source?: string) => {
   const { target } = event
@@ -230,19 +267,14 @@ export const copyCode = (event: { target: EventTarget; preventDefault(): void },
   const local = chip && resolvePath(chip.dataset.local!, chip.closest<HTMLElement>('[data-cwd]')?.dataset.cwd)
   if (local && !(chip!.matches('[data-doc], [data-image]') && sendOpenDoc(chip!, local)))
     if (!document.documentElement.hasAttribute('data-mobile') && /^[~/]/.test(local)) run('ui.reveal', { path: local })
-  const sectionButton = element.closest<HTMLElement>('.copy-section, .quote-section')
-  const heading = sectionButton?.closest<HTMLElement>('[data-section]')
-  if (sectionButton && heading) {
-    const lines = heading.dataset.section!
-    const text = source === undefined ? (heading.textContent ?? '') : sourceLines(source, lines)
-    const path = heading.closest<HTMLElement>('[data-doc-path]')?.dataset.docPath
-    if (sectionButton.classList.contains('copy-section'))
-      navigator.clipboard.writeText(text).then(() => flash(sectionButton, svg('check')))
-    else if (sendQuote(sectionButton, quote(text, path && `${path}:${lines}`))) flash(sectionButton, svg('check'))
-  }
-  const code = clickedCode(target, '.copy-code')
+  const table = element.closest<HTMLElement>('.copy-table')
+  const lines = table?.closest<HTMLElement>('.table-block')?.dataset.table
+  const code =
+    table && source !== undefined && lines
+      ? sourceLines(source, lines)
+      : (clickedCode(target, '.copy-code') ?? table?.closest('.table-block')!.querySelector('table')!.innerText)
   if (code === undefined) return
-  const button = (target as Element).closest<HTMLElement>('.copy-code')!
+  const button = (target as Element).closest<HTMLElement>('.copy-code, .copy-table')!
   navigator.clipboard.writeText(code).then(() => {
     button.textContent = 'Copied'
     setTimeout(() => (button.textContent = 'Copy'), 1500)

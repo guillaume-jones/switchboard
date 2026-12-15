@@ -283,7 +283,7 @@ button.chip.file:disabled {
   max-width: 100%;
   overflow-x: auto;
 }
-.message .code-block {
+.message :is(.code-block, .table-block) {
   position: relative;
 }
 .message .code-block pre {
@@ -305,7 +305,7 @@ button.chip.file:disabled {
   padding: 2px 8px;
   font-size: 12px;
 }
-.message .code-block:hover .code-actions,
+.message :is(.code-block, .table-block):hover .code-actions,
 .message .code-actions:focus-within,
 :root[data-mobile] .message .code-actions {
   opacity: 1;
@@ -336,29 +336,50 @@ button.chip.file:disabled {
 .message .chip.file[data-image] {
   background: color-mix(in srgb, #a78bfa 16%, var(--raised));
 }
-.message .section-actions {
-  display: inline-flex;
-  gap: 2px;
-  margin-left: 6px;
-  vertical-align: middle;
-  opacity: 0;
-  transition: opacity 0.1s;
+.message [data-hovered]:not([data-hovered] [data-hovered]) {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
 }
-:root .message .section-actions button {
+.block-actions {
+  position: fixed;
+  z-index: 5;
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 1px;
+  transform: translateY(-50%);
+  border-radius: 6px;
+  background: var(--raised);
+  box-shadow: var(--shadow);
+}
+:root .block-actions button {
   min-height: 0;
   width: auto;
-  padding: 2px 4px;
+  padding: 3px 5px;
   color: var(--muted);
 }
-.message [data-section]:hover .section-actions,
-.message .section-actions:focus-within {
-  opacity: 1;
+:root .block-actions button[aria-pressed='true'] {
+  color: var(--good);
 }
-:root[data-mobile] .message .section-actions {
-  opacity: 0.7;
+.block-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
 }
-.message .quote-section {
-  display: none;
+.folder-list.block-menu {
+  z-index: 5;
+}
+.block-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 16px;
+}
+:root[data-mobile] .message[data-blocks] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
 }
 button.option {
   display: flex;

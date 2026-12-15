@@ -721,7 +721,7 @@ export default function Transcript({ session, slot }: CardProps<{ session?: stri
 
 type Run = { state: string; summary: string | null }
 const contextLines = (l: ChatContext): string[] =>
-  [l.text, ...(l.links ?? []).flatMap(contextLines).map(t => `  ${t}`)].filter(Boolean)
+  [l.text, ...(l.links ?? []).flatMap(contextLines).map(t => t.replace(/^/gm, '  '))].filter(Boolean)
 const contextRefs = (l: ChatContext): string[] => [l.ref, ...(l.links ?? []).flatMap(contextRefs)]
 
 /**

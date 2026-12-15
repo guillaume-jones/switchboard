@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { Icon } from 'base/lib/icons'
 import { Region, run, useQuery } from 'switchboard'
-import { copyCode, relativePath, renderMarkdown, TXT } from 'base/lib/markdown'
+import { copyCode, quote, relativePath, renderMarkdown, sendQuote, sourceLines, TXT } from 'base/lib/markdown'
+import { useBlockActions, type BlockAction } from 'base/lib/blocks'
 import mermaid from './mermaid'
 import { DocPath, useDocWatch } from './doc-path'
 import { useDraft } from 'base/lib/drafts'
@@ -90,6 +91,14 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
 
   const doc = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLDivElement>(null)
+  const blocks = useBlockActions((lines): BlockAction[] => {
+    const text = sourceLines(row?.text ?? '', lines)
+    const reply = () => body.current && sendQuote(body.current, quote(text, `${shown}:${lines}`))
+    return [
+      ...(body.current?.closest('.quote-target') ? [{ icon: 'reply' as const, label: 'Reply', run: reply }] : []),
+      { icon: 'copy', label: 'Copy', menu: true, run: () => navigator.clipboard.writeText(text) },
+    ]
+  })
   const [finding, setFinding] = useState(false)
   const find = () => {
     setFinding(true)
@@ -198,12 +207,14 @@ export function Doc({ path, cwd, readOnly }: { path: string; cwd?: string | null
             className="message"
             data-doc-path={shown}
             data-cwd={folder}
+            {...blocks.handlers}
             onClick={e => copyCode(e, row!.text!)}
             dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
           <div className="empty">Loading…</div>
         )}
+        {blocks.overlay}
       </div>
     </Region>
   )

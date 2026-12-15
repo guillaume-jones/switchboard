@@ -261,13 +261,12 @@
   border-radius: 6px;
   color: var(--good);
   background: color-mix(in srgb, var(--good) 20%, var(--panel));
-  opacity: 0.75;
+  opacity: 0.7;
 }
 :root .message button.liked-mark {
   min-height: 0;
-}
-.message span.liked-mark {
-  opacity: 0.5;
+  outline: 1px dashed var(--good);
+  outline-offset: -1px;
 }
 .agreed-count {
   display: inline-flex;

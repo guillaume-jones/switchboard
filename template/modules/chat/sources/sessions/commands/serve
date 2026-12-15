@@ -202,7 +202,7 @@ while True:
             os.mkfifo(path)
             decisions = Lines(os.open(path, os.O_RDWR))
         asks[request_id] = request
-        report("PermissionRequest", tool_name=request.get("tool_name"), tool_input=request.get("input"))
+        report("PermissionRequest", tool_name=request.get("tool_name"), tool_input=request.get("input"), agent_id=request.get("agent_id"))
 
     def answer(line):
         try:

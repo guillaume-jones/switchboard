@@ -69,6 +69,7 @@ type Subagent = {
   model: string | null
   effort: string | null
   cwd: string | null
+  status: string | null
 }
 
 const STALE_SUBAGENT = 30 * 60 * 1000
@@ -78,6 +79,15 @@ const modelName = (model: string | null | undefined) => {
   const family = Object.keys(MODELS).find(f => model?.includes(f))
   return family ? family[0].toUpperCase() + family.slice(1) : model
 }
+const StatusDot = ({ status, tone = TONES[status] }: { status: string; tone?: string }) => (
+  <span
+    className="dot"
+    data-status={status}
+    data-tone={tone}
+    title={status.replace('_', ' ')}
+    style={{ display: 'inline-grid', margin: '0 2px' }}
+  />
+)
 
 const SKILL = /^Base directory for this skill: .*\/([^/\n]+)$/m
 const TOOL_LINE: CSSProperties = {
@@ -214,16 +224,7 @@ function Thread({
             onClick={() => setOpen(!open)}
           >
             <Icon name={open ? 'chevron-down' : 'chevron-right'} /> <Icon name="repo-forked" />{' '}
-            {session && (
-              <span
-                className="dot"
-                data-status={session.status}
-                data-tone={TONES[session.status]}
-                title={session.status.replace('_', ' ')}
-                style={{ display: 'inline-grid', margin: '0 2px' }}
-              />
-            )}{' '}
-            {replies} {replies === 1 ? 'reply' : 'replies'}
+            {session && <StatusDot status={session.status} />} {replies} {replies === 1 ? 'reply' : 'replies'}
             {model && ` · ${model}`}
           </button>
           {!open && (
@@ -299,16 +300,16 @@ function SubagentItem({
       >
         <Icon name={open ? 'chevron-down' : 'chevron-right'} />
         {live ? (
-          <Working icon="repo-forked" radar since={agent.started_at ?? undefined} label={label} />
+          <Working
+            icon="repo-forked"
+            status={agent.status ?? 'working'}
+            since={agent.started_at ?? undefined}
+            label={label}
+          />
         ) : (
           <>
             <Icon name="repo-forked" />
-            <span
-              className="dot"
-              data-tone={agent.done ? 'good' : 'muted'}
-              title={agent.done ? 'Finished' : 'Stopped'}
-              style={{ display: 'inline-block', margin: '0 2px' }}
-            />
+            {agent.done ? <StatusDot status="finished" tone="good" /> : <StatusDot status="stopped" tone="muted" />}
             <span className="ellipsis">{label}</span>
           </>
         )}
@@ -357,12 +358,15 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
   const agents = useQuery<Subagent>('sessions_subagents', { session: id })
   const opened = useRef<Set<string>>(undefined)
   if (ready && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
-  const live = (agents ?? []).filter(
-    a =>
-      !a.done &&
-      (a.background || (session && busy(session))) &&
-      Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
-  )
+  const asking = (a: Subagent) => !!a.status && !!session && WAITING.includes(session.status)
+  const live = (agents ?? [])
+    .filter(
+      a =>
+        !a.done &&
+        (a.background || asking(a) || (session && busy(session))) &&
+        Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
+    )
+    .map(a => (asking(a) ? a : { ...a, status: null }))
   const liveIds = new Set(live.map(a => a.id))
   const finished = (agents ?? []).filter(a => a.tool_id && !liveIds.has(a.id))
   const finishedByCall = useMemo(
@@ -426,7 +430,12 @@ function Subagents({
       >
         <Icon name={open ? 'chevron-down' : 'chevron-right'} />
         {live ? (
-          <Working icon="repo-forked" radar since={since} label={label} />
+          <Working
+            icon="repo-forked"
+            status={agents.find(a => a.status)?.status ?? 'working'}
+            since={since}
+            label={label}
+          />
         ) : (
           <>
             <Icon name="repo-forked" /> {label}
@@ -445,13 +454,13 @@ const Working = ({
   tokens = 0,
   label,
   icon,
-  radar,
+  status,
 }: {
   since?: string
   tokens?: number
   label?: string
   icon?: IconName
-  radar?: boolean
+  status?: string
 }) => {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -467,8 +476,8 @@ const Working = ({
           <Icon name={icon} />
         </span>
       )}
-      {radar ? (
-        <span className="dot" data-status="working" data-tone={TONES.working} title="Working" />
+      {status ? (
+        <StatusDot status={status} />
       ) : (
         <span className="typing">
           <i />

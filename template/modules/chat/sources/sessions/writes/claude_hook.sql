@@ -91,4 +91,9 @@ WHERE session = :payload ->> '$.session_id' AND :payload ->> '$.hook_event_name'
 
 INSERT OR IGNORE INTO sessions.watches (session, armed_at)
 SELECT id, created_at FROM sessions.items
-WHERE id = :payload ->> '$.session_id' AND origin IS 'me' AND host IN ('switchboard', 'dev.switchboard.app') AND created_at = updated_at
+WHERE id = :payload ->> '$.session_id' AND origin IS 'me' AND host IN ('switchboard', 'dev.switchboard.app') AND created_at = updated_at;
+
+UPDATE sessions.subagents SET
+  status = iif(:payload ->> '$.tool_name' IN ('AskUserQuestion', 'ExitPlanMode'), 'needs_input', 'needs_permission'),
+  status_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+WHERE id = :payload ->> '$.agent_id' AND :payload ->> '$.hook_event_name' = 'PermissionRequest'

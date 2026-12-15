@@ -8,6 +8,7 @@ import json, os, subprocess, sys, time
 TIMEOUT = 3
 
 event = json.load(sys.stdin)
+event.setdefault("tasks", len(event.get("background_tasks") or []))
 message = event.get("last_assistant_message")
 if event.get("hook_event_name") != "Stop" or event.get("tasks") or not message:
     print(json.dumps(event))

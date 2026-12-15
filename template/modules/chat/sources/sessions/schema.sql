@@ -177,7 +177,10 @@ CREATE TABLE subagents (
   tool_id TEXT,
   model TEXT,
   effort TEXT,
-  cwd TEXT
+  cwd TEXT,
+  -- needs_permission or needs_input while the subagent itself waits on the user (sessions.claude_hook), until its next line
+  status TEXT,
+  status_at INTEGER
 );
 CREATE INDEX subagents_session ON subagents (session);
 

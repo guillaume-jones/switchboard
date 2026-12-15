@@ -25,4 +25,5 @@ ON CONFLICT (id) DO UPDATE SET
   done = coalesce(excluded.done, done),
   model = coalesce(excluded.model, model),
   effort = coalesce(excluded.effort, effort),
-  cwd = coalesce(excluded.cwd, cwd)
+  cwd = coalesce(excluded.cwd, cwd),
+  status = iif(unixepoch(excluded.updated_at, 'subsec') * 1000 > status_at, NULL, status)

@@ -20,7 +20,7 @@ jq -cs --argjson sidechain $sidechain '(map(select(.uuid)) | INDEX(.uuid)) as $b
   | ($chain + $parallel + [.[] | select(.type == "user" and any(.message.content | arrays | .[]; .type == "tool_result" and $calls[.tool_use_id // ""]))]
     | map({key: .uuid, value: true}) | from_entries) as $keep
   | map(select($keep[.uuid // ""]))
-  | map(select(.type == "user" or .type == "assistant" or .subtype == "local_command" or .attachment.type == "queued_command")
+  | map(select(.type == "user" or .type == "assistant" or .subtype == "local_command" or (.attachment.type == "queued_command" and .attachment.forwardedIntent == null))
   | .message.content |= (if type == "array" then map(
       if .type == "tool_result" then .content |= ((if type == "array" then map(
           if .type == "text" then .text elif .type == "image" then "[image]" else empty end) | join(" ")

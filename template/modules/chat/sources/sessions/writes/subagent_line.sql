@@ -17,6 +17,7 @@ SELECT id, session, activity, at, at, done, model, effort, cwd, status, iif(stat
       WHERE l.value ->> '$.type' = 'assistant' AND json_type(l.value, '$.message.content') = 'array' AND c.value ->> '$.type' = 'tool_use'
       ORDER BY c.key DESC LIMIT 1) AS activity
   FROM json_each(:payload) AS l
+  WHERE l.value -> '$.attachment.forwardedIntent' IS NULL
 )
 WHERE id IS NOT NULL AND session IN (SELECT session FROM sessions.transcripts)
 ON CONFLICT (id) DO UPDATE SET

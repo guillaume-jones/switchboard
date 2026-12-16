@@ -39,6 +39,7 @@ CREATE TABLE messages (
   is_error INTEGER
 );
 CREATE INDEX messages_session ON messages (session, at);
+CREATE INDEX messages_at ON messages (at);
 
 CREATE TABLE hidden (
   session TEXT PRIMARY KEY NOT NULL,

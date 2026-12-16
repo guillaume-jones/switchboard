@@ -78,6 +78,7 @@ FROM (
   ) AS m
   WHERE (m.value ->> '$.type' IN ('user', 'assistant') OR m.value ->> '$.subtype' = 'local_command'
       OR m.value ->> '$.attachment.type' = 'queued_command')
+    AND m.value -> '$.attachment.forwardedIntent' IS NULL
     AND m.value ->> '$.uuid' IS NOT NULL
     AND m.session IN (SELECT session FROM sessions.transcripts)
 )

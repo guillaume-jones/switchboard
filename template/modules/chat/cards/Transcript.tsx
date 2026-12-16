@@ -172,7 +172,7 @@ function Thread({
   useEffect(() => {
     if (startOpen) box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [])
-  const messages = rows.filter(m => m.uuid) as (ThreadRow & Message)[]
+  const messages = useMemo(() => rows.filter(m => m.uuid) as (ThreadRow & Message)[], [rows])
   const sending = useSending(id, messages)
   const reactions = useReactions(id, messages)
   const asked = parseReactions(messages[0]?.text ?? '').text
@@ -1497,6 +1497,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
       card.current?.querySelector<HTMLTextAreaElement>('.composer-footer textarea'),
     ).catch(fail)
   const terminalName = `chat-${id.slice(0, 8)}`
+  const terminalProps = useMemo(() => ({ name: terminalName }), [terminalName])
   const openTerminal = (command = '') => {
     run('term.open', { name: terminalName, cwd: session.cwd ?? '', chat: id, command }).catch(fail)
     openTab('terminal')
@@ -1707,9 +1708,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 key: tab,
                 label: 'Terminal',
                 icon: <TerminalIcon size={12} />,
-                content: (
-                  <CardSlot component="term/Terminal" props={{ name: terminalName }} id={`${slot ?? id}/terminal`} />
-                ),
+                content: <CardSlot component="term/Terminal" props={terminalProps} id={`${slot ?? id}/terminal`} />,
               }
             const path = tab.slice('doc:'.length)
             const unsent = isUnsent(path)

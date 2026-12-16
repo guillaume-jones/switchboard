@@ -81,15 +81,13 @@ const setCancelActive = (cancel: (() => void) | undefined) => {
   cancelActive = cancel
   cancelListeners.forEach(listener => listener())
 }
+const subscribeCancel = (listener: () => void) => {
+  cancelListeners.add(listener)
+  return () => void cancelListeners.delete(listener)
+}
+const getCancel = () => cancelActive
 /** Cancels the dictation under way in this card, discarding it like its Cancel button; undefined while there is none. */
-export const useCancelDictation = () =>
-  useSyncExternalStore(
-    listener => {
-      cancelListeners.add(listener)
-      return () => void cancelListeners.delete(listener)
-    },
-    () => cancelActive,
-  )
+export const useCancelDictation = () => useSyncExternalStore(subscribeCancel, getCancel)
 
 /** How loud a mean square is, from 0 to 1. */
 function loudness(power: number) {

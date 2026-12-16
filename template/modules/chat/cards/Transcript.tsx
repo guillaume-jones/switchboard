@@ -1691,7 +1691,10 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 onClick: () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail),
               },
               { label: 'Copy ID', onClick: () => navigator.clipboard.writeText(id).catch(fail) },
-              { label: 'Reload transcript', onClick: () => run('sessions.transcript', { session: id }).catch(fail) },
+              {
+                label: 'Reload transcript',
+                onClick: () => mutate('sessions.transcript_reset', { session: id }).catch(fail),
+              },
             ]}
           />
         </div>

@@ -9,7 +9,7 @@ sidechain=$([[ $path_ == */subagents/* ]] && print true || print false)
 [[ -n $path_ ]] || { print -r -- '{"outcome": "success", "summary": "waiting for the transcript"}'; exit 0 }
 for meta in ${path_:r}/subagents/*.meta.json(N); do
   SWB_ARG_PATH=$meta $SOURCE_DIR/commands/subagent | "$SWB" write sessions.subagent_meta
-  { head -n 1 ${meta%.meta.json}.jsonl; tail -n 20 ${meta%.meta.json}.jsonl } | jq -cs . | "$SWB" write sessions.subagent_line
+  { grep -m 1 -v '"forwardedIntent"' ${meta%.meta.json}.jsonl; tail -n 20 ${meta%.meta.json}.jsonl } | jq -cs . | "$SWB" write sessions.subagent_line
 done
 jq -cs --argjson sidechain $sidechain '(map(select(.uuid)) | INDEX(.uuid)) as $by
   | [[.[] | select(.uuid and (.isSidechain // false) == $sidechain)] | last | values

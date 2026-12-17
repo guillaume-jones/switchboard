@@ -219,6 +219,8 @@ while True:
         send({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": reply}})
         if asks:
             ask(*asks.popitem())
+        else:
+            report("PostToolUse")
 
     def stop_task(task):
         send({"type": "control_request", "request_id": f"stop-{uuid.uuid4()}", "request": {"subtype": "stop_task", "task_id": task}})

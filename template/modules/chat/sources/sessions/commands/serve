@@ -217,6 +217,9 @@ while True:
         else:
             reply = {"behavior": "deny", "message": decision.get("message") or "Denied from Switchboard"}
         send({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": reply}})
+        show_next()
+
+    def show_next():
         if asks:
             ask(*asks.popitem())
         else:
@@ -276,7 +279,10 @@ while True:
                 if event.get("type") == "control_request" and (event.get("request") or {}).get("subtype") == "can_use_tool":
                     ask(event["request_id"], event["request"])
                 elif event.get("type") == "control_cancel_request":
+                    shown = event.get("request_id") == next(reversed(asks), None)
                     asks.pop(event.get("request_id"), None)
+                    if shown:
+                        show_next()
                 elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-")):
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):

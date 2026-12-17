@@ -3,7 +3,8 @@
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot (or a login in github.bot_users)
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a live Claude session or one whose transcript was written in the last 15 minutes,
-outside this folder, was last on the branch of the PR or of another PR in its stack, or last worked in a checkout of one (agent_active)."""
+outside this folder, was last on the branch of the PR or of another PR in its stack, last worked in a checkout of one, or recently ran
+commands in one with cd or git -C (agent_active)."""
 import datetime, json, os, re, shutil, subprocess, sys, time
 
 COMMON = "url headRefName baseRefName number title state isDraft createdAt updatedAt closedAt repository { nameWithOwner }"
@@ -89,20 +90,22 @@ def origin_repo(folder):
 
 def active_branches():
     """The (repo, branch) pairs each live Claude session or transcript written in the last 15 minutes, except this folder's own chats, is on:
-    the branch its start folder was last on, and the one checked out in its last working folder, since gitBranch keeps
-    following the start folder after a chat moves to another checkout."""
+    the branch its start folder was last on, the one checked out in its last working folder, since gitBranch keeps
+    following the start folder after a chat moves to another checkout, and those of checkouts its last commands entered
+    with cd or git -C, since cwd stays put when they're outside the chat's folders. Subagents of a live session count as live."""
     root = os.path.expanduser("~/.claude/projects")
     own = re.sub(r"[^A-Za-z0-9]", "-", os.environ["SWITCHBOARD_HOME"])
     since = time.time() - 900
     live = {s["id"] for s in json.loads(swb("query", "sessions_states", "live=1"))}
-    found = set()
+    found, entered = set(), set()
     for project in os.listdir(root) if os.path.isdir(root) else []:
         if project == own:
             continue
         for dirpath, _, files in os.walk(os.path.join(root, project)):
+            session = os.path.relpath(dirpath, os.path.join(root, project)).split(os.sep)[0]
             for name in files:
                 path = os.path.join(dirpath, name)
-                if name.endswith(".jsonl") and (name[:-6] in live or os.path.getmtime(path) > since):
+                if name.endswith(".jsonl") and (name[:-6] in live or session in live or os.path.getmtime(path) > since):
                     with open(path, errors="ignore") as transcript:
                         text = transcript.read()
                     cwds = re.findall(r'"cwd":"([^"]*)"', text)
@@ -111,6 +114,11 @@ def active_branches():
                         found.add((origin_repo(cwds[0]), branches[-1]))
                     if cwds:
                         found.add((origin_repo(cwds[-1]), git(cwds[-1], "branch", "--show-current")))
+                    entered |= set(re.findall(r'(?:\bcd|\bgit -C)\s+(~?/[^\s&;|"\'\\)]+)', text)[-50:])
+    for folder in entered:
+        folder = os.path.expanduser(folder)
+        if os.path.isdir(folder):
+            found.add((origin_repo(folder), git(folder, "branch", "--show-current")))
     return found
 
 

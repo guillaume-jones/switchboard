@@ -71,6 +71,7 @@ type Subagent = {
   effort: string | null
   cwd: string | null
   status: string | null
+  parent: string | null
 }
 
 const STALE_SUBAGENT = 30 * 60 * 1000
@@ -330,7 +331,7 @@ function SubagentItem({
               >
                 {params.join(' · ')}
               </div>
-              <SubagentTranscript id={agent.id} folder={agent.cwd ?? folder} working={live} />
+              <SubagentTranscript id={agent.id} folder={agent.cwd ?? folder} working={live} backend={backend} />
             </>
           )}
         </div>
@@ -339,14 +340,42 @@ function SubagentItem({
   )
 }
 
-function SubagentTranscript({ id, folder, working }: { id: string; folder: string | null; working: boolean }) {
+function SubagentTranscript({
+  id,
+  folder,
+  working,
+  backend,
+}: {
+  id: string
+  folder: string | null
+  working: boolean
+  backend?: string
+}) {
   const [error, setError] = useState('')
   const uncached = useQuery('sessions_transcripts', { session: id })?.length === 0
   useEffect(() => {
     if (uncached) run('sessions.transcript', { session: id }).catch((e: Error) => setError(e.message))
   }, [uncached])
   const messages = useQuery<Message>('sessions.transcript', { session: id, limit: 500 }) ?? []
-  const { items } = useTranscriptItems({ messages, folder, working, subagent: true })
+  const children = useQuery<Subagent>('sessions_subagents', { parent: id }) ?? []
+  const below = useMemo(() => {
+    const byCall = new Map(children.map(a => [a.tool_id, a]))
+    return (group: Message[]) => {
+      const called = group.flatMap(m => (isCall(m) && byCall.get(m.tool_id)) || [])
+      return (
+        called.length > 0 && (
+          <Subagents
+            agents={called}
+            memory={called[0].id}
+            folder={folder}
+            live={working && called.some(a => !a.done)}
+            backend={backend}
+          />
+        )
+      )
+    }
+  }, [children.map(a => `${a.id}:${a.tool_id}:${a.done}`).join(), folder, working, backend])
+  const { items } = useTranscriptItems({ messages, folder, working, below, subagent: true })
   return (
     <>
       {error && <div style={INTERRUPTED}>{error}</div>}
@@ -360,7 +389,7 @@ function SubagentTranscript({ id, folder, working }: { id: string; folder: strin
  * Those already under way once `ready` show at once; only later ones animate.
  */
 function useSubagents(id: string, session: Session | undefined, ready: boolean) {
-  const agents = useQuery<Subagent>('sessions_subagents', { session: id })
+  const agents = useQuery<Subagent>('sessions_subagents', { session: id })?.filter(a => !a.parent)
   const opened = useRef<Set<string>>(undefined)
   if (ready && agents) opened.current ??= new Set(agents.map(a => String(a.id)))
   const asking = (a: Subagent) => WAITING.includes(a.status ?? '') && !!session && WAITING.includes(session.status)

@@ -181,7 +181,9 @@ CREATE TABLE subagents (
   cwd TEXT,
   -- needs_permission or needs_input while the subagent itself waits on the user (sessions.claude_hook), or errored after an API error; cleared by a later line
   status TEXT,
-  status_at INTEGER
+  status_at INTEGER,
+  -- the subagent that started this one, for subagents of subagents
+  parent TEXT
 );
 CREATE INDEX subagents_session ON subagents (session);
 

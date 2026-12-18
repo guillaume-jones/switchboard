@@ -39,6 +39,17 @@ export function claimFocus(frame: SlotFrame, event: Event) {
   setFocused(frame)
 }
 
+/**
+ * Hands focus to the innermost slot or region holding a key's target, since a click can claim another slot without
+ * moving DOM focus (WebKit doesn't focus clicked buttons), and a later focus() on the focused field fires no event.
+ */
+export function claimTarget(target: EventTarget | null) {
+  for (let el = target instanceof Element ? target : null; el; el = el.parentElement) {
+    const frame = frameByElement.get(el)
+    if (frame) return frame === focused || setFocused(frame)
+  }
+}
+
 /** Hands focus from a region back to its parent once focus leaves it, unless something else claimed it first. */
 export function releaseFocus(frame: SlotFrame) {
   if (focused === frame) setFocused(frame.parent)
@@ -63,6 +74,7 @@ export function focusStep(step: 1 | -1) {
   const isInDirection = (leaf: Element) => !!from && (from.compareDocumentPosition(leaf) & direction) !== 0
   const found = step > 0 ? leaves.findIndex(isInDirection) : leaves.findLastIndex(isInDirection)
   const next = leaves.at(found >= 0 ? found : step > 0 ? 0 : -1)!
+  if (!next.contains(document.activeElement)) (document.activeElement as HTMLElement | null)?.blur()
   setFocused(frameByElement.get(next) ?? null)
   // Slots are `display: contents`, so their first child is what occupies space.
   next.firstElementChild?.scrollIntoView({ block: 'nearest' })

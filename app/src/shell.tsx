@@ -9,7 +9,7 @@ import {
 import { CardSlot, mutate, run } from './switchboard'
 import { isRemote, type Binding, type Config, type Params } from './bridge'
 import { useConfig } from './config'
-import { activeStack, focusStep, type SlotFrame } from './focus'
+import { activeStack, claimTarget, focusStep, type SlotFrame } from './focus'
 import {
   bindingAction,
   eventKey,
@@ -84,6 +84,7 @@ function LoadedShell({ config }: { config: Config }) {
     if (overlay) return
     const onInput = (e: KeyboardEvent | MouseEvent) => {
       if (e.defaultPrevented) return
+      if (e instanceof KeyboardEvent) claimTarget(e.target)
       // Keys that type into a text field reach only bindings whose context names a region.
       const types = e instanceof KeyboardEvent && isEditable(e.target) && !e.metaKey && !e.ctrlKey && !e.altKey
       const candidates = bindingsByKey.get(eventKey(e))?.filter(b => !types || namesRegion(b))

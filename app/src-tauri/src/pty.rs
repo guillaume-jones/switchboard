@@ -6,7 +6,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 use switchboard_core::Pty;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
 enum Frame {
@@ -48,7 +48,8 @@ pub(crate) fn connect(app: &App, run: &str) -> Result<Pty, String> {
 
 /// Sends the terminal's output to `output` as raw bytes, then an empty message once it closes.
 #[tauri::command(async)]
-pub(crate) fn pty_open(app: State<App>, run: String, output: Channel<InvokeResponseBody>) -> Result<u64, String> {
+pub(crate) fn pty_open(handle: AppHandle, run: String, output: Channel<InvokeResponseBody>) -> Result<u64, String> {
+    let app = handle.state::<App>();
     let pty = connect(&app, &run)?;
     let mut reader = pty.try_clone().map_err(|e| e.to_string())?;
     let mut writer = pty.try_clone().map_err(|e| e.to_string())?;
@@ -74,6 +75,7 @@ pub(crate) fn pty_open(app: State<App>, run: String, output: Channel<InvokeRespo
             }
         }
         let _ = output.send(InvokeResponseBody::Raw(Vec::new()));
+        pty_close(handle.state(), id);
     });
     Ok(id)
 }

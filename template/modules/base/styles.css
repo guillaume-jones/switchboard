@@ -971,12 +971,12 @@ button.round,
   white-space: nowrap;
 }
 ::highlight(search) {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--warn) 30%, transparent);
   color: inherit;
 }
 ::highlight(search-current) {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--warn);
+  color: #000;
 }
 .folder-list {
   position: absolute;

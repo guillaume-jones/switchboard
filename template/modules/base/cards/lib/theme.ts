@@ -5,11 +5,10 @@ export const MOBILE_QUERY = '(max-width: 700px) and (pointer: coarse), (max-heig
 
 const mobileQuery = matchMedia(MOBILE_QUERY)
 
-export const useMobile = () =>
-  useSyncExternalStore(
-    listener => {
-      mobileQuery.addEventListener('change', listener)
-      return () => mobileQuery.removeEventListener('change', listener)
-    },
-    () => mobileQuery.matches,
-  )
+const subscribeMobile = (listener: () => void) => {
+  mobileQuery.addEventListener('change', listener)
+  return () => mobileQuery.removeEventListener('change', listener)
+}
+const isMobile = () => mobileQuery.matches
+
+export const useMobile = () => useSyncExternalStore(subscribeMobile, isMobile)

@@ -25,6 +25,10 @@ FROM (
         WHERE coalesce(c.value ->> '$.conclusion', c.value ->> '$.state')
             IN ('FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE')
           AND NOT EXISTS (
+            SELECT 1 FROM json_each(pr.raw, '$.commits.nodes[0].commit.statusCheckRollup.contexts.nodes') later
+            WHERE later.value ->> '$.name' = c.value ->> '$.name' AND later.value ->> '$.startedAt' > c.value ->> '$.startedAt'
+          )
+          AND NOT EXISTS (
             SELECT 1 FROM config_entries e, json_each('["' || replace(replace(replace(replace(replace(
               e.value, '\', '\\'), '"', '\"'), char(13), ''), ',', char(10)), char(10), '","') || '"]') g
             WHERE e.key = 'github.ignored_checks' AND trim(g.value) <> ''

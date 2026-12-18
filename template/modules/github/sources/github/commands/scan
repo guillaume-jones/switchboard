@@ -11,7 +11,7 @@ COMMON = "url headRefName baseRefName number title state isDraft createdAt updat
 OPEN = COMMON + """ reviewDecision mergeStateStatus isInMergeQueue autoMergeRequest { enabledAt }
   latestOpinionatedReviews(last: 20) { nodes { state } }
   commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state
-    contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
+    contexts(first: 100) { nodes { ... on CheckRun { name conclusion startedAt } ... on StatusContext { context state } } } } } } }
   reviewThreads(last: 30) { nodes { isResolved comments(last: 20) { nodes { createdAt author { __typename login } } } } }"""
 PAGE = """query($after: String) {{ viewer {{ login }}
   search(query: "{query}", type: ISSUE, first: {size}, after: $after) {{

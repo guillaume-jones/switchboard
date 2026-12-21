@@ -78,7 +78,7 @@ const STALE_SUBAGENT = 30 * 60 * 1000
 const clip = (text: string | null, max: number) =>
   text && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 const modelName = (model: string | null | undefined) => {
-  const family = Object.keys(MODELS).find(f => model?.includes(f))
+  const family = MODELS.find(f => model?.includes(f))
   return family ? family[0].toUpperCase() + family.slice(1) : model
 }
 const StatusDot = ({ status }: { status: string }) => (
@@ -845,7 +845,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
     run('sessions.start', {
       ...withAttachments('prompt', full, files),
       cwd: cwd.trim() || '~/Documents',
-      model: MODELS[model] ?? MODELS.opus,
+      model: model || 'opus',
       ...(effort && { effort }),
       ...(backend && { backend: backend.name }),
       origin: 'me',
@@ -963,7 +963,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
             </button>
           )}
           <ModelSelect value={model || 'opus'} onChange={setModel} excluded={backend?.excluded} />
-          <EffortSelect model={MODELS[model] ?? MODELS.opus} value={effort} onChange={setEffort} />
+          <EffortSelect model={model || 'opus'} value={effort} onChange={setEffort} />
           <FolderPicker
             value={cwd}
             onChange={next => setPinned(next || ' ')}
@@ -1007,7 +1007,7 @@ function EffortSelect({
   useEffect(() => {
     if (defaults?.length === 0) run('sessions.efforts', {}).catch(console.error)
   }, [defaults?.length])
-  const fallback = defaults?.find(d => d.model === model)?.effort ?? ''
+  const fallback = defaults?.find(d => d.model.includes(model))?.effort ?? ''
   const shown = value || fallback
   return (
     <select
@@ -1673,7 +1673,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                   value={model}
                   disabled={!editable}
                   excluded={backend?.excluded}
-                  onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
+                  onChange={next => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
                 />
                 {tokens ? ` · ${Math.round(tokens / 1000)}k` : ''}
               </div>

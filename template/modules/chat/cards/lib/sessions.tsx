@@ -319,12 +319,7 @@ const HOSTS: Record<string, string> = {
   vscode: 'VS Code',
   WezTerm: 'WezTerm',
 }
-export const MODELS: Record<string, string> = {
-  fable: 'claude-fable-5-2',
-  opus: 'claude-opus-5-6',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-5-5',
-}
+export const MODELS = ['fable', 'opus', 'sonnet', 'haiku']
 
 /** A command other than `claude` that runs chats: a line `<name> <label> <command> [<model it can't run>...]` of config `sessions.backends`. */
 export type Backend = { name: string; label: string; command: string; excluded: string[] }
@@ -354,7 +349,7 @@ export function ModelSelect({
   excluded = [],
 }: {
   value?: string
-  onChange: (name: string, model: string) => void
+  onChange: (name: string) => void
   className?: string
   disabled?: boolean
   excluded?: string[]
@@ -372,18 +367,16 @@ export function ModelSelect({
         typing.current = focused instanceof HTMLTextAreaElement || focused instanceof HTMLInputElement ? focused : null
       }}
       onChange={e => {
-        onChange(e.target.value, MODELS[e.target.value])
+        onChange(e.target.value)
         typing.current?.focus()
       }}
     >
       {!value && <option value="">Model</option>}
-      {Object.keys(MODELS)
-        .filter(name => !excluded.includes(name))
-        .map(name => (
-          <option key={name} value={name}>
-            {name[0].toUpperCase() + name.slice(1)}
-          </option>
-        ))}
+      {MODELS.filter(name => !excluded.includes(name)).map(name => (
+        <option key={name} value={name}>
+          {name[0].toUpperCase() + name.slice(1)}
+        </option>
+      ))}
     </select>
   )
 }

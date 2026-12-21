@@ -1516,6 +1516,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const last = messages.at(-1)
   const typing = working && !compacting && !blockedOn && !(last?.role === 'assistant' && !isTool(last))
   const { lastVisible, spent } = turnProgress(messages)
+  const tokens = messages.findLast(m => m.tokens)?.tokens
   const decision = session.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
   const fail = (e: Error) => setError(e.message)
   const folder = session.cwd ? short(session.cwd) : ''
@@ -1554,13 +1555,6 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
         ? closePreviewTab(preview.tabs.includes(preview.active ?? '') ? preview.active! : preview.tabs.at(-1)!)
         : archive(id, true).catch(fail),
   })
-  const togglePreview = () => {
-    const reopen = preview.closed.at(-1)
-    if (previewOpen) showPreview(false)
-    else if (preview.tabs.length) showPreview(true)
-    else if (reopen && reopen !== 'terminal') openTab(reopen)
-    else openTerminal()
-  }
   useEffect(() => {
     const element = card.current
     if (!element) return
@@ -1681,6 +1675,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                   excluded={backend?.excluded}
                   onChange={(_, next) => mutate('sessions.model_set', { session: id, model: next }).catch(fail)}
                 />
+                {tokens ? ` · ${Math.round(tokens / 1000)}k` : ''}
               </div>
               {mobile && chips}
             </div>
@@ -1688,13 +1683,14 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
           {!mobile && chips}
           <Actions
             actions={[
-              !loading && {
-                label: previewOpen ? 'Hide preview' : 'Show preview',
-                text: previewOpen ? (mobile ? 'Open chat' : 'Hide preview') : 'Open preview',
-                icon: <Icon name={previewOpen ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />,
-                pressed: previewOpen,
-                onClick: togglePreview,
-              },
+              !loading &&
+                preview.tabs.length > 0 && {
+                  label: previewOpen ? 'Hide preview' : 'Show preview',
+                  text: previewOpen ? (mobile ? 'Open chat' : 'Hide preview') : 'Open preview',
+                  icon: <Icon name={previewOpen ? 'sidebar-collapse' : 'sidebar-expand'} size={14} />,
+                  pressed: previewOpen,
+                  onClick: () => showPreview(!previewOpen),
+                },
               !loading && {
                 label: 'Terminal in this folder',
                 text: 'Open terminal',

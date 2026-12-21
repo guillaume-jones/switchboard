@@ -212,6 +212,7 @@ button:is([aria-pressed='true'], [aria-current='page']):not(:disabled) {
 }
 :root select.inline-edit {
   appearance: none;
+  field-sizing: content;
   min-height: 0;
   padding: 0 2px;
   margin-inline: -2px;

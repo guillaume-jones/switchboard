@@ -112,7 +112,7 @@
 }
 /* Cancel slides out from under the mic over the paperclip. Only transforms and opacity are animated, which keeps iOS
    smooth while the microphone starts and stops, and takes no room, so nothing is laid out again. */
-:root .composer .dictation .dictate-cancel {
+:root .dictation-field .dictation .dictate-cancel {
   width: 28px;
   margin: 0 2px 0 -30px;
   opacity: 0;
@@ -125,7 +125,7 @@
     visibility 0.2s;
 }
 :root
-  .composer
+  .dictation-field
   .dictation:is([data-phase='starting'], [data-phase='recording'], [data-phase='transcribing'])
   .dictate-cancel {
   opacity: 1;
@@ -145,11 +145,11 @@
   opacity: 0;
   visibility: hidden;
 }
-.composer .dictate {
+.dictation-field .dictate {
   position: relative;
   isolation: isolate;
 }
-:root .composer .dictation[data-phase='recording'] .dictate {
+:root .dictation-field .dictation[data-phase='recording'] .dictate {
   color: var(--bad);
   background: transparent;
   transition: color 0.2s;
@@ -229,7 +229,7 @@
   border-top-color: var(--on-accent);
 }
 @media (prefers-reduced-motion: reduce) {
-  :root .composer :is(.dictation .dictate-cancel, .attach) {
+  :root :is(.dictation-field .dictation .dictate-cancel, .composer .attach) {
     transition: none;
   }
 }
@@ -326,14 +326,29 @@
   flex-direction: column;
   gap: 4px;
 }
-.options input {
-  width: 100%;
-  padding: 6px 12px;
+.other-answer {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  padding: 2px;
+  border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--panel);
 }
-.options input:not(:focus) {
-  border-color: var(--border);
+.other-answer:focus-within {
+  border-color: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 25%, transparent);
+}
+.other-answer textarea {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 10px 4px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.other-answer .dictation {
+  margin-right: 0;
 }
 .thread {
   margin: 4px 0 8px;

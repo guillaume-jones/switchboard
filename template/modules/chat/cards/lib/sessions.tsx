@@ -40,7 +40,7 @@ import {
 import { unsentPath, useImage } from './image'
 import { useMobile } from 'base/lib/theme'
 import { Icon } from 'base/lib/icons'
-import { DictateButton } from './dictate'
+import { DictateButton, speechInserter } from './dictate'
 import { setDraft, useDraft } from 'base/lib/drafts'
 import { openChat } from './chats'
 
@@ -961,41 +961,7 @@ export function MessageBox({
         .catch((e: Error) => onError(e.message))
         .finally(() => setUploading(current => current.filter(name => name !== file.name)))
   }
-  // May be called after the box moved on to another draft, whose caret says nothing about this one.
-  const insertSpeech = (speech: string) => {
-    let end: number | undefined
-    let at = 0
-    let inserted = ''
-    let replaced = ''
-    const top = box.current?.scrollTop ?? 0
-    setText(current => {
-      const el = box.current?.value === current ? box.current : null
-      const [from, to] = el ? [el.selectionStart, el.selectionEnd] : [current.length, current.length]
-      const before = current.slice(0, from)
-      const lead = /\S$/.test(before) ? ' ' : ''
-      const midSentence = !/(^|[.!?…]["'”’)\]]*)\s*$|\n\s*$/.test(before)
-      const text = midSentence ? speech.replace(/^(?!I\b)[A-Z](?![A-Z])/, c => c.toLowerCase()) : speech
-      at = from
-      inserted = lead + text + (/^\S/.test(current.slice(to)) ? ' ' : '')
-      replaced = current.slice(from, to)
-      if (el) end = from + lead.length + speech.length
-      return current.slice(0, from) + inserted + current.slice(to)
-    })
-    requestAnimationFrame(() => {
-      const el = box.current
-      // Selecting in an unfocused box would open the phone's keyboard.
-      if (!el || end === undefined) return
-      // WebKit scrolls the box back to the top when its value is replaced.
-      el.scrollTop = end === el.value.length ? el.scrollHeight : top
-      if (!mobile || document.activeElement === el) el.setSelectionRange(end, end)
-    })
-    // Left alone if it was edited since.
-    return () =>
-      setText(current => {
-        const found = current.startsWith(inserted, at) ? at : current.lastIndexOf(inserted)
-        return found < 0 ? current : current.slice(0, found) + replaced + current.slice(found + inserted.length)
-      })
-  }
+  const insertSpeech = speechInserter(box, setText, mobile)
   const send = (mode: SendMode = 'send') => {
     collapse()
     if (uploading.length || dictating) return
@@ -1042,7 +1008,7 @@ export function MessageBox({
           </div>
         )}
         <form
-          className="composer"
+          className="composer dictation-field"
           data-filled={text ? '' : undefined}
           onSubmit={e => {
             e.preventDefault()
@@ -1467,6 +1433,7 @@ export function DecisionPanel({
     return (
       <Questions
         questions={questions}
+        onError={onError}
         draft={`Questions:${session.id}:${decision.at}`}
         style={panel}
         onAnswer={answers => answer({ behavior: 'allow', updatedInput: { questions, answers } })}
@@ -1493,16 +1460,37 @@ export function DecisionPanel({
   )
 }
 
+function OtherAnswer({
+  value,
+  setText,
+  onError,
+}: {
+  value: string
+  setText: (change: (current: string) => string) => void
+  onError: (message: string) => void
+}) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  const mobile = useMobile()
+  return (
+    <div className="other-answer dictation-field">
+      <textarea ref={box} rows={1} placeholder="Other…" value={value} onChange={e => setText(() => e.target.value)} />
+      <DictateButton insert={speechInserter(box, setText, mobile)} onError={onError} />
+    </div>
+  )
+}
+
 function Questions({
   questions,
   draft,
   style,
   onAnswer,
+  onError,
 }: {
   questions: Question[]
   draft: string
   style: CSSProperties
   onAnswer: (answers: Record<string, string>) => void
+  onError: (message: string) => void
 }) {
   type Responses = { picked: Record<string, string[]>; other: Record<string, string> }
   const [saved, setSaved] = useDraft(draft)
@@ -1522,7 +1510,8 @@ function Questions({
           : [label]
       return { ...r, picked: { ...r.picked, [q.question]: next } }
     })
-  const write = (q: Question, text: string) => update(r => ({ ...r, other: { ...r.other, [q.question]: text } }))
+  const write = (q: Question) => (change: (current: string) => string) =>
+    update(r => ({ ...r, other: { ...r.other, [q.question]: change(r.other[q.question] ?? '') } }))
   const complete = questions.every(q => answerFor(q).length > 0)
   const submit = () => {
     if (!complete) return
@@ -1548,7 +1537,7 @@ function Questions({
                   {o.description && <span className="description">{o.description}</span>}
                 </button>
               ))}
-              <input placeholder="Other…" value={other[q.question] ?? ''} onChange={e => write(q, e.target.value)} />
+              <OtherAnswer value={other[q.question] ?? ''} setText={write(q)} onError={onError} />
             </div>
           </div>
         ))}

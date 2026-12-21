@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { microphone, pty, run, useQuery } from 'switchboard'
 import { useMobile } from 'base/lib/theme'
 import { Icon } from 'base/lib/icons'
@@ -51,7 +51,52 @@ type Run = { state: string; summary: string | null }
 type Insert = (text: string) => () => void
 
 /**
- * The message box ⌥Space is for: the one recording, else the one being typed in, else the one in the card holding
+ * Puts speech at the caret of `box`, else at the end, spaced and cased to fit the text around it. The returned undo
+ * leaves it alone if it was edited since. May be called after the box moved on to another text, whose caret says
+ * nothing about this one.
+ */
+export const speechInserter =
+  (
+    box: RefObject<HTMLTextAreaElement | null>,
+    setText: (change: (current: string) => string) => void,
+    mobile: boolean,
+  ): Insert =>
+  speech => {
+    let end: number | undefined
+    let at = 0
+    let inserted = ''
+    let replaced = ''
+    const top = box.current?.scrollTop ?? 0
+    setText(current => {
+      const el = box.current?.value === current ? box.current : null
+      const [from, to] = el ? [el.selectionStart, el.selectionEnd] : [current.length, current.length]
+      const before = current.slice(0, from)
+      const lead = /\S$/.test(before) ? ' ' : ''
+      const midSentence = !/(^|[.!?…]["'”’)\]]*)\s*$|\n\s*$/.test(before)
+      const text = midSentence ? speech.replace(/^(?!I\b)[A-Z](?![A-Z])/, c => c.toLowerCase()) : speech
+      at = from
+      inserted = lead + text + (/^\S/.test(current.slice(to)) ? ' ' : '')
+      replaced = current.slice(from, to)
+      if (el) end = from + lead.length + speech.length
+      return current.slice(0, from) + inserted + current.slice(to)
+    })
+    requestAnimationFrame(() => {
+      const el = box.current
+      // Selecting in an unfocused box would open the phone's keyboard.
+      if (!el || end === undefined) return
+      // WebKit scrolls the box back to the top when its value is replaced.
+      el.scrollTop = end === el.value.length ? el.scrollHeight : top
+      if (!mobile || document.activeElement === el) el.setSelectionRange(end, end)
+    })
+    return () =>
+      setText(current => {
+        const found = current.startsWith(inserted, at) ? at : current.lastIndexOf(inserted)
+        return found < 0 ? current : current.slice(0, found) + replaced + current.slice(found + inserted.length)
+      })
+  }
+
+/**
+ * The text box ⌥Space is for: the one recording, else the one being typed in, else the one in the card holding
  * focus, else the one in the focused card, else the only one on screen.
  */
 function hotkeyTarget(target: EventTarget | null) {
@@ -60,7 +105,7 @@ function hotkeyTarget(target: EventTarget | null) {
   if (recording) return recording
   const focus = target instanceof Element ? target : null
   return (
-    focus?.closest('.composer')?.querySelector('.dictation') ??
+    focus?.closest('.dictation-field')?.querySelector('.dictation') ??
     buttons.find(b => b.closest('.slot')?.contains(focus)) ??
     buttons.find(b => b.closest('.slot.focused')) ??
     (buttons.length === 1 ? buttons[0] : undefined)
@@ -282,7 +327,7 @@ export function DictateButton({
   onError,
 }: {
   insert: Insert
-  onActive: (active: boolean) => void
+  onActive?: (active: boolean) => void
   onError: (message: string) => void
 }) {
   const [phase, setPhase] = useState<Phase>('idle')
@@ -336,12 +381,12 @@ export function DictateButton({
         error => {
           session.current = undefined
           setPhase('idle')
-          onActive(false)
+          onActive?.(false)
           if (error) onError(error.message)
         },
       )
       setPhase('starting')
-      onActive(true)
+      onActive?.(true)
     } catch (error) {
       onError((error as Error).message)
     }

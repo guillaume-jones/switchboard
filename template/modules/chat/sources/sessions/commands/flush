@@ -17,7 +17,7 @@ fi
 working=$("$SWB" query sessions_items id=$session | jq -r '.[0].status == "working"')
 zmodload zsh/datetime
 if [[ $working == true ]] || (( EPOCHSECONDS - SWB_ARG_QUEUED_AT / 1000 >= 10 )); then
-  text+=$'\n\n<system-reminder>\nSwitchboard: message sent at '"$(strftime '%H:%M:%S %Z' $(( SWB_ARG_QUEUED_AT / 1000 )))"$'\n</system-reminder>'
+  text+=$'\n\n<system-reminder>Sent at '"$(strftime %H:%M:%S $(( SWB_ARG_QUEUED_AT / 1000 )))"'</system-reminder>'
 fi
 "$SWB" write sessions.queue_prompt prompt="$(jq -Rsc 'rtrimstr("\n")' <<<$text)" >/dev/null
 out=$(

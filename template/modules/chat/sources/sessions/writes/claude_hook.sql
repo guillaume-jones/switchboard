@@ -2,7 +2,7 @@ INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_
 SELECT
   :payload ->> '$.session_id',
   'claude',
-  coalesce(:payload ->> '$.title', iif(:host IS 'switchboard', NULL, substr(iif(instr(:payload ->> '$.prompt', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') > 0, rtrim(substr(:payload ->> '$.prompt', 1, instr(:payload ->> '$.prompt', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') - 1), char(10)), :payload ->> '$.prompt'), 1, 200))),
+  coalesce(:payload ->> '$.title', iif(:host IS 'switchboard', NULL, substr(iif(instr(:payload ->> '$.prompt', '<system-reminder>Sent at ') > 0, rtrim(substr(:payload ->> '$.prompt', 1, instr(:payload ->> '$.prompt', '<system-reminder>Sent at ') - 1), char(10)), :payload ->> '$.prompt'), 1, 200))),
   'ready',
   :payload ->> '$.cwd',
   :run_id,
@@ -12,7 +12,7 @@ SELECT
   nullif(:host, ''),
   nullif(:entrypoint, ''),
   iif(:payload ->> '$.hook_event_name' = 'Stop', :payload ->> '$.last_assistant_message', NULL),
-  iif(:payload ->> '$.hook_event_name' = 'UserPromptSubmit', iif(instr(:payload ->> '$.prompt', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') > 0, rtrim(substr(:payload ->> '$.prompt', 1, instr(:payload ->> '$.prompt', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') - 1), char(10)), :payload ->> '$.prompt'), NULL),
+  iif(:payload ->> '$.hook_event_name' = 'UserPromptSubmit', iif(instr(:payload ->> '$.prompt', '<system-reminder>Sent at ') > 0, rtrim(substr(:payload ->> '$.prompt', 1, instr(:payload ->> '$.prompt', '<system-reminder>Sent at ') - 1), char(10)), :payload ->> '$.prompt'), NULL),
   iif(:payload ->> '$.hook_event_name' = 'PermissionRequest', json_object(
     'tool_name', :payload ->> '$.tool_name',
     'tool_input', json(:payload -> '$.tool_input'),

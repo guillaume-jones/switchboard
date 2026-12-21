@@ -49,10 +49,10 @@ FROM (
       WHEN m.origin ->> '$.kind' = 'peer' AND m.origin ->> '$.from' IS NOT 'switchboard' THEN
         coalesce(m.origin ->> '$.handbackReportText', m.origin ->> '$.body')
       WHEN m.value ->> '$.type' = 'system' THEN m.value ->> '$.content'
-      WHEN json_type(m.content) = 'text' THEN m.content ->> '$'
+      WHEN json_type(m.content) = 'text' THEN iif(instr(m.content ->> '$', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') > 0, rtrim(substr(m.content ->> '$', 1, instr(m.content ->> '$', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') - 1), char(10)), m.content ->> '$')
       ELSE (
         SELECT group_concat(CASE c.value ->> '$.type'
-          WHEN 'text' THEN iif(c.value ->> '$.text' LIKE '<system-reminder>%', NULL, c.value ->> '$.text')
+          WHEN 'text' THEN iif(c.value ->> '$.text' LIKE '<system-reminder>%', NULL, iif(instr(c.value ->> '$.text', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') > 0, rtrim(substr(c.value ->> '$.text', 1, instr(c.value ->> '$.text', '<system-reminder>' || char(10) || 'Switchboard: message sent at ') - 1), char(10)), c.value ->> '$.text'))
           WHEN 'tool_use' THEN '→ ' || (c.value ->> '$.name') || ' ' || substr(c.value ->> '$.input', 1,
             iif(c.value ->> '$.name' IN ('Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 200000, 600))
           WHEN 'thinking' THEN coalesce(m.value ->> '$.message.usage.output_tokens_details.thinking_tokens', '0')

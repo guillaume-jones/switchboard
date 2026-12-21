@@ -88,8 +88,6 @@ WHERE text NOT LIKE '<local-command-caveat>%' AND text NOT LIKE '<local-command-
     OR parent IN (SELECT p.value ->> '$.uuid' FROM json_each(:payload) AS p WHERE p.value ->> '$.message.content[0].type' = 'thinking')))
 ;
 UPDATE sessions.subagents SET done = 1
-WHERE id IN (
-  SELECT substr(value, instr(value, '<task-id>') + 9, instr(value, '</task-id>') - instr(value, '<task-id>') - 9)
-  FROM json_each(:payload)
-  WHERE instr(value, '<task-id>') > 0
+WHERE NOT coalesce(done, 0) AND EXISTS (
+  SELECT 1 FROM json_each(:payload) AS l WHERE instr(l.value, '<task-id>' || sessions.subagents.id || '</task-id>') > 0
 )

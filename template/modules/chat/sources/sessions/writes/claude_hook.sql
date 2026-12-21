@@ -64,7 +64,8 @@ FROM (
     WHEN 'SessionEnd' THEN 'ended'
   END AS status
 ) AS new
-WHERE id = :payload ->> '$.session_id' AND new.status IS NOT NULL AND coalesce(:payload ->> '$.at' >= message_at, 1);
+WHERE id = :payload ->> '$.session_id' AND new.status IS NOT NULL AND coalesce(:payload ->> '$.at' >= message_at, 1)
+  AND NOT coalesce(:payload ->> '$.asking', 0);
 
 INSERT INTO sessions.unmatched (session, prompt, in_flight, at)
 SELECT :payload ->> '$.session_id', coalesce(:payload ->> '$.prompt', ''), json_group_array(f.prompt), CAST(unixepoch('subsec') * 1000 AS INTEGER)

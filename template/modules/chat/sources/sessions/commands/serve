@@ -97,7 +97,10 @@ def report_all():
 
 
 threading.Thread(target=report_all, daemon=True).start()
-report = lambda event, **fields: session and reports.put({"session_id": session, "cwd": cwd, "hook_event_name": event, "origin": args.get("origin"), **fields})
+# While a permission request is open, the main agent's other events (it keeps working while a subagent waits) don't change the status.
+report = lambda event, **fields: session and reports.put({"session_id": session, "cwd": cwd, "hook_event_name": event, "origin": args.get("origin"),
+                                                          "asking": event != "PermissionRequest" and bool(asks), **fields})
+asks = {}  # request id → can_use_tool request, oldest first; the newest is the one shown
 
 
 def name(prompt):
@@ -189,7 +192,7 @@ while True:
     out = Lines(claude.stdout.fileno())
     send = lambda message: (claude.stdin.write((json.dumps(message) + "\n").encode()), claude.stdin.flush())
     busy, idle_since, closing, pending, interrupted, halting = False, time.monotonic(), False, [], False, False
-    asks = {}  # request id → can_use_tool request, oldest first; the newest is the one shown
+    asks.clear()
     tasks = set()  # background tasks still running, whose notifications would start a turn after an interrupt
 
     def ask(request_id, request):

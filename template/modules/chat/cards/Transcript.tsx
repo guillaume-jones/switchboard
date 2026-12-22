@@ -1394,7 +1394,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     requestAnimationFrame(() => card.current?.querySelector<HTMLInputElement>('.find-bar input')?.select())
   }
   const working = busy(session)
-  useExpose({ stoppable: canStop(session) ? id : undefined })
+  useExpose({ session: id, stoppable: canStop(session) ? id : undefined })
   const hasMessages = messages.length > 0
   useEffect(() => {
     const el = scroller.current

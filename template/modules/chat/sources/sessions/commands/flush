@@ -3,7 +3,7 @@
 # sessions.in_flight first, with its attachments resolved into the prompt Claude gets, until Claude takes it
 # (sessions.claude_hook); follow-ups queued meanwhile wait as sessions_flushable says. On failure it goes back to the
 # queue, ahead of anything queued since, with the error. A follow-up sent mid-turn or 10 s after it was queued ends with a
-# reminder of when it was queued, which the transcript and search leave out.
+# reminder of when it was queued, which the transcript and search leave out; a slash command would take it as arguments.
 session=$SWB_ARG_SESSION
 "$SWB" write sessions.queue_take session=$session queued_at=$SWB_ARG_QUEUED_AT >/dev/null || exit 1
 row=$("$SWB" query sessions_outbox session=$session state=sending | jq -c --arg run "$RUN_ID" '[.[] | select(.run_id == $run)][0] // empty')
@@ -16,7 +16,7 @@ if [[ -n $attachments ]]; then
 fi
 working=$("$SWB" query sessions_items id=$session | jq -r '.[0].status == "working"')
 zmodload zsh/datetime
-if [[ $working == true ]] || (( EPOCHSECONDS - SWB_ARG_QUEUED_AT / 1000 >= 10 )); then
+if [[ ! $text =~ '^/[A-Za-z0-9_:-]+([[:space:]]|$)' ]] && { [[ $working == true ]] || (( EPOCHSECONDS - SWB_ARG_QUEUED_AT / 1000 >= 10 )) }; then
   text+=$'\n\n<system-reminder>Sent at '"$(strftime %H:%M:%S $(( SWB_ARG_QUEUED_AT / 1000 )))"'</system-reminder>'
 fi
 "$SWB" write sessions.queue_prompt prompt="$(jq -Rsc 'rtrimstr("\n")' <<<$text)" >/dev/null

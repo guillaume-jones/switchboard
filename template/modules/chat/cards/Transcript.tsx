@@ -44,7 +44,7 @@ import { useRemembered } from 'base/lib/memory'
 import { ImageView, isUnsent } from './lib/image'
 import { quoteSelection } from './lib/quote'
 import { parseReactions, Reactions, takeReactions, useReactions } from './lib/reactions'
-import { dictateHotkey, useCancelDictation } from './lib/dictate'
+import { ChatArchived, dictateHotkey, useCancelDictation } from './lib/dictate'
 
 type Message = {
   uuid: string
@@ -1837,12 +1837,14 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             )}
           </div>
           <div className="composer-footer">
-            {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
-            <Composer
-              session={session}
-              replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
-              onError={setError}
-            />
+            <ChatArchived.Provider value={!!session.hidden}>
+              {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
+              <Composer
+                session={session}
+                replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
+                onError={setError}
+              />
+            </ChatArchived.Provider>
           </div>
         </Preview>
       </div>

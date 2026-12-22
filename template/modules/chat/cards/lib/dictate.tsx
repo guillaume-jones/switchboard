@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { microphone, pty, run, useQuery } from 'switchboard'
 import { useMobile } from 'base/lib/theme'
 import { Icon } from 'base/lib/icons'
@@ -133,6 +133,9 @@ const subscribeCancel = (listener: () => void) => {
 const getCancel = () => cancelActive
 /** Cancels the dictation under way in this card, discarding it like its Cancel button; undefined while there is none. */
 export const useCancelDictation = () => useSyncExternalStore(subscribeCancel, getCancel)
+
+/** Whether the chat around a `DictateButton` is archived, which finishes its recording. */
+export const ChatArchived = createContext(false)
 
 /** How loud a mean square is, from 0 to 1. */
 function loudness(power: number) {
@@ -349,6 +352,10 @@ export function DictateButton({
   }, [installId, ownInstall?.state])
   const stop = () => session.current?.stop()
   useEffect(() => () => session.current?.stop(), [])
+  const archived = useContext(ChatArchived)
+  useEffect(() => {
+    if (archived) stop()
+  }, [archived])
   useEffect(() => {
     if (!['starting', 'recording'].includes(phase) || !mobile) return
     // iOS cuts the microphone in the background.

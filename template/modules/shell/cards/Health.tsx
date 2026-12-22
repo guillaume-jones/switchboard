@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { CardSlot, mutate, Ref, useConnection, useQuery } from 'switchboard'
 import { Icon } from 'base/lib/icons'
 
@@ -11,7 +11,14 @@ type WeeklyUsage = { percent: number; resets: string; resets_at: number | null }
 const URGENT_LEVEL = 2
 const attentionColor = (level: number) => (level >= URGENT_LEVEL ? 'var(--accent)' : 'var(--info)')
 const RECENT_ERRORS = 20
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
+const WEEK_MS = 7 * 24 * HOUR_MS
+const timeLeft = (ms: number) => {
+  const hours = Math.round(ms / HOUR_MS)
+  if (hours < 1) return 'less than 1 hour'
+  if (hours < 48) return `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+  return `${Math.round(hours / 24)} days`
+}
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '4px 0' }
@@ -27,8 +34,13 @@ export default function Health() {
   const clearedThrough = useQuery<{ through: number }>('attention_errors_cleared')?.[0]?.through ?? 0
   const errors = recentErrors.filter(event => event.id > clearedThrough)
   const usage = useQuery<WeeklyUsage>('claude_weekly')?.[0]
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(timer)
+  }, [])
   const elapsed =
-    usage?.resets_at != null ? Math.min(Math.max(1 - (usage.resets_at - Date.now()) / WEEK_MS, 0), 1) * 100 : undefined
+    usage?.resets_at != null ? Math.min(Math.max(1 - (usage.resets_at - now) / WEEK_MS, 0), 1) * 100 : undefined
   const [open, setOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [usageTipOpen, setUsageTipOpen] = useState(false)
@@ -137,7 +149,9 @@ export default function Health() {
           <span className="usage-tip">
             Claude usage: {usage.percent}%
             <br />
-            Resets {usage.resets.replace(/ \(.*\)$/, '').replace(/(\d)([ap]m)$/, '$1 $2')}
+            {usage.resets_at != null
+              ? `Resets in ${timeLeft(usage.resets_at - now)}`
+              : `Resets ${usage.resets.replace(/ \(.*\)$/, '')}`}
           </span>
           <span>Usage</span>
           <div className="usage-bar">

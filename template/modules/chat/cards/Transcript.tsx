@@ -33,7 +33,7 @@ import {
   type Session,
 } from './lib/sessions'
 import { useMobile } from 'base/lib/theme'
-import { ArchiveIcon, BellIcon, Icon, TerminalIcon, type IconName } from 'base/lib/icons'
+import { ArchiveIcon, Icon, TerminalIcon, type IconName } from 'base/lib/icons'
 import { copyCode, IMAGE, renderMarkdown, TXT } from 'base/lib/markdown'
 import { Actions } from 'base/lib/actions'
 import { Preview } from 'base/lib/preview'
@@ -1711,7 +1711,6 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               !loading && {
                 label: watching ? 'Notifying after every turn' : 'Notify me after every turn',
                 text: watching ? 'Stop notifying' : 'Notify me after every turn',
-                icon: <BellIcon off={!watching} />,
                 pressed: watching,
                 onClick: () => mutate(watching ? 'sessions.unwatch' : 'sessions.watch', { session: id }).catch(fail),
               },

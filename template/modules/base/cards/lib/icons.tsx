@@ -56,24 +56,6 @@ export function TerminalIcon({ size = 14 }: { size?: number }) {
   )
 }
 
-export function BellIcon({ off }: { off: boolean }) {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3ZM6.5 14a1.5 1.5 0 0 0 3 0" />
-      {off && <path d="M2 2l12 12" />}
-    </svg>
-  )
-}
-
 export function ChevronIcon({ open }: { open: boolean }) {
   return (
     <svg

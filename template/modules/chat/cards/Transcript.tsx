@@ -1035,7 +1035,7 @@ const PERMISSION_MODES: Record<string, string> = {
   bypassPermissions: 'Bypass permissions',
 }
 
-/** A running chat's permission mode when it isn't auto, with auto to switch to if Switchboard holds the chat. */
+/** A running chat's permission mode when it isn't auto: a click switches it to auto if Switchboard holds the chat. */
 function PermissionMode({ session, onError }: { session: Session; onError: (message: string) => void }) {
   const [runId, setRunId] = useState('')
   const switching = useQuery<Run>('core_runs', { id: runId })?.[0]
@@ -1047,20 +1047,17 @@ function PermissionMode({ session, onError }: { session: Session; onError: (mess
   const held = session.host === 'switchboard'
   return (
     <>
-      <select
-        className="inline-edit"
-        aria-label="Permission mode"
-        title={held ? 'Change permission mode' : `Permission mode: change it in ${hostName(session)}`}
+      <button
+        className="badge"
         style={{ color: 'var(--warn)' }}
+        title={held ? 'Switch to auto mode' : `Permission mode: change it in ${hostName(session)}`}
         disabled={!held || ['queued', 'running'].includes(switching?.state ?? '')}
-        value={mode}
-        onChange={() =>
+        onClick={() =>
           run('sessions.auto-mode', { session: session.id }).then(setRunId, (e: Error) => onError(e.message))
         }
       >
-        <option value={mode}>{PERMISSION_MODES[mode] ?? mode}</option>
-        {held && <option value="auto">Auto</option>}
-      </select>{' '}
+        {PERMISSION_MODES[mode] ?? mode}
+      </button>{' '}
       ·{' '}
     </>
   )

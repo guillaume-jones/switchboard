@@ -317,3 +317,9 @@ CREATE TABLE permission_modes (
   session TEXT PRIMARY KEY NOT NULL,
   mode TEXT NOT NULL
 );
+
+-- Tools a chat was started without (sessions.start disallowed), space-separated, disabled again whenever it resumes or is forked.
+CREATE TABLE disallowed (
+  session TEXT PRIMARY KEY NOT NULL,
+  tools TEXT NOT NULL
+);

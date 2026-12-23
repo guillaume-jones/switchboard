@@ -10,6 +10,7 @@ DELETE FROM sessions.seen WHERE session = :id;
 DELETE FROM sessions.watches WHERE session = :id;
 DELETE FROM sessions.models WHERE session = :id;
 DELETE FROM sessions.efforts WHERE session = :id;
+DELETE FROM sessions.disallowed WHERE session = :id;
 DELETE FROM sessions.permission_modes WHERE session = :id;
 DELETE FROM sessions.queue WHERE session = :id;
 DELETE FROM sessions.in_flight WHERE session = :id;

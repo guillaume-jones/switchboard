@@ -19,7 +19,9 @@ if [[ -n $SWB_ARG_ATTACHMENTS ]]; then
   prompt=$("$SOURCE_DIR/files/attach" $SWB_ARG_ATTACHMENTS $prompt 2>&1) || finish failure "$prompt"
 fi
 [[ -n $prompt ]] || finish failure "prompt is required"
+disallowed=$SWB_ARG_DISALLOWED
 if [[ -n $SWB_ARG_FORK ]]; then
+  disallowed=${disallowed:-$("$SWB" query sessions_items id=$SWB_ARG_FORK | jq -r '.[0].disallowed // empty')}
   prompt="$("$SWB" query config_entries key=sessions.fork_note | jq -r '.[0].value')
 
 Sent by the user from Switchboard:
@@ -27,7 +29,7 @@ Sent by the user from Switchboard:
 $prompt"
 fi
 run=$("$SWB" run start sessions.serve prompt="$(print -r -- $prompt | jq -Rsc 'rtrimstr("\n")')" cwd="$(print -r -- ${cwd:A} | jq -Rr @json)" \
-  model=${SWB_ARG_MODEL:-opus} ${SWB_ARG_EFFORT:+effort=$SWB_ARG_EFFORT} ${SWB_ARG_BACKEND:+backend=$SWB_ARG_BACKEND} disallowed="$(print -r -- $SWB_ARG_DISALLOWED | jq -Rr @json)" \
+  model=${SWB_ARG_MODEL:-opus} ${SWB_ARG_EFFORT:+effort=$SWB_ARG_EFFORT} ${SWB_ARG_BACKEND:+backend=$SWB_ARG_BACKEND} disallowed="$(print -r -- $disallowed | jq -Rr @json)" \
   origin=${SWB_ARG_ORIGIN:-agent} ${SWB_ARG_FORK:+session=$SWB_ARG_FORK} ${SWB_ARG_FORK_AT:+fork_at=$SWB_ARG_FORK_AT} 2>&1) || finish failure "$run"
 dir=$SWITCHBOARD_HOME/data/runs/$run
 zmodload zsh/zselect
@@ -40,6 +42,7 @@ for i in {1..1100}; do
     fi
     "$SWB" write sessions.model_set session=$session model=${SWB_ARG_MODEL:-opus} >/dev/null
     [[ -n $SWB_ARG_EFFORT ]] && "$SWB" write sessions.effort_set session=$session effort=$SWB_ARG_EFFORT >/dev/null
+    [[ -n $disallowed ]] && "$SWB" write sessions.disallowed_set session=$session tools=$disallowed >/dev/null
     finish success "started ${session[1,8]}"
   fi
   if [[ -e $dir/exit ]]; then

@@ -3,7 +3,7 @@
 `claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
 the turn, its background tasks and every turn starting before the next message; with "deliver" it only ends the turn, so
-Claude takes the message it was sent. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
+Claude takes the message it was sent; {"permission_mode": "auto"} changes the permission mode. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
 Exits once Claude has been idle for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
 Reports the session to sessions.claude_hook as its hooks would, which stop for held sessions (files/hook): only the
 events that change its status, in order, from Claude's output, where a message shows up once Claude takes it.
@@ -120,7 +120,7 @@ def name(prompt):
 
 def observe(event):
     """Turns one line of Claude's output into the hook event it stands for, if any."""
-    global session, tool_at, asking
+    global session, tool_at, asking, permission_mode
     message = event.get("message")
     kind, content = event.get("type"), message.get("content") if isinstance(message, dict) else None
     blocks = content if isinstance(content, list) and not event.get("parent_tool_use_id") else []
@@ -134,6 +134,10 @@ def observe(event):
         if args.get("prompt"):
             report("UserPromptSubmit", prompt=args["prompt"])
             threading.Thread(target=name, args=(args["prompt"],), daemon=True).start()
+    if kind == "system" and event.get("permissionMode") not in (None, permission_mode):
+        permission_mode = event["permissionMode"]
+        subprocess.run([os.environ["SWB"], "write", "sessions.permission_mode_set", f"session={session}", f"mode={permission_mode}"],
+                       stdin=subprocess.DEVNULL, capture_output=True)
     elif kind == "user" and event.get("isReplay"):
         text = content if isinstance(content, str) else "\n\n".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         report("UserPromptSubmit", prompt=text)
@@ -154,7 +158,7 @@ def observe(event):
         report("StopFailure" if failed else "Stop", last_assistant_message=event.get("result") or None, tasks=len(tasks))
 
 
-tool_at, asking, decisions, blocked = time.monotonic(), False, None, False
+tool_at, asking, decisions, blocked, permission_mode = time.monotonic(), False, None, False, None
 
 
 def stop_block():
@@ -248,6 +252,8 @@ while True:
                 for task in tasks:
                     stop_task(task)
             interrupt()
+        elif message.get("permission_mode"):
+            send({"type": "control_request", "request_id": f"mode-{uuid.uuid4()}", "request": {"subtype": "set_permission_mode", "mode": message["permission_mode"]}})
         elif message.get("text"):
             interrupted = False
             send({"type": "user", "message": {"role": "user", "content": message["text"]}})
@@ -286,7 +292,7 @@ while True:
                     asks.pop(event.get("request_id"), None)
                     if shown:
                         show_next()
-                elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-")):
+                elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-", "mode-")):
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):
                     busy = True

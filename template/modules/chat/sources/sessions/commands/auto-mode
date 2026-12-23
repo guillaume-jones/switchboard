@@ -1,0 +1,12 @@
+#!/bin/zsh
+# sessions.auto-mode {session}: switches a session Switchboard holds (sessions.serve) to the auto permission mode. A permission
+# request already open still waits for its answer.
+finish() { jq -nc --arg o $1 --arg s $2 '{outcome: $o, summary: $s}'; [[ $1 == success ]]; exit }
+run=$("$SWB" query sessions_served session=$SWB_ARG_SESSION | jq -r '.[0].run_id // empty')
+[[ -n $run ]] || finish failure "Switchboard is not running this chat"
+out=$("$SWB" run input $run '{"permission_mode": "auto"}' 2>&1) || finish failure "$out"
+for i in {1..50}; do
+  [[ $("$SWB" query sessions_items id=$SWB_ARG_SESSION | jq -r '.[0].permission_mode') == auto ]] && finish success "switched to auto"
+  sleep 0.1
+done
+finish failure "Claude did not switch to auto mode"

@@ -1027,6 +1027,45 @@ function EffortSelect({
   )
 }
 
+const PERMISSION_MODES: Record<string, string> = {
+  default: 'Ask permissions',
+  acceptEdits: 'Accept edits',
+  plan: 'Plan mode',
+  dontAsk: "Don't ask",
+  bypassPermissions: 'Bypass permissions',
+}
+
+/** A running chat's permission mode when it isn't auto, with auto to switch to if Switchboard holds the chat. */
+function PermissionMode({ session, onError }: { session: Session; onError: (message: string) => void }) {
+  const [runId, setRunId] = useState('')
+  const switching = useQuery<Run>('core_runs', { id: runId })?.[0]
+  useEffect(() => {
+    if (switching?.state === 'failure') onError(switching.summary ?? 'Could not switch to auto mode')
+  }, [switching?.state])
+  const mode = session.permission_mode
+  if (!mode || mode === 'auto') return null
+  const held = session.host === 'switchboard'
+  return (
+    <>
+      <select
+        className="inline-edit"
+        aria-label="Permission mode"
+        title={held ? 'Change permission mode' : `Permission mode: change it in ${hostName(session)}`}
+        style={{ color: 'var(--warn)' }}
+        disabled={!held || ['queued', 'running'].includes(switching?.state ?? '')}
+        value={mode}
+        onChange={() =>
+          run('sessions.auto-mode', { session: session.id }).then(setRunId, (e: Error) => onError(e.message))
+        }
+      >
+        <option value={mode}>{PERMISSION_MODES[mode] ?? mode}</option>
+        {held && <option value="auto">Auto</option>}
+      </select>{' '}
+      ·{' '}
+    </>
+  )
+}
+
 const PAGE = 200
 const FIRST_PAGE = 100
 const PREFETCH_SCREENS = 1
@@ -1641,6 +1680,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                     <span title={`Runs with ${backend.command}`}>{backend.label}</span> ·{' '}
                   </>
                 )}
+                <PermissionMode session={session} onError={setError} />
                 <input
                   key={folder}
                   defaultValue={folder}

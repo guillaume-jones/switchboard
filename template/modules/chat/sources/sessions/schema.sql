@@ -311,3 +311,9 @@ CREATE TABLE linked (
   titles TEXT NOT NULL, -- JSON array, one per ref
   rev INTEGER NOT NULL -- bumped by every set, so a rule keyed on it fires again after each change
 );
+
+-- Permission mode each session last ran in, from its hooks or, for held ones, Claude's output (sessions.serve).
+CREATE TABLE permission_modes (
+  session TEXT PRIMARY KEY NOT NULL,
+  mode TEXT NOT NULL
+);

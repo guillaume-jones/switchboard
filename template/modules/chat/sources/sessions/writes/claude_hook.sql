@@ -97,4 +97,9 @@ WHERE id = :payload ->> '$.session_id' AND origin IS 'me' AND host IN ('switchbo
 UPDATE sessions.subagents SET
   status = iif(:payload ->> '$.tool_name' IN ('AskUserQuestion', 'ExitPlanMode'), 'needs_input', 'needs_permission'),
   status_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
-WHERE id = :payload ->> '$.agent_id' AND :payload ->> '$.hook_event_name' = 'PermissionRequest'
+WHERE id = :payload ->> '$.agent_id' AND :payload ->> '$.hook_event_name' = 'PermissionRequest';
+
+INSERT INTO sessions.permission_modes (session, mode)
+SELECT :payload ->> '$.session_id', :payload ->> '$.permission_mode'
+WHERE :payload ->> '$.permission_mode' IS NOT NULL AND :payload ->> '$.agent_id' IS NULL
+ON CONFLICT (session) DO UPDATE SET mode = excluded.mode WHERE mode <> excluded.mode

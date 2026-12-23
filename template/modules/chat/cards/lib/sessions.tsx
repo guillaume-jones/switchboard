@@ -406,6 +406,7 @@ export type Session = {
   unread?: number
   model?: string | null
   effort?: string | null
+  permission_mode?: string | null
   backend?: string | null
 }
 

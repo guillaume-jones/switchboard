@@ -3,7 +3,14 @@ import { Icon, type IconName } from './icons'
 import { useMobile } from './theme'
 
 /** `menu` actions only show in the long-press menu on phones. */
-export type BlockAction = { icon: IconName; label: string; run: () => void; active?: boolean; menu?: boolean }
+export type BlockAction = {
+  icon: IconName
+  label: string
+  run: () => void
+  active?: boolean
+  tone?: string
+  menu?: boolean
+}
 type Shown = { lines: string; style: CSSProperties; menu?: boolean }
 
 const LONG_PRESS = 450
@@ -160,6 +167,7 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
             title={action.label}
             aria-label={action.label}
             aria-pressed={action.active}
+            data-tone={action.tone}
             onClick={() => {
               action.run()
               setShown(undefined)

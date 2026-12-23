@@ -366,7 +366,7 @@ button.chip.file:disabled {
   color: var(--muted);
 }
 :root .block-actions button[aria-pressed='true'] {
-  color: var(--good);
+  color: var(--tone, var(--good));
 }
 .block-menu-backdrop {
   position: fixed;

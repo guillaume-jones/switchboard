@@ -1,9 +1,12 @@
 import { OCTICONS } from './octicons'
 
+const THUMB_FILL =
+  '<path d="M0 7.25C0 6.56.56 6 1.25 6h1.5C3.44 6 4 6.56 4 7.25v7.5C4 15.44 3.44 16 2.75 16h-1.5C.56 16 0 15.44 0 14.75ZM5 16V6.6L8.347.631A.75.75 0 0 1 9.123.26l.238.04a3.25 3.25 0 0 1 2.591 4.098L11.494 6h.665a3.25 3.25 0 0 1 3.118 4.167l-1.135 3.859A2.751 2.751 0 0 1 11.503 16Z"/>'
+
 export const ICONS = {
   ...OCTICONS,
-  'thumbsup-fill':
-    '<path d="M0 7.25C0 6.56.56 6 1.25 6h1.5C3.44 6 4 6.56 4 7.25v7.5C4 15.44 3.44 16 2.75 16h-1.5C.56 16 0 15.44 0 14.75ZM5 16V6.6L8.347.631A.75.75 0 0 1 9.123.26l.238.04a3.25 3.25 0 0 1 2.591 4.098L11.494 6h.665a3.25 3.25 0 0 1 3.118 4.167l-1.135 3.859A2.751 2.751 0 0 1 11.503 16Z"/>',
+  'thumbsup-fill': THUMB_FILL,
+  'thumbsdown-fill': `<g transform="rotate(180 8 8)">${THUMB_FILL}</g>`,
 }
 export type IconName = keyof typeof ICONS
 

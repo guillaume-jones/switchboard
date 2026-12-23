@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""github.scan: saves your open PRs and those closed since yesterday, with review, merge and CI state, the number of
+"""github.scan: saves your open PRs, those closed since yesterday and those in github.adopted_prs, with review, merge and CI state, the number of
 human code comments in unresolved threads posted after both the latest commit and your last reply in that thread, when a bot (or a login in github.bot_users)
 last commented in an unresolved thread after your last reply in it, the local checkout among the clone folders (github.clone_roots) and
 your chats' and projects' folders, and whether a live Claude session or one whose transcript was written in the last 15 minutes,
@@ -36,6 +36,15 @@ def search(query, fields, size):
         if not data["search"]["pageInfo"]["hasNextPage"]:
             return data["viewer"]["login"], nodes
         after = ["-f", "after=" + data["search"]["pageInfo"]["endCursor"]]
+
+
+def fetch(url):
+    query = "query($url: URI!) { resource(url: $url) { ... on PullRequest { " + OPEN + " } } }"
+    response = subprocess.run(["gh", "api", "graphql", "-f", "query=" + query, "-f", "url=" + url], capture_output=True, text=True)
+    pr = None if response.returncode else json.loads(response.stdout)["data"]["resource"]
+    if not pr:
+        print(f"{url}: {response.stderr.strip() or 'not a pull request'}", file=sys.stderr)
+    return pr or None
 
 
 def swb(*args, **options):
@@ -127,6 +136,10 @@ if not shutil.which("gh"):
 yesterday = datetime.date.today() - datetime.timedelta(days=1)
 me, open_prs = search("is:pr author:@me is:open archived:false", OPEN, 10)
 _, closed_prs = search(f"is:pr author:@me is:closed closed:>={yesterday}", COMMON, 50)
+found = {pr["url"] for pr in open_prs + closed_prs}
+for pr in filter(None, map(fetch, dict.fromkeys(setting("github.adopted_prs").split()))):
+    if pr["url"] not in found:
+        (open_prs if pr["state"] == "OPEN" else closed_prs).append(pr)
 folders = checkouts()
 active = active_branches()
 stacked = [((pr["repository"]["nameWithOwner"].lower(), pr["headRefName"]), (pr["repository"]["nameWithOwner"].lower(), pr["baseRefName"]))

@@ -51,6 +51,14 @@
       "default": ""
     },
     {
+      "key": "github.adopted_prs",
+      "label": "Adopted PRs",
+      "section": "GitHub",
+      "kind": "multiline",
+      "hint": "URLs of PRs opened by others that you took over, one per line. They are treated as yours everywhere, including by automations that push fixes.",
+      "default": ""
+    },
+    {
       "key": "github.fix_failing_prompt",
       "label": "Fix failing PR prompt",
       "section": "GitHub",

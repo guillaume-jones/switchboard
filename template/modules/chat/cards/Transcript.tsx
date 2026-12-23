@@ -195,8 +195,8 @@ function Thread({
     if (session) mutate('sessions.seen', { session: id }).catch(console.error)
   }, [id, !session, session?.unread])
   const decision = session?.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
-  const { finishedByCall, calledBelow, running } = useSubagents(id, session, !!session)
-  const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd])
+  const { finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!session)
+  const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd, backend?.label])
   const { items } = useTranscriptItems({
     messages,
     folder: session?.cwd ?? null,
@@ -1500,7 +1500,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
         {calledBelow(group)}
       </>
     ),
-    [threads, finishedByCall, session.cwd],
+    [threads, finishedByCall, session.cwd, backend?.label],
   )
 
   const editable = canEdit(session)

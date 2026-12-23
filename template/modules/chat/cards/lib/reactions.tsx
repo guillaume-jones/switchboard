@@ -3,19 +3,30 @@ import { iconHtml, quote, sourceLines } from 'base/lib/markdown'
 import { setDraft, useDraft } from 'base/lib/drafts'
 
 type State = 'sent' | 'pending'
-/** A reply's agreed blocks, by their normalized source text. */
-export type Liked = Map<string, State>
+type Kind = 'agree' | 'disagree'
+type Reaction = { text: string; kind: Kind }
+/** A reply's blocks reacted to, by their normalized source text. */
+export type Reacted = Map<string, { kind: Kind; state: State }>
+
+export const REACTIONS = {
+  agree: { icon: 'thumbsup', filled: 'thumbsup-fill', label: 'Agree', done: 'Agreed', tone: 'good' },
+  disagree: { icon: 'thumbsdown', filled: 'thumbsdown-fill', label: 'Disagree', done: 'Disagreed', tone: 'bad' },
+} as const
+export const KINDS = Object.keys(REACTIONS) as Kind[]
 
 /**
- * Blocks agreed with in a chat's replies, sent or kept for the next message under `reactionsKey`, see `useReactions`;
- * `toggle` agrees with a block's text or takes it back.
+ * Blocks agreed or disagreed with in a chat's replies, sent or kept for the next message under `reactionsKey`, see
+ * `useReactions`; `toggle` reacts to a block's text, or takes that reaction back.
  */
-export const Reactions = createContext<{ liked: Map<string, Liked>; toggle: (text: string) => void } | undefined>(
-  undefined,
-)
+export const Reactions = createContext<
+  { reacted: Map<string, Reacted>; toggle: (text: string, kind: Kind) => void } | undefined
+>(undefined)
 
 export const reactionsKey = (session: string) => `Composer.reactions.${session}`
-const AGREED = 'User has agreed with the following:'
+const HEADINGS: Record<Kind, string> = {
+  agree: 'User has agreed with the following:',
+  disagree: 'User has dismissed or disagreed with the following:',
+}
 const BLOCK = /<reactions>\n([\s\S]*?)\n<\/reactions>(?:\n+|$)/g
 
 /** Text as compared with a block's source: lines without trailing spaces, which `quote` drops. */
@@ -26,86 +37,104 @@ export const normalize = (text: string) =>
     .join('\n')
     .trim()
 
-/** The texts agreed with in a `reactionsKey` draft. */
-export const pendingOf = (draft: string): string[] => {
+/** The reactions in a `reactionsKey` draft; a plain string is an agreement. */
+export const pendingOf = (draft: string): Reaction[] => {
   try {
-    return draft ? JSON.parse(draft) : []
+    const saved: (Reaction | string)[] = draft ? JSON.parse(draft) : []
+    return saved.map(r => (typeof r === 'string' ? { text: r, kind: 'agree' } : r))
   } catch {
     return []
   }
 }
 
-/** `prompt` after a `<reactions>` block agreeing with `agreed`, or before it when it starts with a command. */
-export function withReactions(agreed: string[], prompt: string) {
-  if (!agreed.length) return prompt
-  const block = `<reactions>\n${AGREED}\n\n${agreed.map(text => quote(text)).join('\n\n')}\n\n</reactions>`
+/** `prompt` after a `<reactions>` block with `reactions`, or before it when it starts with a command. */
+export function withReactions(reactions: Reaction[], prompt: string) {
+  if (!reactions.length) return prompt
+  const parts = KINDS.flatMap(kind => {
+    const quotes = reactions.filter(r => r.kind === kind).map(r => quote(r.text))
+    return quotes.length ? [HEADINGS[kind], ...quotes] : []
+  })
+  const block = `<reactions>\n${parts.join('\n\n')}\n\n</reactions>`
   if (!prompt) return block
   return /^\s?\//.test(prompt) ? `${prompt}\n\n${block}` : `${block}\n\n${prompt}`
 }
 
-/** A message's text without its `<reactions>` blocks, and the texts they agree with. */
+/** A message's text without its `<reactions>` blocks, and the reactions in them. */
 export function parseReactions(text: string) {
-  const agreed: string[] = []
+  const reactions: Reaction[] = []
   const rest = text.replace(BLOCK, (_, body: string) => {
-    const quotes = body.replace(AGREED, '').trim()
-    if (quotes) agreed.push(...quotes.split(/\n\s*\n/).map(quoted => normalize(quoted.replace(/^>( |$)/gm, ''))))
+    let kind: Kind = 'agree'
+    for (const part of body.trim().split(/\n\s*\n/)) {
+      const heading = KINDS.find(k => HEADINGS[k] === part.trim())
+      if (heading) kind = heading
+      else if (part.trim()) reactions.push({ text: normalize(part.replace(/^>( |$)/gm, '')), kind })
+    }
     return ''
   })
-  return { text: agreed.length ? rest.trim() : text, agreed }
+  return { text: reactions.length ? rest.trim() : text, reactions }
 }
 
-/** Moves the agreements in `text` back to session `session`'s next message, returning the rest of it. */
+/** `reactions` with `added`, each replacing the one to the same text. */
+const merge = (reactions: Reaction[], added: Reaction[]) => [
+  ...reactions.filter(r => !added.some(a => a.text === r.text)),
+  ...added,
+]
+
+/** Moves the reactions in `text` back to session `session`'s next message, returning the rest of it. */
 export function takeReactions(session: string, text: string) {
-  const { text: rest, agreed } = parseReactions(text)
-  if (agreed.length)
-    setDraft(reactionsKey(session), current => JSON.stringify([...new Set([...pendingOf(current), ...agreed])]))
+  const { text: rest, reactions } = parseReactions(text)
+  if (reactions.length) setDraft(reactionsKey(session), current => JSON.stringify(merge(pendingOf(current), reactions)))
   return rest
 }
 
 type Said = { uuid: string; role: string; text: string; tool_id?: string | null }
 
 /**
- * `Reactions` for session `session`: each agreement in a message, or kept for the next one, belongs to the latest reply
+ * `Reactions` for session `session`: each reaction in a message, or kept for the next one, belongs to the latest reply
  * before it with that text.
  */
 export function useReactions(session: string, messages: Said[]) {
   const key = reactionsKey(session)
   const [draft] = useDraft(key)
-  const liked = useMemo(() => {
-    const byReply = new Map<string, Liked>()
+  const reacted = useMemo(() => {
+    const byReply = new Map<string, Reacted>()
     const replies: Said[] = []
-    const assign = (texts: string[], state: State) => {
-      for (const text of texts) {
+    const assign = (reactions: Reaction[], state: State) => {
+      for (const { text, kind } of reactions) {
         const reply = replies.findLast(r => normalize(r.text).includes(text))
         if (!reply) continue
         if (!byReply.has(reply.uuid)) byReply.set(reply.uuid, new Map())
-        byReply.get(reply.uuid)!.set(text, state)
+        byReply.get(reply.uuid)!.set(text, { kind, state })
       }
     }
     for (const m of messages)
       if (m.tool_id) continue
       else if (m.role === 'assistant') replies.push(m)
-      else if (m.role === 'user') assign(parseReactions(m.text).agreed, 'sent')
+      else if (m.role === 'user') assign(parseReactions(m.text).reactions, 'sent')
     assign(pendingOf(draft), 'pending')
     return byReply
   }, [messages, draft])
   return useMemo(
     () => ({
-      liked,
-      toggle: (text: string) =>
+      reacted,
+      toggle: (text: string, kind: Kind) =>
         setDraft(key, current => {
-          const agreed = pendingOf(current)
-          const next = agreed.includes(text) ? agreed.filter(t => t !== text) : [...agreed, text]
+          const pending = pendingOf(current)
+          const next = pending.some(r => r.text === text && r.kind === kind)
+            ? pending.filter(r => r.text !== text)
+            : merge(pending, [{ text, kind }])
           return next.length ? JSON.stringify(next) : ''
         }),
     }),
-    [liked, key],
+    [reacted, key],
   )
 }
 
-const MARK: Record<State, string> = {
-  pending: `<button type="button" class="liked-mark block-mark" title="Agreed: click to take back" aria-label="Take back agreement">${iconHtml('thumbsup-fill')}</button>`,
-  sent: `<span class="liked-mark block-mark" title="Agreed">${iconHtml('thumbsup-fill')}</span>`,
+const markOf = (kind: Kind, state: State) => {
+  const { filled, done } = REACTIONS[kind]
+  return state === 'pending'
+    ? `<button type="button" class="reaction-mark block-mark" title="${done}: click to take back" aria-label="${done}: take back">${iconHtml(filled)}</button>`
+    : `<span class="reaction-mark block-mark" title="${done}">${iconHtml(filled)}</span>`
 }
 /** Whether the source lines `lines` (`3-5`) are inside `range`. */
 const within = (lines: string, range: string) => {
@@ -115,17 +144,17 @@ const within = (lines: string, range: string) => {
 }
 const OPENING = /(<\w+[^>]*? data-block="(\d+-\d+)"[^>]*)>(<t[hd][^>]*>)?/g
 
-/** `html` rendered from `source` with its agreed blocks and those inside them tinted, and a thumb on each agreed one. */
-export function markLiked(html: string, source: string, liked?: Liked) {
-  if (!liked?.size) return html
+/** `html` rendered from `source` with its blocks reacted to and those inside them tinted, and a thumb on each. */
+export function markReactions(html: string, source: string, reacted?: Reacted) {
+  if (!reacted?.size) return html
   const ranges = [...html.matchAll(OPENING)].flatMap(([, , lines]) => {
-    const state = liked.get(normalize(sourceLines(source, lines)))
-    return state ? [{ lines, state }] : []
+    const reaction = reacted.get(normalize(sourceLines(source, lines)))
+    return reaction ? [{ lines, ...reaction }] : []
   })
   if (!ranges.length) return html
   return html.replace(OPENING, (all, open: string, lines: string, cell = '') => {
-    const range = ranges.find(r => r.lines === lines) ?? ranges.find(r => within(lines, r.lines))
+    const range = ranges.find(r => r.lines === lines) ?? ranges.findLast(r => within(lines, r.lines))
     if (!range) return all
-    return `${open} data-liked="${range.state}">${cell}${range.lines === lines ? MARK[range.state] : ''}`
+    return `${open} data-reaction data-tone="${REACTIONS[range.kind].tone}">${cell}${range.lines === lines ? markOf(range.kind, range.state) : ''}`
   })
 }

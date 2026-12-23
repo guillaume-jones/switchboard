@@ -28,10 +28,12 @@ import {
 } from 'base/lib/markdown'
 import { useBlockActions, type BlockAction } from 'base/lib/blocks'
 import {
-  markLiked,
   normalize,
+  KINDS,
+  markReactions,
   parseReactions,
   pendingOf,
+  REACTIONS,
   Reactions,
   reactionsKey,
   takeReactions,
@@ -88,8 +90,8 @@ const escapeHtml = (value: string) => value.replace(/[&<>"]/g, c => `&#${c.charC
 /**
  * A transcript message: your messages with an accent bar, Claude's with a Claude-orange bar. `faded` for ones not yet in
  * the transcript. Attachments in your messages show as chips where they appear in the text; saved ones open the file on
- * desktop, and images show on hover (see `ImagePeek`). Your agreements (`<reactions>`) show on the reply blocks they
- * agree with, not in your message. Blocks of other messages can be quoted, and those of the reply `uuid` agreed with
+ * desktop, and images show on hover (see `ImagePeek`). Your reactions (`<reactions>`) show on the reply blocks they
+ * are about, not in your message. Blocks of other messages can be quoted, and those of the reply `uuid` reacted to
  * (`Reactions`), see `useBlockActions`.
  */
 export function Bubble({
@@ -115,10 +117,10 @@ export function Bubble({
   const mobile = useMobile()
   const reactions = useContext(Reactions)
   const reactable = role === 'assistant' && !author && uuid && reactions
-  const liked = reactable ? reactions.liked.get(uuid) : undefined
-  const { body, html, agreed } = useMemo(() => {
+  const reacted = reactable ? reactions.reacted.get(uuid) : undefined
+  const { body, html, reactionCount } = useMemo(() => {
     const chips: string[] = []
-    const { text: said, agreed } = role === 'user' ? parseReactions(text) : { text, agreed: [] }
+    const { text: said, reactions } = role === 'user' ? parseReactions(text) : { text, reactions: [] }
     const body =
       role === 'user'
         ? said
@@ -135,28 +137,31 @@ export function Bubble({
         : text
     return {
       body,
-      agreed: agreed.length,
+      reactionCount: reactions.length,
       html: renderMarkdown(body).replace(/ATTACHMENTCHIP(\d+)END/g, (_, i) => chips[Number(i)]),
     }
   }, [role, text, mobile])
-  const shown = useMemo(() => markLiked(html, body, liked), [html, body, liked])
+  const shown = useMemo(() => markReactions(html, body, reacted), [html, body, reacted])
   const textOf = (lines: string) => normalize(sourceLines(body, lines))
-  const agree = (lines: string) => {
-    if (reactable && liked?.get(textOf(lines)) !== 'sent') reactions.toggle(textOf(lines))
+  const react = (lines: string, kind = reacted?.get(textOf(lines))?.kind ?? 'agree') => {
+    if (reactable && reacted?.get(textOf(lines))?.state !== 'sent') reactions.toggle(textOf(lines), kind)
   }
   const box = useRef<HTMLDivElement>(null)
   const blocks = useBlockActions((lines): BlockAction[] => {
-    const state = liked?.get(textOf(lines))
+    const reaction = reacted?.get(textOf(lines))
     return [
-      ...(reactable && state !== 'sent'
-        ? [
-            {
-              icon: state ? ('thumbsup-fill' as const) : ('thumbsup' as const),
-              label: state ? 'Take back' : 'Agree',
-              active: !!state,
-              run: () => agree(lines),
-            },
-          ]
+      ...(reactable && reaction?.state !== 'sent'
+        ? KINDS.map(kind => {
+            const { icon, filled, label, tone } = REACTIONS[kind]
+            const active = reaction?.kind === kind
+            return {
+              icon: active ? filled : icon,
+              label: active ? 'Take back' : label,
+              active,
+              tone,
+              run: () => react(lines, kind),
+            }
+          })
         : []),
       {
         icon: 'reply',
@@ -165,7 +170,7 @@ export function Bubble({
       },
       { icon: 'copy', label: 'Copy', menu: true, run: () => navigator.clipboard.writeText(sourceLines(body, lines)) },
     ]
-  }, agree)
+  }, react)
   return (
     <div ref={box} style={{ ...BUBBLE, ...(role === 'user' && !author ? USER : ASSISTANT) }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -187,8 +192,8 @@ export function Bubble({
           </span>
         )}
       </div>
-      {agreed > 0 && !body.trim() ? (
-        <div className="message agreed-note" style={{ opacity }}>
+      {reactionCount > 0 && !body.trim() ? (
+        <div className="message reactions-note" style={{ opacity }}>
           Reacted to messages.
         </div>
       ) : (
@@ -201,9 +206,9 @@ export function Bubble({
             copyCode(e, body)
             const code = clickedCode(e.target, '.run-code')
             if (code !== undefined) onRunCode?.(code)
-            const lines = (e.target as Element).closest('button.liked-mark')?.closest<HTMLElement>('[data-block]')
+            const lines = (e.target as Element).closest('button.reaction-mark')?.closest<HTMLElement>('[data-block]')
               ?.dataset.block
-            if (lines) agree(lines)
+            if (lines) react(lines)
           }}
           dangerouslySetInnerHTML={{ __html: shown }}
         />
@@ -841,6 +846,8 @@ export function QueuedMessage({ session, onError }: { session: Session; onError:
   )
 }
 
+type Command = { cwd: string; name: string; skill: number }
+
 /**
  * A rounded message box over drafts kept under `draft` and `files` (see `useDraft`). Files are attached by pasting,
  * dropping or picking them, and are placeholders in the text where they were added, drawn as chips by a layer over the
@@ -878,13 +885,14 @@ export function MessageBox({
   sendEmpty?: boolean
 }) {
   const [text, setText] = useDraft(draft)
-  const commandRows = useQuery<{ cwd: string; name: string; skill: number }>('sessions_commands')
-  const { scopedRows, commands } = useMemo(() => {
-    const rows = commandRows ?? []
-    const ownRows = rows.filter(c => c.cwd === cwd)
-    const scopedRows = ownRows.length ? ownRows : rows
-    return { scopedRows, commands: [...new Set(scopedRows.map(c => c.name))].filter(name => !name.startsWith('_')) }
-  }, [commandRows, cwd])
+  const ownCommands = useQuery<Command>('sessions_commands', { cwd: cwd ?? '' })
+  // Every folder's commands are thousands of rows, so they load only for a folder without its own.
+  const allCommands = useQuery<Command>('sessions_commands', ownCommands?.length === 0 ? {} : { cwd: '' })
+  const scopedRows = ownCommands?.length ? ownCommands : allCommands
+  const commands = useMemo(
+    () => [...new Set(scopedRows?.map(c => c.name))].filter(name => !name.startsWith('_')),
+    [scopedRows],
+  )
   const [caret, setCaret] = useState(text.length)
   const token = /(?:^|\s)\/(\S*)$/.exec(text.slice(0, caret))
   const typed = token?.[1].toLowerCase()
@@ -962,7 +970,7 @@ export function MessageBox({
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
     const message = text.trim()
     const leading = /^\/(\S+)/.exec(message)?.[1]
-    const isSkill = scopedRows.some(c => c.skill && c.name === leading)
+    const isSkill = scopedRows?.some(c => c.skill && c.name === leading)
     onSend(isSkill ? ` ${message}` : message, parseFiles(filesDraft), mode)
     if (mobile) box.current?.blur()
   }
@@ -1224,8 +1232,8 @@ export function Composer({
   const editing = !!useQuery('sessions_rewinds', { session: session.id })?.length
   const fail = (e: Error) => onError(e.message)
   const [fork, setFork] = useState<{ run: string; prompt: string; files: Attachment[] }>()
-  const [reacted, setReacted] = useDraft(reactionsKey(session.id))
-  const agreed = pendingOf(reacted)
+  const [reactionsDraft, setReactions] = useDraft(reactionsKey(session.id))
+  const reactions = pendingOf(reactionsDraft)
   const forking = useQuery<{ state: string; summary: string | null }>('core_runs', { id: fork?.run ?? '' })?.[0]
   useEffect(() => {
     if (!fork || !forking || ['queued', 'running'].includes(forking.state)) return
@@ -1238,7 +1246,7 @@ export function Composer({
   const cancelEdit = () =>
     mutate('sessions.rewind_cancel', { session: session.id }).then(() => setDraft(draftKey(session.id), ''), fail)
   const send = (typed: string, files: Attachment[], mode: SendMode) => {
-    const prompt = withReactions(agreed, typed)
+    const prompt = withReactions(reactions, typed)
     if (!prompt) {
       if (queued) mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
       else if (entries.some(e => interruptible(session, e)))
@@ -1252,7 +1260,7 @@ export function Composer({
       if (fork) return
       setDraft(draftKey(session.id), '')
       setDraft(filesKey(session.id), '')
-      setReacted('')
+      setReactions('')
       run('sessions.start', {
         ...withAttachments('prompt', prompt, files),
         cwd: session.cwd ?? '',
@@ -1266,7 +1274,7 @@ export function Composer({
         run => setFork({ run, prompt, files }),
         (e: Error) => {
           setDraft(draftKey(session.id), typed)
-          setReacted(JSON.stringify(agreed))
+          setReactions(JSON.stringify(reactions))
           fail(e)
         },
       )
@@ -1276,7 +1284,7 @@ export function Composer({
     const ids = attachments.split(',')
     setDraft(draftKey(session.id), '')
     setDraft(filesKey(session.id), '')
-    setReacted('')
+    setReactions('')
     const message = { text: prompt, at: Date.now() }
     if (mode !== 'queue') setPending(session.id, sends => [...sends, message])
     mutate('sessions.queue_add', {
@@ -1298,7 +1306,7 @@ export function Composer({
       onSend={send}
       onError={onError}
       modes={replies ? ['queue', 'fork'] : ['queue']}
-      sendEmpty={agreed.length > 0}
+      sendEmpty={reactions.length > 0}
       onKeyDown={e => {
         if (e.key !== 'Escape' || !(queued || editing)) return
         e.preventDefault()
@@ -1307,14 +1315,22 @@ export function Composer({
       }}
       actions={
         <>
-          {agreed.length > 0 && (
-            <span
-              className="agreed-count"
-              title={`Agreeing with ${agreed.length} ${agreed.length === 1 ? 'block' : 'blocks'} in this message`}
-            >
-              <Icon name="thumbsup-fill" /> {agreed.length}
-            </span>
-          )}
+          {KINDS.map(kind => {
+            const count = reactions.filter(r => r.kind === kind).length
+            const { filled, label, tone } = REACTIONS[kind]
+            return (
+              count > 0 && (
+                <span
+                  key={kind}
+                  className="reaction-count"
+                  data-tone={tone}
+                  title={`${label} with ${count} ${count === 1 ? 'block' : 'blocks'} in this message`}
+                >
+                  <Icon name={filled} /> {count}
+                </span>
+              )
+            )
+          })}
           {editing && (
             <button
               type="button"

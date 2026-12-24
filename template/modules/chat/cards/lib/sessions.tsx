@@ -681,6 +681,7 @@ export function useQuotes(root: RefObject<HTMLElement | null>, id: string, box: 
 }
 
 const CLOCK_SKEW = 5000
+export const isCompact = ({ text }: Pending) => /^\/compact\b/.test(text.trim())
 
 /**
  * Messages sent to `session` from this device (`usePending`) or still being sent from another (`useOutbox`), until they
@@ -727,31 +728,33 @@ export function Sending({
   sends: ReturnType<typeof useSending>
   onError: (message: string) => void
 }) {
-  return sends.map(p => (
-    <Bubble
-      key={`${p.at}:${p.text}`}
-      role="user"
-      label="Sending"
-      text={p.text}
-      faded
-      action={
-        p.entry &&
-        interruptible(session, p.entry) && (
-          <button
-            type="button"
-            className="ghost"
-            style={QUEUE_BUTTON}
-            title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
-            onClick={() =>
-              run('sessions.stop', { session: session.id, deliver: '1' }).catch((e: Error) => onError(e.message))
-            }
-          >
-            Interrupt
-          </button>
-        )
-      }
-    />
-  ))
+  return sends
+    .filter(p => !isCompact(p))
+    .map(p => (
+      <Bubble
+        key={`${p.at}:${p.text}`}
+        role="user"
+        label="Sending"
+        text={p.text}
+        faded
+        action={
+          p.entry &&
+          interruptible(session, p.entry) && (
+            <button
+              type="button"
+              className="ghost"
+              style={QUEUE_BUTTON}
+              title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
+              onClick={() =>
+                run('sessions.stop', { session: session.id, deliver: '1' }).catch((e: Error) => onError(e.message))
+              }
+            >
+              Interrupt
+            </button>
+          )
+        }
+      />
+    ))
 }
 
 export const busy = (session: Session) => ['working', 'waiting'].includes(session.status)

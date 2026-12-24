@@ -24,6 +24,7 @@ import {
   useDraft,
   useQuotes,
   useSending,
+  isCompact,
   Sending,
   setDraft,
   withAttachments,
@@ -209,7 +210,7 @@ function Thread({
         : undefined,
   })
   const { lastVisible, spent } = turnProgress(messages)
-  const compacting = sending.find(p => /^\/compact\b/.test(p.text.trim()))
+  const compacting = sending.find(isCompact)
   const last = messages.at(-1)
   const typing = working && !compacting && !(last?.role === 'assistant' && !isTool(last))
   const stop = () => session && canStop(session) && run('sessions.stop', { session: id }).catch(fail)
@@ -259,7 +260,7 @@ function Thread({
               )}
               {compacting && (
                 <div style={{ ...BUBBLE, borderBottom: 'none' }}>
-                  <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
+                  <Working since={new Date(compacting.at).toISOString()} icon="fold" label="Compacting" />
                 </div>
               )}
               {running}
@@ -1501,7 +1502,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     return () => draw.disconnect()
   }, [])
   const sending = useSending(id, messages)
-  const compacting = sending.find(p => /^\/compact\b/.test(p.text.trim()))
+  const compacting = sending.find(isCompact)
 
   useEffect(() => {
     if (!loading) mutate('sessions.seen', { session: id }).catch(console.error)
@@ -1854,7 +1855,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 {running}
                 {compacting && (
                   <div style={BUBBLE}>
-                    <Working since={new Date(compacting.at).toISOString()} label="Compacting" />
+                    <Working since={new Date(compacting.at).toISOString()} icon="fold" label="Compacting" />
                   </div>
                 )}
                 <QueuedMessage session={session} onError={setError} />

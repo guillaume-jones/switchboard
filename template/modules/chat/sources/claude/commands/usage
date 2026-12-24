@@ -1,6 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""claude.usage: prints the all-models weekly usage that /usage reports, as {percent, resets, resets_at} (resets_at in epoch ms)."""
-import json, re, subprocess
+"""claude.usage: saves the all-models weekly usage that /usage reports, as {percent, resets, resets_at} (resets_at in epoch ms)."""
+import json, os, re, subprocess
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -15,4 +15,5 @@ moment = match[3].replace(" at ", f" {now.year} ")
 resets_at = datetime.strptime(moment, "%b %d %Y %I:%M%p" if ":" in moment else "%b %d %Y %I%p").replace(tzinfo=zone)
 if (now - resets_at).days > 7:
     resets_at = resets_at.replace(year=now.year + 1)
-print(json.dumps({"percent": float(match[1]), "resets": match[2].strip(), "resets_at": int(resets_at.timestamp() * 1000)}))
+payload = json.dumps({"percent": float(match[1]), "resets": match[2].strip(), "resets_at": int(resets_at.timestamp() * 1000)})
+subprocess.run([os.environ["SWB"], "write", "claude.usage_upsert"], input=payload, text=True, check=True)

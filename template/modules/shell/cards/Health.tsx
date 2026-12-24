@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { CardSlot, mutate, Ref, useConnection, useQuery } from 'switchboard'
+import { CardSlot, mutate, Ref, run, useConnection, useQuery } from 'switchboard'
 import { Icon } from 'base/lib/icons'
 
 type AttentionItem = { id: number; ref: string; reason: string | null; level: number }
@@ -144,6 +144,7 @@ export default function Health() {
           tabIndex={0}
           data-open={usageTipOpen || undefined}
           onClick={() => setUsageTipOpen(isOpen => !isOpen)}
+          onDoubleClick={() => run('claude.usage').catch(console.error)}
           onBlur={() => setUsageTipOpen(false)}
         >
           <span className="usage-tip">

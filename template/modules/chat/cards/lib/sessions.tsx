@@ -694,7 +694,11 @@ export function useSending(
   const pending = usePending(session)
   const echoed = ({ text, at }: Pending) =>
     messages.some(
-      m => m.role === 'user' && !m.tool_id && Date.parse(m.at) >= at - CLOCK_SKEW && containsMessage(m.text, text),
+      m =>
+        (m.role === 'user' || m.role === 'command') &&
+        !m.tool_id &&
+        Date.parse(m.at) >= at - CLOCK_SKEW &&
+        containsMessage(m.text, text),
     )
   const outboxed = (state: (s: Outbox['state']) => boolean, { text, at }: Pending) =>
     entries.find(e => state(e.state) && e.queued_at >= at - CLOCK_SKEW && containsMessage(outboxText(e), text))

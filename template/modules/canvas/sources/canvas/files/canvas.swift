@@ -14,6 +14,10 @@ import AppKit
   private var retitled: Date?
   private var pending: [Mark] = []
   private var drawing: Mark? { didSet { hold() } }
+  /// Where the last click or straight line ended, for a ⇧ click to draw a straight line from.
+  private var corner: (mark: Mark, point: CGPoint)?
+  /// Where ⇧ was clicked after that, until it turns out to be a box or a straight line.
+  private var shifted: CGPoint?
   /// Whether to draw without holding ⌃, until a message is sent.
   private var drawsFreely = false {
     didSet {
@@ -172,6 +176,7 @@ import AppKit
     } else if !modifiers.isEmpty {
       tapped = nil
     }
+    if !drawsFreely && !modifiers.contains(.control) { (corner, shifted) = (nil, nil) }
     arm()
   }
 
@@ -246,23 +251,17 @@ import AppKit
     switch event.type {
     case .leftMouseDown:
       tapped = nil
-      if let mark = pending.last, mark.page === page, Date().timeIntervalSince(mark.ended) < 1,
-        mark.box.insetBy(dx: -40, dy: -40).contains(point)
-      {
-        drawing = mark
-      } else {
-        // Drawing freely, it can be long since the screenshot was taken.
-        if Date().timeIntervalSince(page.taken) > 5, !pending.contains(where: { $0.page === page }) { capture(page) }
-        drawing = Mark(number: next, page: page)
-        pending.append(drawing!)
-        speech.mark(drawing!.number)
-        elements.startMark()
+      if event.modifierFlags.contains(.shift), let mark = corner?.mark, mark.page === page, pending.contains(where: { $0 === mark }) {
+        shifted = point
+        return true
       }
-      if event.modifierFlags.contains(.shift) { drawing!.boxes.insert(drawing!.strokes.count) }
-      drawing!.strokes.append([point])
-      redraw(drawing!)
-      update()
+      begin(at: point, isBox: event.modifierFlags.contains(.shift))
     case .leftMouseDragged:
+      if let start = shifted, Mark.isDot([start, point]) { return true }
+      if let start = shifted {
+        shifted = nil
+        begin(at: start, isBox: true)
+      }
       guard let mark = drawing else { return true }
       let last = mark.strokes.count - 1
       if mark.boxes.contains(last) {
@@ -274,16 +273,63 @@ import AppKit
       redraw(mark)
       elements.look(under: strokes(of: mark), in: target.frame)
     case .leftMouseUp:
+      if let end = shifted { return connect(to: end) }
       guard let mark = drawing else { return true }
       drawing = nil
-      mark.ended = Date()
-      if mark.page.image == nil { capture(mark.page) }
-      identify(mark)
-      write(words)
+      corner = Mark.isDot(mark.strokes.last!) ? (mark, mark.strokes.last![0]) : nil
+      complete(mark)
     case .rightMouseDown, .rightMouseUp, .rightMouseDragged: break
     default: return false
     }
     return true
+  }
+
+  private func begin(at point: CGPoint, isBox: Bool) {
+    if let mark = pending.last, mark.page === page, continues(mark, at: point) {
+      drawing = mark
+    } else {
+      // Drawing freely, it can be long since the screenshot was taken.
+      if Date().timeIntervalSince(page.taken) > 5, !pending.contains(where: { $0.page === page }) { capture(page) }
+      drawing = Mark(number: next, page: page)
+      pending.append(drawing!)
+      speech.mark(drawing!.number)
+      elements.startMark()
+    }
+    if isBox { drawing!.boxes.insert(drawing!.strokes.count) }
+    drawing!.strokes.append([point])
+    redraw(drawing!)
+    update()
+  }
+
+  /// Whether what is drawn from a point is still part of a mark.
+  private func continues(_ mark: Mark, at point: CGPoint) -> Bool {
+    let elapsed = Date().timeIntervalSince(mark.ended)
+    if elapsed < 1 && mark.box.insetBy(dx: -40, dy: -40).contains(point) { return true }
+    // Letting go of ⇧ takes longer.
+    return elapsed < 4 && mark.ends.contains { hypot($0.x - point.x, $0.y - point.y) < 60 }
+  }
+
+  /// Draws a straight line from the last click to this one.
+  private func connect(to end: CGPoint) -> Bool {
+    shifted = nil
+    guard let (mark, start) = corner, mark.page === page, pending.contains(where: { $0 === mark }) else { return true }
+    if Mark.isDot(mark.strokes.last!) {
+      mark.strokes.removeLast()
+      mark.boxes.remove(mark.strokes.count)
+    }
+    mark.strokes.append([start, end])
+    mark.ends += [start, end]
+    corner = (mark, end)
+    redraw(mark)
+    complete(mark)
+    return true
+  }
+
+  private func complete(_ mark: Mark) {
+    mark.ended = Date()
+    if mark.page.image == nil { capture(mark.page) }
+    identify(mark)
+    write(words)
   }
 
   private func redraw(_ mark: Mark) {

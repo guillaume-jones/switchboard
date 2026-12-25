@@ -53,6 +53,8 @@ final class Mark: @unchecked Sendable {
   var strokes: [[CGPoint]] = []
   /// Which strokes are boxes, drawn with ⇧ from one corner to the opposite one.
   var boxes: Set<Int> = []
+  /// Where straight lines end, for others to be added there, like the head of an arrow.
+  var ends: [CGPoint] = []
   var under = ""
   /// Its lines, then its number.
   var layers: [CALayer] = []
@@ -65,11 +67,16 @@ final class Mark: @unchecked Sendable {
     return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
   }
 
+  /// Whether it is a click rather than a line.
+  static func isDot(_ stroke: [CGPoint]) -> Bool {
+    let xs = stroke.map(\.x), ys = stroke.map(\.y)
+    return xs.max()! - xs.min()! < 6 && ys.max()! - ys.min()! < 6
+  }
+
   var path: CGPath {
     let path = CGMutablePath()
     for (index, stroke) in strokes.enumerated() {
-      let xs = stroke.map(\.x), ys = stroke.map(\.y)
-      if xs.max()! - xs.min()! < 6 && ys.max()! - ys.min()! < 6 {
+      if Self.isDot(stroke) {
         path.addEllipse(in: CGRect(x: stroke[0].x - 14, y: stroke[0].y - 14, width: 28, height: 28))
         continue
       }

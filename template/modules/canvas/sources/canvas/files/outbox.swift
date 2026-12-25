@@ -17,10 +17,7 @@ import AppKit
   func deliver(_ text: String, _ marks: [Mark], _ current: Page, done: @escaping @MainActor (_ error: String?) -> Void) {
     let (message, screenshots) = compose(text, marks, current)
     queue.async { [self, command] in
-      for (url, image) in screenshots {
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
-      }
-      let error = Self.run(command, message)
+      let error = Self.save(screenshots) ?? Self.run(command, message)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           if error != nil { self.shown = nil }
@@ -56,6 +53,7 @@ import AppKit
       lines.append("Screenshot\(which) of \(page.url ?? page.title): \(url.path)")
       screenshots.append((url, crop(drawn.isEmpty ? image : annotate(image, drawn), of: page, with: drawn)))
     }
+    if isShown { lines.append("Screenshot: same as previous.") }
     return (lines.joined(separator: "\n"), screenshots)
   }
 
@@ -83,6 +81,15 @@ import AppKit
     let layers = marks.map { $0.draw(scale: scale, below: marks.contains(where: \.isOnHeader) ? 0 : $0.page.header) }
     for layer in layers.map({ $0[0] }) + layers.map({ $0[1] }) { layer.render(in: context) }
     return context.makeImage()!
+  }
+
+  /// Returns what went wrong, if anything.
+  nonisolated private static func save(_ screenshots: [(URL, CGImage)]) -> String? {
+    for (url, image) in screenshots {
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return "could not make a screenshot" }
+      do { try data.write(to: url) } catch { return "could not save a screenshot: \(error.localizedDescription)" }
+    }
+    return nil
   }
 
   /// Runs the delivery command with the message on its input. Returns what went wrong, if anything.

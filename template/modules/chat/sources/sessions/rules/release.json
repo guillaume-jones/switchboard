@@ -1,0 +1,7 @@
+{
+  "id": "sessions-release",
+  "when": { "view": "sessions_archived_served" },
+  "key": "{run_id}@{hidden_at}",
+  "run": "sessions.release",
+  "args": { "run": "{run_id}" }
+}

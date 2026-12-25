@@ -1,0 +1,3 @@
+#!/bin/zsh
+# sessions.release {run}: tells an archived session's sessions.serve to exit soon after its turn and background tasks end.
+exec "$SWB" run input $SWB_ARG_RUN '{"archived": true}'

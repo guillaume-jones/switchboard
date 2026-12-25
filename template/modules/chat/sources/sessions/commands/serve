@@ -3,15 +3,16 @@
 `claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
 the turn, its background tasks and every turn starting before the next message; with "deliver" it only ends the turn, so
-Claude takes the message it was sent; {"permission_mode": "auto"} changes the permission mode. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
-Exits once Claude has been idle for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
+Claude takes the message it was sent; {"permission_mode": "auto"} changes the permission mode; {"archived": true} shortens the idle wait to ARCHIVED_IDLE seconds until the next message. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
+Exits once Claude has been idle, with no background task running, for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
 Reports the session to sessions.claude_hook as its hooks would, which stop for held sessions (files/hook): only the
 events that change its status, in order, from Claude's output, where a message shows up once Claude takes it.
 Claude asks it for permissions (--permission-prompt-tool stdio), which it records as a pending decision and answers
 once sessions.answer writes the answer given with sessions.decide into the FIFO data/decisions/<session>."""
 import atexit, glob, json, os, queue, re, select, signal, subprocess, sys, threading, time, uuid
 
-IDLE = 900
+IDLE = 3600
+ARCHIVED_IDLE = 60
 ASKS = ("AskUserQuestion", "ExitPlanMode")
 SLOW_TOOL = 2.0
 TITLE_FORMAT = " Reply with only <title>...</title>, e.g. <title>ABC-123 checkout deploy failure</title>."
@@ -195,7 +196,7 @@ while True:
         finish("failure", f"cannot start claude in {cwd}: {e}")
     out = Lines(claude.stdout.fileno())
     send = lambda message: (claude.stdin.write((json.dumps(message) + "\n").encode()), claude.stdin.flush())
-    busy, idle_since, closing, pending, interrupted, halting = False, time.monotonic(), False, [], False, False
+    busy, idle_since, idle_limit, closing, pending, interrupted, halting = False, time.monotonic(), IDLE, False, [], False, False
     asks.clear()
     tasks = set()  # background tasks still running, whose notifications would start a turn after an interrupt
 
@@ -241,8 +242,10 @@ while True:
         send({"type": "control_request", "request_id": f"interrupt-{uuid.uuid4()}", "request": {"subtype": "interrupt"}})
 
     def handle(message):
-        global busy, interrupted
-        if closing:
+        global busy, idle_limit, interrupted
+        if message.get("archived"):
+            idle_limit = ARCHIVED_IDLE
+        elif closing:
             pending.append(message)
             claude.terminate()
         elif message.get("interrupt"):
@@ -255,7 +258,7 @@ while True:
         elif message.get("permission_mode"):
             send({"type": "control_request", "request_id": f"mode-{uuid.uuid4()}", "request": {"subtype": "set_permission_mode", "mode": message["permission_mode"]}})
         elif message.get("text"):
-            interrupted = False
+            interrupted, idle_limit = False, IDLE
             send({"type": "user", "message": {"role": "user", "content": message["text"]}})
             if session and not busy:
                 report("UserPromptSubmit", prompt=message["text"])
@@ -264,7 +267,7 @@ while True:
     for message in queued:
         handle(message)
     while not out.eof:
-        wait = None if busy or tasks or closing else max(0.0, idle_since + IDLE - time.monotonic())
+        wait = None if busy or tasks or closing else max(0.0, idle_since + idle_limit - time.monotonic())
         readable, _, _ = select.select([0, out.fd] + ([decisions.fd] if decisions else []), [], [], wait)
         if not readable:
             claude.stdin.close()
@@ -332,4 +335,4 @@ while True:
         continue
     if code:
         finish("failure", f"claude exited with {code}")
-    finish("success", f"idle for {IDLE // 60} min" if closing else "claude exited")
+    finish("success", f"idle for {idle_limit // 60} min" if closing else "claude exited")

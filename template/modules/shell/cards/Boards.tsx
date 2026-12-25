@@ -682,7 +682,7 @@ function Sidebar({
         </div>
         <div className="sidebar-section">
           <div className="heading">
-            Chats
+            Projects
             <button
               title="New project"
               aria-label="New project"
@@ -692,7 +692,7 @@ function Sidebar({
                 setNaming(true)
               }}
             >
-              <Icon name="briefcase" size={12} />
+              <Icon name="briefcase-plus" size={14} />
             </button>
           </div>
           {naming && (
@@ -755,7 +755,7 @@ function Sidebar({
           </Fold>
           <Fold
             label="Automations"
-            icon={<Icon name="hubot" />}
+            icon={<Icon name="dependabot" />}
             title="Archived chats started by agents and automations"
             open={agentsShown}
             onToggle={() => setShowAgents(!showAgents)}

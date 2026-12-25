@@ -1,0 +1,13 @@
+#!/bin/zsh
+# deliver <session>: sends the message on stdin to the session, and prints what went wrong if it could not.
+run=$("$SWB" run start sessions.send session=$1 text="$(jq -Rs .)" 2>&1) || { print -r -- $run; exit 1 }
+for i in {1..600}; do
+  IFS=$'\t' read -r state summary <<<"$("$SWB" query core_runs id=$run | jq -r '.[0] | [.state, .summary // ""] | @tsv')"
+  case $state in
+    success) exit 0 ;;
+    queued|running|open) sleep 0.2 ;;
+    *) print -r -- ${summary:-$state}; exit 1 ;;
+  esac
+done
+print "no answer from the chat"
+exit 1

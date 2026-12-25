@@ -1,0 +1,17 @@
+#!/bin/zsh
+# Compiles the helper into data/canvas if its source or dictation's speech library changed, and prints the arguments to
+# run it with: the program, then its Whisper and voice detection models. Prints what is wrong if it fails. A new helper is
+# run once without arguments, as macOS holds up a program's first launch for seconds to scan it.
+files=${0:A:h}
+source $SWITCHBOARD_HOME/modules/chat/sources/voice/files/release.sh
+voice=$SWITCHBOARD_HOME/data/voice
+native=$voice/$lib/transcribe_cpp_native/_native
+[[ -d $native && -f $voice/$model && -f $voice/$vad ]] || { print -r -- "Start dictation once in a chat to install it, then try again"; exit 1 }
+binary=$SWITCHBOARD_HOME/data/canvas/canvas-$lib
+if [[ ! -x $binary || -n $(find $files -type f -newer $binary) ]]; then
+  mkdir -p ${binary:h}
+  /usr/bin/xcrun swiftc -O -swift-version 5 -import-objc-header $files/whisper.h $files/*.swift \
+    -L $native -ltranscribe -Xlinker -rpath -Xlinker $native -o $binary.$$ >&2 && mv $binary.$$ $binary && { $binary >/dev/null; true } ||
+    { print -r -- "Could not compile the drawing helper"; exit 1 }
+fi
+print -rl -- $binary $voice/$model $voice/$vad

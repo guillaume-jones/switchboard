@@ -1,0 +1,7 @@
+{
+  "id": "canvas-tiles",
+  "when": { "view": "canvas_default_tiles" },
+  "key": "{grid}",
+  "into": "ui.tiles_place",
+  "args": { "grid": "{grid}", "tiles": "{tiles}" }
+}

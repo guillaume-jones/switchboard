@@ -1,7 +1,0 @@
-{
-  "id": "canvas-stop-archived",
-  "when": { "view": "canvas_archived" },
-  "key": "{run_id}",
-  "run": "canvas.stop",
-  "args": { "run": "{run_id}" }
-}

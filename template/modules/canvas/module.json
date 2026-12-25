@@ -1,4 +1,0 @@
-{
-  "description": "Draw and talk over a window to tell a chat what to change",
-  "requires": { "base": "", "chat": "" }
-}

@@ -1,7 +1,0 @@
-#!/bin/zsh
-# canvas.toggle {session} [send=manual|auto]: ends drawing for the session if it is under way, else starts it.
-active=$("$SWB" query canvas_active session=$SWB_ARG_SESSION | jq -r '.[0].run_id // empty') || exit 1
-if [[ -n $active ]]; then
-  exec "$SWB" run stop $active
-fi
-exec "$SWB" run start canvas.start session=$SWB_ARG_SESSION send=${SWB_ARG_SEND:-manual}

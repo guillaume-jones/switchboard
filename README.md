@@ -53,7 +53,7 @@ The default template has:
 - `term`: terminals
 - `docs`: file previews
 - `chat`: full chat interface (w/ dictation on Mac)
-- `canvas`: draw and talk over a window to tell a chat what to change (Mac only)
+- `whiteboard`: draw and talk over a window to tell a chat what to change (Mac only)
 - `projects`: projects & todos
 - `github`: GitHub PRs
 - `shell`: the sidebar and root card, built on `base`, `chat`, `projects` and `term`

@@ -1,3 +1,0 @@
-#!/bin/zsh
-# canvas.stop {run}: ends drawing (a run of canvas.start).
-exec "$SWB" run stop $SWB_ARG_RUN

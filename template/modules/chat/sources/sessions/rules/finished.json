@@ -3,6 +3,6 @@
   "when": { "view": "sessions_finished" },
   "key": "{session}@{armed_at}",
   "run": "core.notify",
-  "args": { "title": "{title}", "body": "{outcome}" },
+  "args": { "title": "{title}", "body": "{outcome}", "click": "ui.ref_click", "ref": "session:{session}" },
   "max_per_hour": 60
 }

@@ -1,0 +1,14 @@
+{
+  "id": "sessions-clicked",
+  "when": { "view": "sessions_clicked" },
+  "key": "{session}@{clicked_at}",
+  "into": "ui.show",
+  "args": {
+    "client": "desktop",
+    "id": "chat-desktop",
+    "title": "Chat",
+    "component": "chat/Transcript",
+    "props": "{props}"
+  },
+  "max_per_hour": 600
+}

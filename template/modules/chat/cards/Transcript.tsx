@@ -1327,7 +1327,7 @@ function useTranscriptItems({
             <Bubble
               role={group.role}
               author={subagent ? (group.role === 'user' ? 'Agent' : 'Subagent') : undefined}
-              label={`${new Date(group.at).toLocaleTimeString()}${group.tokens ? ` · ${Math.round(group.tokens / 1000)}k` : ''}`}
+              label={group.tokens ? `${Math.round(group.tokens / 1000)}k` : ''}
               text={group.text}
               uuid={group.uuid}
               onRunCode={mobile ? undefined : runCode}

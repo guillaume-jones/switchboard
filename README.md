@@ -37,6 +37,8 @@ open /Applications/Switchboard.app # MacOS
 switchboard & # Linux
 ```
 
+**Agents:** reinstalling, quitting or restarting Switchboard never kills chats, including the one you are running in. Each is held by its own `swb-hold` process, separate from the app, which picks them up again when it reopens.
+
 ## Template
 
 On first start the app creates `~/.switchboard` as a git repo from the default [`template/`](template). Your agents can freely edit it to add data or UI.

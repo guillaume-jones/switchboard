@@ -29,10 +29,3 @@ final class Panel: NSPanel {
     contentView!.wantsLayer = true
   }
 }
-
-@MainActor func withoutAnimation(_ change: () -> Void) {
-  CATransaction.begin()
-  CATransaction.setDisableActions(true)
-  change()
-  CATransaction.commit()
-}

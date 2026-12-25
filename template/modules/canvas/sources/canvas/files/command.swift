@@ -40,7 +40,7 @@ enum Command {
     let before = text[..<match.range.lowerBound].replacing(#/[\s,;:\-–—]+$/#, with: "")
     var left = String(before)
     // Said again because it was misheard at first.
-    if let earlier = last(in: left), earlier.command == command, Speech.withoutMarks(earlier.after).isEmpty {
+    if let earlier = last(in: left), earlier.command == command, Transcript.withoutMarks(earlier.after).isEmpty {
       left = [earlier.before, earlier.after].spaced
     }
     return (command, ([left] + marks).spaced, String(text[match.range.upperBound...]))

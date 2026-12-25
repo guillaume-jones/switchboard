@@ -19,7 +19,8 @@ final class Elements {
   private static let lists: Set = ["AXList", "AXTable", "AXOutline", "AXGrid"]
   /// Say more than the text or icon inside them.
   private static let controls: Set = [
-    "AXLink", "AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXComboBox", "AXTextField", "AXTextArea", "AXHeading",
+    "AXLink", "AXButton", "AXMenuButton", "AXPopUpButton", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXComboBox", "AXTextField",
+    "AXTextArea", "AXHeading",
   ]
 
   /// Nil for a whole screen, where it depends on the point.

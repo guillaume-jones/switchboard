@@ -31,6 +31,11 @@ extension CGImage {
 
 /// What the window showed until it scrolled, was clicked or changed; marks drawn on it share a screenshot.
 final class Page {
+  /// How large a change, in points, is too small to matter: about twice the pointer, like a blinking text cursor.
+  static let trifle: CGFloat = 40
+  /// How many of them a page can have and still be the same, like spinners, a timer and the clock.
+  static let trifles = 8
+
   /// From before its first mark, or when the message was sent if it has none.
   var image: CGImage? { didSet { taken = Date() } }
   private(set) var taken = Date()
@@ -94,10 +99,10 @@ final class Mark: @unchecked Sendable {
     for layer in [layer, top] { layer.frame = CGRect(origin: .zero, size: page.size) }
     // Later marks must not cover it.
     top.zPosition = 1
-    let badge = Caption.badge(number, scale: scale)
+    let badge = Badge.layer(number, scale: scale)
     let start = strokes[0][0]
     let path = path
-    for (color, width) in [(CGColor(gray: 1, alpha: 0.9), 5.0), (Caption.color(number).color, 3.0)] {
+    for (color, width) in [(CGColor(gray: 1, alpha: 0.9), 5.0), (Badge.color(number).color, 3.0)] {
       let line = CAShapeLayer()
       (line.path, line.strokeColor, line.fillColor, line.lineWidth) = (path, color, nil, width)
       (line.lineCap, line.lineJoin) = (.round, .round)

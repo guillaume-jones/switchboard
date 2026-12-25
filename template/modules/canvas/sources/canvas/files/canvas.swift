@@ -1,13 +1,6 @@
 import AppKit
-import Carbon.HIToolbox
-
-enum HotKey: UInt32 {
-  case undo = 1, mute, send
-}
 
 @MainActor final class Canvas {
-  private let folder: URL
-  private let deliver: [String]
   private var target: Target
   private let elements: Elements
   private let speech: Speech
@@ -17,12 +10,6 @@ enum HotKey: UInt32 {
   private let caption = Caption()
 
   private var page: Page
-  /// The last screenshot sent of what was then the current page.
-  private var shown: CGImage?
-  /// How large a change, in points, is too small to send another: about twice the pointer, like a blinking text cursor.
-  private nonisolated static let trifle: CGFloat = 40
-  /// How many of them a page can have and still be the same, like spinners, a timer and the clock.
-  private nonisolated static let trifles = 8
   /// Since when the title differs from the page's.
   private var retitled: Date?
   private var pending: [Mark] = []
@@ -39,7 +26,7 @@ enum HotKey: UInt32 {
   private static let doubleTap = 0.4
   private var sentAt = Date.distantPast
   /// How long after a message leaves ⌃↩ is taken as meant for it, a little longer than its bubble takes.
-  private static let grace = Caption.slide + 0.6
+  private static let grace = Bubble.slide + 0.6
   /// Whether pressing ⌃ for ⌃↩ already took the screenshot for the message.
   private var isCaptured = false
   /// Whether a pause sends the message.
@@ -51,15 +38,19 @@ enum HotKey: UInt32 {
   private var undelivered = ""
   private var visible = false
   private var armed = false
-  private var images = 0
   private let work = DispatchGroup()
-  private let deliveries = DispatchQueue(label: "deliveries")
-  private var hotKeys: [HotKey: EventHotKeyRef] = [:]
+  private let outbox: Outbox
+  /// How many messages are not delivered yet.
+  private var sending = 0
+  private var hotKeys: HotKeys!
+  private var timer: Timer?
   private var monitors: [Any?] = []
   private let onFinish: @MainActor (_ outcome: String, _ summary: String) -> Void
+  /// Set while it closes.
+  private var onClosed: (@MainActor (_ problem: String?) -> Void)?
 
-  init(target: Target, speech: Speech, folder: URL, deliver: [String], onFinish: @escaping @MainActor (String, String) -> Void) {
-    (self.target, self.speech, self.folder, self.deliver, self.onFinish) = (target, speech, folder, deliver, onFinish)
+  init(target: Target, speech: Speech, outbox: Outbox, onFinish: @escaping @MainActor (String, String) -> Void) {
+    (self.target, self.speech, self.outbox, self.onFinish) = (target, speech, outbox, onFinish)
     automatic = speech.automatic
     elements = Elements(pid: target.display == nil ? target.pid : nil)
     page = Page(target)
@@ -78,6 +69,14 @@ enum HotKey: UInt32 {
     caption.onClose = { onFinish("success", "Stopped") }
     speech.start { [weak self] in self?.heard($0) }
 
+    hotKeys = HotKeys { [unowned self] in pressed($0) }
+    watch()
+    follow()
+    caption.hint("Talk or press ⌃ to draw. Send with ⌃ + ↩.")
+  }
+
+  /// Follows the window, and the keys and mouse in other apps.
+  private func watch() {
     monitors = [
       NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in MainActor.assumeIsolated { self?.changed(event) } },
       NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -94,20 +93,33 @@ enum HotKey: UInt32 {
     NSWorkspace.shared.notificationCenter.addObserver(forName: activated, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.follow() }
     }
-    let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
-    RunLoop.main.add(timer, forMode: .common)
-    follow()
-    caption.hint("Talk or press ⌃ to draw. Send with ⌃ + ↩.")
+    timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.follow() } }
+    RunLoop.main.add(timer!, forMode: .common)
   }
 
-  func close() {
+  /// Takes everything off the screen, then calls `done` once all that was sent is delivered, with what went wrong if it could
+  /// not be. Does not wait long, as macOS may be shutting down.
+  func close(_ done: @escaping @MainActor (_ problem: String?) -> Void) {
+    guard onClosed == nil else { return }
+    onClosed = done
+    timer?.invalidate()
     monitors.compactMap { $0 }.forEach(NSEvent.removeMonitor)
+    microphone = nil
+    drawing = nil
+    show(false)
+    if sending == 0 { return closed() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in closed() }
+  }
+
+  private func closed(_ problem: String? = nil) {
     elements.restore()
+    onClosed?(problem)
   }
 
   // MARK: The window
 
   private func follow() {
+    guard onClosed == nil else { return }
     guard let now = target.current else {
       if target.display != nil { return onFinish("success", "The screen was disconnected") }
       let exists = !(CGWindowListCopyWindowInfo(.optionIncludingWindow, target.id) as? [Any] ?? []).isEmpty
@@ -194,11 +206,11 @@ enum HotKey: UInt32 {
   private func checkPage() {
     retitled = nil
     guard let image = page.image, pending.contains(where: { $0.page === page }) else { return turnPage() }
-    let (page, side) = (page, Int(Self.trifle * CGFloat(image.width) / page.size.width))
+    let (page, side) = (page, Int(Page.trifle * CGFloat(image.width) / page.size.width))
     let header = Int(page.header * CGFloat(image.width) / page.size.width)
     Task { @MainActor in
       let now = await target.screenshot()
-      let isSame = await Task.detached { now?.isLike(image, within: side, squares: Self.trifles, below: header) ?? true }.value
+      let isSame = await Task.detached { now?.isLike(image, within: side, squares: Page.trifles, below: header) ?? true }.value
       if !isSame && page === self.page { turnPage() }
     }
   }
@@ -289,11 +301,11 @@ enum HotKey: UInt32 {
   private func fade(_ mark: Mark) {
     guard mark.isShown, mark.layers[0].animation(forKey: "fade") == nil else { return }
     let animation = CABasicAnimation(keyPath: "opacity")
-    (animation.fromValue, animation.toValue, animation.duration) = (1, 0, Caption.slide)
+    (animation.fromValue, animation.toValue, animation.duration) = (1, 0, Bubble.slide)
     (animation.fillMode, animation.isRemovedOnCompletion) = (.forwards, false)
     let layers = mark.layers
     for layer in layers { layer.add(animation, forKey: "fade") }
-    DispatchQueue.main.asyncAfter(deadline: .now() + Caption.slide) { layers.forEach { $0.removeFromSuperlayer() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Bubble.slide) { layers.forEach { $0.removeFromSuperlayer() } }
   }
 
   /// In global top-left coordinates.
@@ -319,8 +331,8 @@ enum HotKey: UInt32 {
     if drawing === mark { drawing = nil }
     mark.hide()
     // All that is being said now came after a mark that could not be delivered.
-    speech.undo(undelivered.contains("[\(mark.number)]") ? nil : mark.number)
-    undelivered = Speech.takeBack(mark.number, from: undelivered)
+    speech.undo(undelivered.contains(Transcript.tag(mark.number)) ? nil : mark.number)
+    undelivered = Transcript.takeBack(mark.number, from: undelivered)
   }
 
   /// Takes back all that was not sent.
@@ -333,29 +345,16 @@ enum HotKey: UInt32 {
 
   private var hasUnsent: Bool { !pending.isEmpty || !words.isEmpty || !undelivered.isEmpty }
 
-  /// Escape is only taken from other apps while there is something to take back, and ⌥Space and ⌃↩ while the window is in
-  /// front. Muting is not on ⌃Space, which switches the keyboard's language.
+  /// Escape is only taken from other apps while there is something to take back, and the others while the window is in front.
   private func update() {
-    take(.undo, kVK_Escape, when: visible && hasUnsent)
-    take(.mute, kVK_Space, optionKey, when: visible)
-    take(.send, kVK_Return, controlKey, when: visible)
+    hotKeys.take(.undo, when: visible && hasUnsent)
+    hotKeys.take(.mute, when: visible)
+    hotKeys.take(.send, when: visible)
   }
 
-  /// Takes a key from other apps, or gives it back.
-  private func take(_ hotKey: HotKey, _ key: Int, _ modifiers: Int = 0, when wanted: Bool) {
-    if wanted && hotKeys[hotKey] == nil {
-      var taken: EventHotKeyRef?
-      let id = EventHotKeyID(signature: 0x4356_4153, id: hotKey.rawValue)
-      RegisterEventHotKey(UInt32(key), UInt32(modifiers), id, GetEventDispatcherTarget(), 0, &taken)
-      hotKeys[hotKey] = taken
-    } else if !wanted, let taken = hotKeys.removeValue(forKey: hotKey) {
-      UnregisterEventHotKey(taken)
-    }
-  }
-
-  func pressed(_ hotKey: HotKey) {
+  private func pressed(_ key: HotKeys.Key) {
     tapped = nil
-    switch hotKey {
+    switch key {
     case .undo: undo()
     case .mute: mute()
     case .send:
@@ -422,6 +421,7 @@ enum HotKey: UInt32 {
   }
 
   private func heard(_ event: Speech.Event) {
+    guard onClosed == nil else { return }
     switch event {
     case .ready: caption.listening = true
     case .hearing(let now): hearing = now
@@ -451,7 +451,7 @@ enum HotKey: UInt32 {
     defer { isCaptured = false }
     let text = "\(undelivered) \(spoken)".trimmingCharacters(in: .whitespacesAndNewlines)
     // Others were made after it ended.
-    let marks = pending.filter { text.contains("[\($0.number)]") }
+    let marks = pending.filter { text.contains(Transcript.tag($0.number)) }
     guard !text.isEmpty else { return write("") }
     write(spoken)
     sentAt = Date()
@@ -465,18 +465,9 @@ enum HotKey: UInt32 {
       if !isCaptured || page.image == nil { capture(page) }
       if page.url == nil && target.display == nil { identifyPage(page) }
     }
-    let current = page
-    work.notify(queue: .main) { [self] in
-      MainActor.assumeIsolated {
-        let (message, screenshots) = compose(text, marks, current)
-        deliveries.async { [deliver] in
-          for (url, image) in screenshots {
-            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
-          }
-          let error = Canvas.run(deliver, message)
-          DispatchQueue.main.async { MainActor.assumeIsolated { self.delivered(text, marks, error) } }
-        }
-      }
+    sending += 1
+    work.notify(queue: .main) { [self, page] in
+      MainActor.assumeIsolated { outbox.deliver(text, marks, page) { [self] in delivered(text, marks, $0) } }
     }
   }
 
@@ -490,11 +481,13 @@ enum HotKey: UInt32 {
 
   /// Puts a message back if it could not be delivered.
   private func delivered(_ text: String, _ marks: [Mark], _ error: String?) {
+    sending -= 1
+    if onClosed != nil, error != nil || sending == 0 { return closed(error) }
     guard let error else { return }
-    shown = nil
     let text = renumber(marks, in: text)
-    pending = marks + pending
-    undelivered = "\(text) \(undelivered)".trimmingCharacters(in: .whitespaces)
+    // After those that came back earlier, as they were sent earlier, and before those drawn since.
+    pending.insert(contentsOf: marks, at: pending.prefix { undelivered.contains(Transcript.tag($0.number)) }.count)
+    undelivered = "\(undelivered) \(text)".trimmingCharacters(in: .whitespaces)
     caption.warn("Not sent: \(error)")
     for mark in marks where mark.page === page { reappear(mark) }
     write(words)
@@ -506,7 +499,7 @@ enum HotKey: UInt32 {
     guard let last = marks.map(\.number).max(), marks.contains(where: { taken.contains($0.number) }) else { return text }
     var text = text
     for (number, mark) in zip(max(next, last + 1)..., marks) {
-      text = text.replacingOccurrences(of: "[\(mark.number)]", with: "[\(number)]")
+      text = text.replacingOccurrences(of: Transcript.tag(mark.number), with: Transcript.tag(number))
       mark.number = number
     }
     return text
@@ -519,76 +512,5 @@ enum HotKey: UInt32 {
     mark.hide()
     redraw(mark)
     for layer in mark.layers { layer.add(appear, forKey: "appear") }
-  }
-
-  /// The message for the chat, and the screenshots it names with where to save them.
-  private func compose(_ text: String, _ marks: [Mark], _ current: Page) -> (String, [(URL, CGImage)]) {
-    var lines = [text, ""]
-    if !marks.isEmpty {
-      // Markdown needs the empty lines.
-      lines += ["---", "Drawn on the window:", ""]
-      lines += marks.map { "\($0.number). \(Caption.color($0.number).name.capitalized): \($0.under)" }
-      lines.append("")
-    }
-
-    let isShown = !marks.contains { $0.page === current } && looksAsShown(current)
-    // Otherwise many small changes would add up unseen.
-    if !isShown { shown = current.image }
-    var pages: [Page] = []
-    for page in marks.map(\.page) + (isShown ? [] : [current]) where !pages.contains(where: { $0 === page }) { pages.append(page) }
-
-    var screenshots: [(URL, CGImage)] = []
-    for page in pages {
-      guard let image = page.image else { continue }
-      images += 1
-      let url = folder.appendingPathComponent("\(images).png")
-      let drawn = marks.filter { $0.page === page }
-      let which = pages.count > 1 && !drawn.isEmpty ? " with \(drawn.map { "[\($0.number)]" }.joined(separator: " "))" : ""
-      lines.append("Screenshot\(which) of \(page.url ?? page.title): \(url.path)")
-      screenshots.append((url, crop(drawn.isEmpty ? image : annotate(image, drawn), of: page, with: drawn)))
-    }
-    return (lines.joined(separator: "\n"), screenshots)
-  }
-
-  /// Whether a page differs too little from the last screenshot sent to send another.
-  private func looksAsShown(_ page: Page) -> Bool {
-    guard let image = page.image, let shown else { return false }
-    let scale = CGFloat(image.width) / page.size.width
-    return image.isLike(shown, within: Int(Self.trifle * scale), below: Int(page.header * scale))
-  }
-
-  /// Without the window's header, unless a mark is about it.
-  private func crop(_ image: CGImage, of page: Page, with marks: [Mark]) -> CGImage {
-    guard !marks.contains(where: \.isOnHeader) else { return image }
-    let top = (page.header * CGFloat(image.width) / page.size.width).rounded(.up)
-    return image.cropping(to: CGRect(x: 0, y: top, width: CGFloat(image.width), height: CGFloat(image.height) - top)) ?? image
-  }
-
-  private func annotate(_ image: CGImage, _ marks: [Mark]) -> CGImage {
-    let context = CGContext(
-      data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    let scale = CGFloat(image.width) / marks[0].page.size.width
-    context.scaleBy(x: scale, y: scale)
-    let layers = marks.map { $0.draw(scale: scale, below: marks.contains(where: \.isOnHeader) ? 0 : $0.page.header) }
-    for layer in layers.map({ $0[0] }) + layers.map({ $0[1] }) { layer.render(in: context) }
-    return context.makeImage()!
-  }
-
-  /// Runs the delivery command with the message on its input. Returns what went wrong, if anything.
-  nonisolated private static func run(_ command: [String], _ message: String) -> String? {
-    let (process, input, output) = (Process(), Pipe(), Pipe())
-    process.executableURL = URL(fileURLWithPath: command[0])
-    process.arguments = Array(command.dropFirst())
-    (process.standardInput, process.standardOutput) = (input, output)
-    do {
-      try process.run()
-      try input.fileHandleForWriting.write(contentsOf: Data(message.utf8))
-      try input.fileHandleForWriting.close()
-    } catch { return error.localizedDescription }
-    let said = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    process.waitUntilExit()
-    return process.terminationStatus == 0 ? nil : said.isEmpty ? "delivery failed" : said.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }

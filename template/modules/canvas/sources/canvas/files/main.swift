@@ -3,7 +3,6 @@
 // themselves after a pause; ⌃↩ with nothing to send switches between the two. Each is given to the delivery command on
 // its input. Prints how it ended as {"outcome", "summary"}.
 import AppKit
-import Carbon.HIToolbox
 
 func end(_ outcome: String, _ summary: String) -> Never {
   let data = try! JSONSerialization.data(withJSONObject: ["outcome": outcome, "summary": summary])
@@ -26,24 +25,21 @@ guard missing.isEmpty else {
 }
 
 var canvas: Canvas?
+
+@MainActor func close(_ outcome: String, _ summary: String) {
+  guard let canvas else { end(outcome, summary) }
+  canvas.close { problem in
+    if let problem { end("failure", "Not sent: \(problem)") }
+    end(outcome, summary)
+  }
+}
+
 let terminated = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 signal(SIGTERM, SIG_IGN)
 terminated.setEventHandler {
-  MainActor.assumeIsolated { canvas?.close() }
-  end("success", "Stopped")
+  MainActor.assumeIsolated { close("success", "Stopped") }
 }
 terminated.resume()
-
-var pressed = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-InstallEventHandler(
-  GetEventDispatcherTarget(),
-  { _, event, _ in
-    var id = EventHotKeyID()
-    GetEventParameter(
-      event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-    if let hotKey = HotKey(rawValue: id.id) { MainActor.assumeIsolated { canvas?.pressed(hotKey) } }
-    return noErr
-  }, 1, &pressed, nil, nil)
 
 // Loads while the window is picked.
 let speech = Speech(
@@ -55,10 +51,8 @@ var picker: Picker?
 MainActor.assumeIsolated {
   picker = Picker { target in
     guard let target else { end("success", "Cancelled") }
-    canvas = Canvas(target: target, speech: speech, folder: URL(fileURLWithPath: arguments[5]), deliver: Array(arguments.dropFirst(6))) {
-      canvas?.close()
-      end($0, $1)
-    }
+    let outbox = Outbox(folder: URL(fileURLWithPath: arguments[5]), command: Array(arguments.dropFirst(6)))
+    canvas = Canvas(target: target, speech: speech, outbox: outbox) { close($0, $1) }
     canvas?.openMicrophone()
   }
 }

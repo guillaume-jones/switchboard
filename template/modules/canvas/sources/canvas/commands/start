@@ -1,15 +1,14 @@
 #!/bin/zsh
 # canvas.start {session} [send=manual|auto]: lets you pick a window or screen, then draw and talk over it, and sends what you say
 # to the session on ⌃↩ or after each pause, with a screenshot of the marks (files/main.swift). Ends any other one first.
-# Screenshots are kept 14 days in data/canvas.
+# Screenshots go with the chat's attachments, which sessions.prune-attachments deletes after a while.
 finish() { jq -nc --arg o $1 --arg s $2 '{outcome: $o, summary: $s}'; [[ $1 == success ]]; exit }
 [[ $OSTYPE == darwin* ]] || finish failure "Drawing needs a Mac"
 helper=$("$SOURCE_DIR/files/build") || finish failure "$helper"
 for run in $("$SWB" query canvas_active | jq -r --arg run $RUN_ID '.[] | select(.run_id != $run) | .run_id'); do
   "$SWB" run stop $run >/dev/null
 done
-shots=$SWITCHBOARD_HOME/data/canvas/shots
-mkdir -p $shots/$RUN_ID
-find $shots -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} +
+shots=$SWITCHBOARD_HOME/data/attachments/$RUN_ID
+mkdir -p $shots
 vocabulary=$("$SWB" query config_entries key=voice.vocabulary | jq -r '.[0].value // empty')
-exec ${(f)helper} "$vocabulary" ${SWB_ARG_SEND:-manual} $shots/$RUN_ID $SOURCE_DIR/files/deliver $SWB_ARG_SESSION
+exec ${(f)helper} "$vocabulary" ${SWB_ARG_SEND:-manual} $shots $SOURCE_DIR/files/deliver $SWB_ARG_SESSION

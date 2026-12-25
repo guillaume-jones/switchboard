@@ -67,7 +67,7 @@
 }
 .sidebar:not(.collapsed) .rail-only,
 .sidebar.collapsed .sidebar-top .search-input,
-.sidebar.collapsed .sidebar-scroll :is(.label, .nav-action, .nav-note, .sidebar-section > span.heading),
+.sidebar.collapsed .sidebar-scroll :is(.label, .open-tool, .nav-action, .nav-note, .sidebar-section > span.heading),
 .sidebar.collapsed :is(.nav-initials ~ .nav-icon:not(:has(.dot)), .nav-icon:has(+ .rail-only), .nav-group .nav-icon),
 .sidebar.collapsed :is(.usage > span:not(.usage-tip), button.health > span:first-child) {
   display: none;
@@ -151,6 +151,11 @@
   align-items: center;
   justify-content: center;
   color: var(--muted);
+}
+.open-tool {
+  --tone: var(--bad);
+  width: 6px;
+  height: 6px;
 }
 .nav-note {
   padding: 4px 8px 4px 30px;

@@ -308,6 +308,7 @@ function Sidebar({
   const linked = new Set(sessionLinks.map(l => `${l.project} ${l.ref}`))
   const projectChats = (project: number) => sessions.filter(s => linked.has(`${project} ${SESSION}${s.id}`))
   const nestedIds = new Set(openProjects.flatMap(p => projectChats(p.id)).map(s => s.id))
+  const openTools = useQuery<{ session: string; name: string }>('shell_open_tools') ?? []
   const lists = (useQuery<{ value: string }>('config_entries', { key: 'workstreams.sidebar_lists' })?.[0]?.value ?? '')
     .split('\n')
     .map(line => line.trim().match(/^(\S+)\s*(.*)$/))
@@ -493,6 +494,7 @@ function Sidebar({
         ? finished.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         : finished.toLocaleDateString([], { month: 'short', day: 'numeric' })
     if (session.provisional) provisionalTitles.current.add(session.id)
+    const tool = openTools.find(t => t.session === session.id)
     const written = !session.provisional && provisionalTitles.current.has(session.id)
     return (
       <NavItem
@@ -542,6 +544,7 @@ function Sidebar({
             {finishedLabel && ` · ${finishedLabel}`}
           </span>
         </span>
+        {tool && <span className="dot open-tool" title={`${tool.name} is open`} />}
       </NavItem>
     )
   }

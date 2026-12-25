@@ -3,6 +3,6 @@
   "when": { "view": "attention_notify" },
   "key": "{id}@{woken_at}",
   "run": "core.notify",
-  "args": { "title": "{title}", "body": "{reason}" },
+  "args": { "title": "{title}", "body": "{reason}", "click": "ui.ref_click", "ref": "{ref}" },
   "max_per_hour": 60
 }

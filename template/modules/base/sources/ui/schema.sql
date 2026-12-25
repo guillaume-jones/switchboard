@@ -60,3 +60,9 @@ CREATE TABLE drafts (
   text TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+-- When a notification about each ref was last clicked. The module that owns the ref's type opens it with a rule.
+CREATE TABLE ref_clicks (
+  ref TEXT PRIMARY KEY,
+  clicked_at INTEGER NOT NULL
+);

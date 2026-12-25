@@ -5,6 +5,8 @@ const THUMB_FILL =
 
 export const ICONS = {
   ...OCTICONS,
+  'briefcase-plus':
+    '<path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M7.5 13.25h-5a1.75 1.75 0 0 1-1.75-1.75v-6a1.75 1.75 0 0 1 1.75-1.75h11a1.75 1.75 0 0 1 1.75 1.75v2M5.25 3.5V2.25a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1V3.5M12.25 9.75v5M9.75 12.25h5"/>',
   'thumbsup-fill': THUMB_FILL,
   'thumbsdown-fill': `<g transform="rotate(180 8 8)">${THUMB_FILL}</g>`,
 }

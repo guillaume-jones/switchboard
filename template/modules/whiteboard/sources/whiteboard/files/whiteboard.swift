@@ -7,6 +7,8 @@ import AppKit
   private var microphone: Microphone?
 
   private let overlay: Panel
+  private var clicks: Clicks!
+  private var takesMouse = false { didSet { takeMouse() } }
   private let caption = Caption()
 
   private var page: Page
@@ -22,6 +24,7 @@ import AppKit
   private var drawsFreely = false {
     didSet {
       overlay.contentView!.layer!.borderWidth = drawsFreely ? 3 : 0
+      takeMouse()
       arm()
     }
   }
@@ -68,7 +71,11 @@ import AppKit
     }
     // A click brings the overlay to the front of its level.
     caption.level = NSWindow.Level(overlay.level.rawValue + 1)
-    overlay.onEvent = { [unowned self] in draw($0) }
+    overlay.onEvent = { [unowned self] in draw($0, at: $0.locationInWindow) }
+    clicks = Clicks(over: overlay) { [unowned self] in
+      let place = $0.locationInWindow
+      _ = draw($0, at: CGPoint(x: place.x - overlay.frame.minX, y: place.y - overlay.frame.minY))
+    }
     caption.onMute = { [unowned self] in mute() }
     caption.onClose = { onFinish("success", "Stopped") }
     speech.start { [weak self] in self?.heard($0) }
@@ -107,6 +114,7 @@ import AppKit
     guard onClosed == nil else { return }
     onClosed = done
     timer?.invalidate()
+    clicks.close()
     monitors.compactMap { $0 }.forEach(NSEvent.removeMonitor)
     microphone = nil
     drawing = nil
@@ -185,19 +193,25 @@ import AppKit
     caption.hint(drawsFreely ? "Draw without holding ⌃" : "Hold ⌃ to draw")
   }
 
+  /// Drawing freely can go on for long, so it leaves the window its scrolling.
+  private func takeMouse() {
+    overlay.ignoresMouseEvents = !takesMouse || drawsFreely
+    clicks.isTaking = takesMouse && drawsFreely
+  }
+
   private func arm() {
     guard drawing == nil else { return }
     let wanted = visible && (drawsFreely || NSEvent.modifierFlags.contains(.control))
     guard wanted != armed else { return }
     armed = wanted
-    guard armed else { return overlay.ignoresMouseEvents = true }
+    guard armed else { return takesMouse = false }
     // Tapped twice, once is enough.
     if page.image != nil, pending.contains(where: { $0.page === page }) || Date().timeIntervalSince(page.taken) < 1 {
-      return overlay.ignoresMouseEvents = false
+      return takesMouse = true
     }
     // Tooltips and hover styles can go once the overlay takes the mouse.
     capture(page) { [weak self] in
-      if let self, armed { overlay.ignoresMouseEvents = false }
+      if let self, armed { takesMouse = true }
     }
   }
 
@@ -246,8 +260,7 @@ import AppKit
   /// The number of the next mark, from 1 for each message.
   private var next: Int { (pending.map(\.number).max() ?? 0) + 1 }
 
-  private func draw(_ event: NSEvent) -> Bool {
-    let point = event.locationInWindow
+  private func draw(_ event: NSEvent, at point: CGPoint) -> Bool {
     switch event.type {
     case .leftMouseDown:
       tapped = nil

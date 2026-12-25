@@ -4,13 +4,15 @@ import Carbon.HIToolbox
 @MainActor final class HotKeys {
   /// Muting is not on ⌃Space, which switches the keyboard's language.
   enum Key: UInt32 {
-    case undo = 1, mute, send
+    case undo = 1, mute, send, quit
 
     fileprivate var code: (key: Int, modifiers: Int) {
       switch self {
       case .undo: (kVK_Escape, 0)
       case .mute: (kVK_Space, optionKey)
       case .send: (kVK_Return, controlKey)
+      // What starts it in the app, see keymap.json.
+      case .quit: (kVK_Space, cmdKey | optionKey)
       }
     }
   }

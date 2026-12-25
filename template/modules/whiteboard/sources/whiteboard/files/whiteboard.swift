@@ -94,6 +94,7 @@ import AppKit
     speech.start { [weak self] in self?.heard($0) }
 
     hotKeys = HotKeys { [unowned self] in pressed($0) }
+    hotKeys.take(.quit, when: true)
     watch()
     follow()
     caption.hint("Talk or press ⌃ to draw. Send with ⌃ + ↩.")
@@ -476,7 +477,7 @@ import AppKit
 
   private var hasUnsent: Bool { !pending.isEmpty || !words.isEmpty || !undelivered.isEmpty }
 
-  /// Escape is only taken from other apps while there is something to take back, and the others while the window is in front.
+  /// Escape is only taken from other apps while there is something to take back, and the others while the window is in front, except for quitting.
   private func update() {
     hotKeys.take(.undo, when: visible && hasUnsent)
     hotKeys.take(.mute, when: visible)
@@ -488,6 +489,7 @@ import AppKit
     switch key {
     case .undo: undo()
     case .mute: mute()
+    case .quit: onFinish("success", "Stopped")
     case .send:
       if !hasUnsent && !hearing {
         if Date().timeIntervalSince(sentAt) > Self.grace { toggleAutomatic() }

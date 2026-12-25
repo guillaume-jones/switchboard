@@ -16,7 +16,7 @@ import Carbon.HIToolbox
       panel.takesKeys = true
       panel.level = .screenSaver
       panel.backgroundColor = NSColor(white: 0, alpha: 0.15)
-      let hint = NSTextField(labelWithString: "Click the window to draw on, or the menu bar for the whole screen. Escape cancels.")
+      let hint = NSTextField(labelWithString: "Click a window to draw on, or the menu bar for a whole screen.")
       hint.font = .systemFont(ofSize: 18, weight: .semibold)
       hint.textColor = .white
       hint.sizeToFit()

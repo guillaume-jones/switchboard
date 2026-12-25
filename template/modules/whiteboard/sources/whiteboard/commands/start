@@ -1,0 +1,24 @@
+#!/bin/zsh
+# whiteboard.start {session} [send=manual|auto]: lets you pick a window or screen, then draw and talk over it, and sends what you say
+# to the session on ⌃↩ or after each pause, with a screenshot of the marks (files/main.swift). Ends any other one first.
+# Screenshots go with the chat's attachments, which sessions.prune-attachments deletes after a while.
+finish() { jq -nc --arg o $1 --arg s $2 '{outcome: $o, summary: $s}'; [[ $1 == success ]]; exit }
+[[ $OSTYPE == darwin* ]] || finish failure "Drawing needs a Mac"
+helper=$("$SOURCE_DIR/files/build" check)
+if (( $? == 2 )); then
+  # On its own, so that it goes on if this is stopped.
+  run=$("$SWB" query whiteboard_preparing | jq -r '.[0].run_id // empty')
+  [[ -n $run ]] || run=$("$SWB" run start whiteboard.prepare) || finish failure "Could not compile the drawing helper"
+  while [[ $("$SWB" query whiteboard_preparing | jq length) != 0 ]]; do sleep 0.3; done
+  summary=$("$SWB" query core_runs id=$run | jq -r '.[0].summary // empty')
+  helper=$("$SOURCE_DIR/files/build" check) || finish failure "${summary:-Could not compile the drawing helper}"
+elif [[ $helper != /* ]]; then
+  finish failure "$helper"
+fi
+for run in $("$SWB" query whiteboard_active | jq -r --arg run $RUN_ID '.[] | select(.run_id != $run) | .run_id'); do
+  "$SWB" run stop $run >/dev/null
+done
+shots=$SWITCHBOARD_HOME/data/attachments/$RUN_ID
+mkdir -p $shots
+vocabulary=$("$SWB" query config_entries key=voice.vocabulary | jq -r '.[0].value // empty')
+exec ${(f)helper} "$vocabulary" ${SWB_ARG_SEND:-manual} $shots $SOURCE_DIR/files/deliver $SWB_ARG_SESSION

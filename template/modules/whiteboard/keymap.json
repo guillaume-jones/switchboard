@@ -1,0 +1,10 @@
+[
+  {
+    "key": "cmd-alt-space",
+    "context": "card:chat/Transcript",
+    "command": "whiteboard.toggle",
+    "args": {
+      "session": "{session}"
+    }
+  }
+]

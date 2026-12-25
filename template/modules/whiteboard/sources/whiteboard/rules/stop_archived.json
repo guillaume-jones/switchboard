@@ -1,0 +1,7 @@
+{
+  "id": "whiteboard-stop-archived",
+  "when": { "view": "whiteboard_archived" },
+  "key": "{run_id}",
+  "run": "whiteboard.stop",
+  "args": { "run": "{run_id}" }
+}

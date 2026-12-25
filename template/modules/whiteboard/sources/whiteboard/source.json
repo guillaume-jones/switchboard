@@ -1,0 +1,5 @@
+{
+  "long_running": ["start"],
+  "timeouts": { "prepare": 300, "stop": 30, "toggle": 30 },
+  "queue_expiry": { "prepare": 0, "start": 0, "stop": 0, "toggle": 0 }
+}

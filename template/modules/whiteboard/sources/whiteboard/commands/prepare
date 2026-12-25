@@ -1,0 +1,5 @@
+#!/bin/zsh
+# whiteboard.prepare: compiles the drawing helper if needed, which takes about 20 seconds.
+problem=$("$SOURCE_DIR/files/build") && outcome=success problem= || outcome=failure
+jq -nc --arg o $outcome --arg s "$problem" '{outcome: $o, summary: $s}'
+[[ $outcome == success ]]

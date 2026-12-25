@@ -1,0 +1,3 @@
+#!/bin/zsh
+# whiteboard.stop {run}: ends drawing (a run of whiteboard.start).
+exec "$SWB" run stop $SWB_ARG_RUN

@@ -550,7 +550,10 @@ impl Batch<'_> {
             match builtin {
                 Some(Builtin::Notify) => {
                     self.core_write("run_start", started)?;
-                    self.shared.emitter.emit("notify", json!({ "title": args["title"], "body": args["body"] }));
+                    self.shared.emitter.emit(
+                        "notify",
+                        json!({ "title": args["title"], "body": args["body"], "click": args["click"], "ref": args["ref"] }),
+                    );
                     self.core_write(
                         "run_exit",
                         json!({ "id": id, "state": ExitState::Success.as_str(), "summary": null }),

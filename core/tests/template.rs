@@ -86,6 +86,25 @@ fn attention_notifies_once_per_item() {
 }
 
 #[test]
+fn clicking_a_notification_opens_its_chat() {
+    let (_dir, engine, rx) = template_home();
+    for session in ["a", "b"] {
+        let payload = json!({"session_id": session, "hook_event_name": "PermissionRequest", "tool_name": "Bash"});
+        let params =
+            json!({"payload": payload.to_string(), "host": "switchboard", "entrypoint": "sdk-cli", "backend": ""});
+        engine.write("sessions.claude_hook", params, card()).unwrap();
+    }
+    until(&engine, "core_runs", json!({"rule": "attention-notify"}), 5, |r| r.len() == 2);
+    let notifications = notified(&rx, Duration::from_millis(100));
+    for session in ["a", "b", "a"] {
+        let clicked = notifications.iter().find(|n| n["ref"] == format!("session:{session}")).unwrap();
+        engine.write(clicked["click"].as_str().unwrap(), json!({"ref": clicked["ref"]}), card()).unwrap();
+        let props = json!({ "session": session }).to_string();
+        until(&engine, "ui_here", json!({"client": "desktop"}), 5, |r| r.first().is_some_and(|r| r["props"] == props));
+    }
+}
+
+#[test]
 fn attention_snoozes_and_wakes_on_its_schedule() {
     let (_dir, engine, _rx) = template_home();
     until(&engine, "core_rules", json!({"rule": "attention-wake"}), 5, |r| {

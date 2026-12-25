@@ -1,5 +1,5 @@
 //! macOS notifications through UserNotifications: with a sound, shown as banners even while the app is in
-//! front, and clicking one calls back. Only an app bundle has a notification center, so `tauri dev` falls back.
+//! front, and clicking one calls back with its target. Only an app bundle has a notification center, so `tauri dev` falls back.
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -12,7 +12,7 @@ use objc2_user_notifications::{
     UNUserNotificationCenterDelegate,
 };
 
-type OnClick = Box<dyn Fn() + Send + Sync>;
+type OnClick = Box<dyn Fn(String) + Send + Sync>;
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -38,10 +38,11 @@ define_class!(
         fn did_receive(
             &self,
             _center: &UNUserNotificationCenter,
-            _response: &UNNotificationResponse,
+            response: &UNNotificationResponse,
             handler: &block2::DynBlock<dyn Fn()>,
         ) {
-            (self.ivars())();
+            let target = response.notification().request().content().targetContentIdentifier();
+            (self.ivars())(target.map(|t| t.to_string()).unwrap_or_default());
             handler.call(());
         }
     }
@@ -51,8 +52,8 @@ fn bundled() -> bool {
     NSBundle::mainBundle().bundlePath().to_string().ends_with(".app")
 }
 
-/// Asks for permission once and routes clicks to `on_click`. Call once at startup.
-pub fn init(on_click: impl Fn() + Send + Sync + 'static) {
+/// Asks for permission once and routes clicks to `on_click`, with the `target` the notification was shown with. Call once at startup.
+pub fn init(on_click: impl Fn(String) + Send + Sync + 'static) {
     if !bundled() {
         return;
     }
@@ -67,7 +68,8 @@ pub fn init(on_click: impl Fn() + Send + Sync + 'static) {
 }
 
 /// Shows a notification with `sound` (a file name, or empty for the default), or returns false outside an app bundle.
-pub fn show(title: &str, body: &str, sound: &str) -> bool {
+/// `target` is handed back on click.
+pub fn show(title: &str, body: &str, sound: &str, target: &str) -> bool {
     if !bundled() {
         return false;
     }
@@ -80,6 +82,7 @@ pub fn show(title: &str, body: &str, sound: &str) -> bool {
         UNNotificationSound::soundNamed(&NSString::from_str(sound))
     };
     content.setSound(Some(&sound));
+    content.setTargetContentIdentifier(Some(&NSString::from_str(target)));
     let id = NSString::from_str(&uuid::Uuid::new_v4().to_string());
     let request = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     UNUserNotificationCenter::currentNotificationCenter().addNotificationRequest_withCompletionHandler(&request, None);

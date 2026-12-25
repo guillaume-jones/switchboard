@@ -96,6 +96,24 @@ fn forward(app: &AppHandle) {
     }
 }
 
+/// Calls the writer a notification named as its `click`, with its `ref`. Off the main thread, which the writer thread
+/// may be waiting on to show another notification.
+#[cfg(target_os = "macos")]
+fn clicked(app: &AppHandle, target: &str) {
+    let target: Value = serde_json::from_str(target).unwrap_or_default();
+    let Some(writer) = target["click"].as_str().map(String::from) else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = with(&app.state::<App>(), |e| {
+            let origin = Origin { trigger: "notification".into(), run_id: None };
+            if let Err(error) = e.write(&writer, json!({ "ref": target["ref"] }), origin) {
+                e.error("notification", &writer, &format!("{error:#}"));
+            }
+            Ok(Value::Null)
+        });
+    });
+}
+
 fn settings(app: &AppHandle) -> Option<Settings> {
     app.state::<App>().engine.read().unwrap().as_ref().ok().map(|e| e.loaded().settings.clone())
 }
@@ -162,8 +180,10 @@ impl switchboard_core::Emitter for Forward {
                 let settings = settings(&self.0);
                 let focused = self.0.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false));
                 #[cfg(target_os = "macos")]
-                let shown =
-                    focused || notifications::show(title, body, settings.as_ref().map_or("", |s| s.sound.as_str()));
+                let shown = focused || {
+                    let target = json!({ "click": payload["click"], "ref": payload["ref"] }).to_string();
+                    notifications::show(title, body, settings.as_ref().map_or("", |s| s.sound.as_str()), &target)
+                };
                 #[cfg(not(target_os = "macos"))]
                 let shown = focused;
                 if !shown {
@@ -389,7 +409,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             notifications::init({
                 let handle = handle.clone();
-                move || forward(&handle)
+                move |target| {
+                    forward(&handle);
+                    clicked(&handle, &target);
+                }
             });
             let _ = app.notification().on_action(move |_| forward(&handle));
             Ok(())

@@ -183,7 +183,7 @@ export function Bubble({
           >
             {author ?? (role === 'user' ? 'User' : 'Agent')}
           </span>{' '}
-          {label && `· ${label}`}
+          · {label}
         </span>
         {(action || role !== 'user') && (
           <span style={{ marginLeft: 'auto', height: 0, display: 'flex', alignItems: 'center' }}>

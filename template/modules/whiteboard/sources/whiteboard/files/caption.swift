@@ -55,11 +55,16 @@ import AppKit
   }
 
   func place(over window: CGRect) {
-    guard window != self.window else { return }
+    let before = self.window
+    guard window != before else { return }
     self.window = window
-    stage.setFrame(window, display: true)
-    layout()
-    wake()
+    stage.move(to: window)
+    if window.size == before.size {
+      hits.setFrameOrigin(CGPoint(x: hits.frame.minX + window.minX - before.minX, y: hits.frame.minY + window.minY - before.minY))
+    } else {
+      layout()
+      wake()
+    }
   }
 
   func show(_ show: Bool) {

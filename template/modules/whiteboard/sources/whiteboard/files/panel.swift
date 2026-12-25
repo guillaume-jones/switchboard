@@ -28,4 +28,9 @@ final class Panel: NSPanel {
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     contentView!.wantsLayer = true
   }
+
+  /// Without drawing it again if it stays the same size.
+  func move(to frame: CGRect) {
+    if frame.size == self.frame.size { setFrameOrigin(frame.origin) } else { setFrame(frame, display: true) }
+  }
 }

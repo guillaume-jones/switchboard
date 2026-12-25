@@ -142,7 +142,7 @@ export function useBlockActions(actionsFor: (lines: string) => BlockAction[], on
           data-up={shown.style.bottom === undefined ? undefined : ''}
           role="menu"
           style={{ position: 'fixed', ...shown.style }}
-          onClickCapture={() => setShown(undefined)}
+          onClick={() => setShown(undefined)}
         >
           {actions.map(action => (
             <button key={action.label} type="button" role="menuitem" onClick={action.run}>

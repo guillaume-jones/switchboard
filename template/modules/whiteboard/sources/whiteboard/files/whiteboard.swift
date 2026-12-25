@@ -44,6 +44,15 @@ import AppKit
   private var words = ""
   private var undelivered = ""
   private var visible = false
+  /// Whether the panels are shown. They stay in the window's Space while another one shows, to slide back in with it.
+  private var isPlaced = false
+  /// Never moves within the window's Space, so it only appears elsewhere while that slides. Not there for a whole screen.
+  private var anchor: Panel?
+  /// Since when there is no window. Going in or out of full screen, it is missing for half a second.
+  private var goneSince: Date?
+  /// Since when the window shows without its Space's panels, as it went to another Space.
+  private var strayed: Date?
+  private var hasBeenMoved = false
   private var armed = false
   private let work = DispatchGroup()
   private let outbox: Outbox
@@ -79,6 +88,7 @@ import AppKit
       let place = $0.locationInWindow
       _ = draw($0, at: CGPoint(x: place.x - overlay.frame.minX, y: place.y - overlay.frame.minY))
     }
+    if target.display == nil { settle(anchor: Panel(frame: .zero)) }
     caption.onMute = { [unowned self] in mute() }
     caption.onClose = { onFinish("success", "Stopped") }
     speech.start { [weak self] in self?.heard($0) }
@@ -140,12 +150,22 @@ import AppKit
 
   private func follow() {
     guard onClosed == nil else { return }
-    guard let now = target.current else {
+    let found = target.current
+    let seen = anchor?.seen
+    // The Space slides, and the panels with it.
+    if let anchor, let seen, abs(seen.minX - anchor.frame.minX) > 0.5 || abs(seen.minY - anchor.frame.minY) > 0.5 { return }
+    let isAway = anchor != nil && seen == nil
+    guard let now = found else {
       if target.display != nil { return onFinish("success", "The screen was disconnected") }
       let exists = !(CGWindowListCopyWindowInfo(.optionIncludingWindow, target.id) as? [Any] ?? []).isEmpty
-      if exists { show(false) } else { onFinish("success", "The window was closed") }
-      return
+      goneSince = exists ? nil : goneSince ?? Date()
+      if let goneSince, Date().timeIntervalSince(goneSince) > 1.5 { return onFinish("success", "The window was closed") }
+      show(false, staying: isAway)
+      return arm()
     }
+    goneSince = nil
+    if isAway { return rejoin(now) }
+    (strayed, hasBeenMoved) = (nil, false)
     if now.frame != target.frame {
       overlay.move(to: flipped(now.frame))
       startChase()
@@ -153,6 +173,7 @@ import AppKit
     let changed = now.id != target.id || now.frame.size != target.frame.size
     if now.title != target.title && retitled == nil { retitled = Date() }
     target = now
+    if let anchor, anchor.screen != overlay.screen { settle(anchor: anchor) }
     // Above the Dock.
     let screen = now.display.flatMap { display in NSScreen.screens.first { $0.displayID == display } }
     caption.place(over: screen?.visibleFrame ?? flipped(now.frame))
@@ -182,11 +203,43 @@ import AppKit
     return front && onTop
   }
 
-  private func show(_ show: Bool) {
-    guard show != visible, drawing == nil else { return }
+  /// Keeps the panels in the window's Space, with an invisible one in the middle of it that shows when that slides.
+  private func settle(anchor: Panel) {
+    self.anchor = anchor
+    (overlay.collectionBehavior, caption.collectionBehavior, anchor.collectionBehavior) = (Panel.inSpace, Panel.inSpace, Panel.inSpace)
+    anchor.ignoresMouseEvents = true
+    anchor.orderOut(nil)
+    anchor.setFrame(CGRect(x: overlay.frame.midX.rounded(), y: overlay.frame.midY.rounded(), width: 1, height: 1), display: false)
+    anchor.orderFrontRegardless()
+  }
+
+  /// Takes the panels to the Space the window went to, or if they cannot go there, like maybe a full screen one, to all.
+  private func rejoin(_ now: Target) {
+    // At the end of a swipe, the window can still show for a moment.
+    guard let since = strayed else { return strayed = Date() }
+    guard Date().timeIntervalSince(since) > 0.3, drawing == nil else { return }
+    show(false)
+    overlay.move(to: flipped(now.frame))
+    if hasBeenMoved {
+      anchor?.orderOut(nil)
+      anchor = nil
+      (overlay.collectionBehavior, caption.collectionBehavior) = (Panel.everywhere, Panel.everywhere)
+    } else {
+      settle(anchor: anchor!)
+      (hasBeenMoved, strayed) = (true, nil)
+    }
+  }
+
+  private func show(_ show: Bool, staying: Bool = false) {
+    guard drawing == nil else { return }
+    let place = show || staying && isPlaced
+    if place != isPlaced {
+      isPlaced = place
+      if place { overlay.orderFrontRegardless() } else { overlay.orderOut(nil) }
+      caption.show(place)
+    }
+    guard show != visible else { return }
     visible = show
-    if show { overlay.orderFrontRegardless() } else { overlay.orderOut(nil) }
-    caption.show(show)
     update()
   }
 

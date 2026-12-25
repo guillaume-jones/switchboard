@@ -12,6 +12,9 @@ extension NSScreen {
 final class Panel: NSPanel {
   var onEvent: (NSEvent) -> Bool = { _ in false }
   var takesKeys = false
+  static let everywhere: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+  /// Slides with the Space it is shown in.
+  static let inSpace: NSWindow.CollectionBehavior = .fullScreenAuxiliary
   override var canBecomeKey: Bool { takesKeys }
   override func sendEvent(_ event: NSEvent) { if !onEvent(event) { super.sendEvent(event) } }
 
@@ -25,8 +28,15 @@ final class Panel: NSPanel {
     // Or it would fade out over the window switched to.
     animationBehavior = .none
     isReleasedWhenClosed = false
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    collectionBehavior = Self.everywhere
     contentView!.wantsLayer = true
+  }
+
+  /// Where it appears, which is elsewhere while its Space slides, or nil while that does not show.
+  var seen: CGRect? {
+    let window = (CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(windowNumber)) as? [[String: Any]])?.first
+    guard let window, window[kCGWindowIsOnscreen as String] as? Bool == true, let bounds = window[kCGWindowBounds as String] else { return nil }
+    return CGRect(dictionaryRepresentation: bounds as! CFDictionary).map(flipped)
   }
 
   /// Without drawing it again if it stays the same size.

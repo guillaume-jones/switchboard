@@ -18,6 +18,7 @@ import AppKit
   var onClose: () -> Void = {}
   var onMute: () -> Void = {}
   var level = NSWindow.Level.floating { didSet { [stage, hits].forEach { $0.level = level } } }
+  var collectionBehavior = Panel.everywhere { didSet { [stage, hits].forEach { $0.collectionBehavior = collectionBehavior } } }
   var listening = false { didSet { bubble.show(listening: listening, muted: muted) } }
   /// Puts a line through the dot.
   var muted = false { didSet { bubble.show(listening: listening, muted: muted) } }

@@ -1,0 +1,1 @@
+{ "timeouts": { "login": 600 }, "queue_expiry": { "auth": 0, "login": 0 } }

@@ -1,0 +1,8 @@
+#!/bin/zsh
+# claude.login: opens Claude's login page in the default browser of this Mac and waits until the login is done there.
+if ! claude auth login </dev/null >&2; then
+  print -r -- '{"outcome": "failure", "summary": "Claude login did not finish"}'
+  exit 1
+fi
+"$SOURCE_DIR/commands/auth" || exit 1
+print -r -- '{"outcome": "success", "summary": "Logged in to Claude"}'

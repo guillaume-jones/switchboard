@@ -43,6 +43,7 @@ import { Doc } from 'docs/lib/doc'
 import { GridTiles } from 'base/lib/tiles'
 import { useRemembered } from 'base/lib/memory'
 import { ImageView, isUnsent } from './lib/image'
+import { LoginWarning } from './lib/login'
 import { quoteSelection } from './lib/quote'
 import { parseReactions, Reactions, takeReactions, useReactions } from './lib/reactions'
 import { ChatArchived, dictateHotkey, useCancelDictation } from './lib/dictate'
@@ -902,6 +903,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
         </div>
       )}
       <div className="composer-footer">
+        {!backend && <LoginWarning />}
         <GridTiles grid="new-chat" props={{ scope }} id="new-chat" />
         {links.length > 0 && (
           <div className="todo-chips" style={{ marginBottom: 6 }}>
@@ -1875,6 +1877,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             )}
           </div>
           <div className="composer-footer">
+            {!session.backend && <LoginWarning />}
             <ChatArchived.Provider value={!!session.hidden}>
               {decision && <DecisionPanel session={session} decision={decision} onError={setError} />}
               <Composer

@@ -1,0 +1,4 @@
+#!/bin/zsh
+# claude.auth: saves whether Claude Code is logged in, with a login that has not expired (claude_login).
+logged_in=$(claude auth status --json | jq -e 'if .loggedIn and (.loginExpiresAt == null or (.loginExpiresAt | sub("\\.\\d+"; "") | fromdate) > now) then 1 else 0 end') || exit 1
+"$SWB" write claude.login_set logged_in=$logged_in

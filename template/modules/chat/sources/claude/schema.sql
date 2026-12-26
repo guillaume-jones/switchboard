@@ -3,3 +3,9 @@ CREATE TABLE usage (
   raw TEXT NOT NULL,
   fetched_at INTEGER NOT NULL
 );
+
+CREATE TABLE login (
+  id INTEGER PRIMARY KEY NOT NULL,
+  logged_in INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL
+);

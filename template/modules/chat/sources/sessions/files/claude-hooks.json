@@ -15,7 +15,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\""
+            "command": "/bin/dash \"${SWITCHBOARD_HOME:-$HOME/.switchboard}/modules/chat/sources/sessions/files/hook\"",
+            "timeout": 10
           }
         ]
       }

@@ -9,9 +9,8 @@ extension [String] {
 enum Command {
   case send, autosend, autodraw, undo, reset, stop, start, quit
 
-  // Between its words there can be punctuation and marks. With an article it is what someone talks about: "the whiteboard undo".
+  // Between its words there can be punctuation and marks.
   private static let pattern = #/
-    (?<article> \b (?: the | this | that | a | my | your | our ) \s+ )?
     \b (?: whit e? | wide | why | right ) (?: ['’]? s )? [\s\-]? (?: board | bored | bord ) (?: ['’]? s )?
     (?: [^\w\[] | \[\d+\] )*
     (?:
@@ -29,7 +28,7 @@ enum Command {
 
   /// The last one in a text, with what was said before and after it. Marks within it go before.
   static func last(in text: String) -> (command: Command, before: String, after: String)? {
-    guard let match = text.matches(of: pattern).last(where: { $0.output.article == nil }) else { return nil }
+    guard let match = text.matches(of: pattern).last else { return nil }
     let found = match.output
     let said: [(Substring?, Command)] = [
       (found.send, .send), (found.autosend, .autosend), (found.autodraw, .autodraw), (found.quit, .quit), (found.reset, .reset),

@@ -9,6 +9,8 @@ import AppKit
   private var images = 0
   /// The last screenshot sent of what was then the current page.
   private var shown: CGImage?
+  /// The address of the last screenshot sent, if it had one.
+  private var lastURL: String?
 
   /// `command` is given each message on its input, and prints what went wrong if it fails.
   init(folder: URL, command: [String]) { (self.folder, self.command) = (folder, command) }
@@ -20,7 +22,7 @@ import AppKit
       let error = Self.save(screenshots) ?? Self.run(command, message)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          if error != nil { self.shown = nil }
+          if error != nil { (self.shown, self.lastURL) = (nil, nil) }
           done(error)
         }
       }
@@ -50,7 +52,9 @@ import AppKit
       let url = folder.appendingPathComponent("\(images).png")
       let drawn = marks.filter { $0.page === page }
       let which = pages.count > 1 && !drawn.isEmpty ? " with \(drawn.map { Transcript.tag($0.number) }.joined(separator: " "))" : ""
-      lines.append("Screenshot\(which) of \(page.url ?? page.title): \(url.path)")
+      let source = page.url != nil && page.url == lastURL ? "same website" : page.url ?? page.title
+      lastURL = page.url
+      lines.append("Screenshot\(which) of \(source): \(url.path)")
       screenshots.append((url, crop(drawn.isEmpty ? image : annotate(image, drawn), of: page, with: drawn)))
     }
     if isShown { lines.append("Screenshot: same as previous.") }

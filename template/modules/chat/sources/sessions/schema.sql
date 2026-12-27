@@ -211,7 +211,7 @@ CREATE TABLE streams (
   started_at TEXT NOT NULL
 );
 
--- Files and the terminal open in a chat's preview (`terminal` or `doc:<path>`); closed ones keep `closed_at` so they can be reopened.
+-- Files and the terminal open in a chat's preview (`terminal`, `diff` or `doc:<path>`); closed ones keep `closed_at` so they can be reopened.
 CREATE TABLE previews (
   session TEXT NOT NULL,
   tab TEXT NOT NULL,
@@ -268,6 +268,7 @@ CREATE TABLE search_commands (
 );
 CREATE INDEX search_commands_pending ON search_commands (at) WHERE parsed_at IS NULL;
 CREATE INDEX search_commands_at ON search_commands (at);
+CREATE INDEX search_commands_session ON search_commands (session, cwd, at);
 
 -- Whether a folder typed into a folder field exists, as last checked by sessions.check-folder.
 CREATE TABLE folder_checks (

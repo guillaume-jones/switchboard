@@ -563,3 +563,209 @@
   transform-origin: top;
   animation-name: folder-list-down;
 }
+.diff-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.diff-strip {
+  position: relative;
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 6px 8px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--border);
+}
+.diff-root {
+  flex: none;
+  max-width: 300px;
+}
+.diff-badge {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--warn);
+  font-size: 11px;
+}
+.diff-dim {
+  color: var(--muted);
+  font-weight: 400;
+}
+:root .diff-commit {
+  position: relative;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  max-width: 190px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.diff-commit > .ellipsis {
+  max-width: 100%;
+}
+.diff-commit > .diff-dim {
+  font-size: 11px;
+}
+.diff-commit[data-base]:not(:first-child) {
+  margin-left: 9px;
+}
+.diff-commit[data-base]:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 4px -8px;
+  border-left: 2px solid var(--border);
+}
+.diff-summary {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.diff-summary > .ellipsis {
+  flex: 1;
+  color: var(--fg);
+}
+.diff-counts {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.diff-counts [data-type='+'] {
+  color: var(--good);
+}
+.diff-counts [data-type='-'] {
+  color: color-mix(in srgb, var(--bad) 75%, #fff);
+}
+.diff-error {
+  padding: 6px 12px;
+  color: var(--bad);
+}
+.diff-files {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+.diff-file {
+  --gutter: calc(var(--digits) * 1ch + 32px);
+  padding-bottom: 14px;
+  font:
+    12px/19px ui-monospace,
+    monospace;
+}
+:root .diff-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  min-height: 32px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 12px 0 10px;
+  border: none;
+  border-radius: 0;
+  background: var(--raised);
+  font:
+    13px/1.45 system-ui,
+    -apple-system,
+    sans-serif;
+}
+:root .diff-file-head:active {
+  transform: none;
+}
+.diff-file-name {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.diff-file-folder {
+  flex: 1 1 0;
+  direction: rtl;
+  text-align: left;
+  color: var(--muted);
+  font-size: 12px;
+}
+.diff-status {
+  color: var(--muted);
+  font-size: 11px;
+}
+.diff-line {
+  position: relative;
+  min-height: 19px;
+  padding: 0 12px 0 calc(var(--gutter) + var(--hang, 0ch));
+  text-indent: calc(-1 * var(--hang, 0ch));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+.diff-line::before {
+  content: attr(data-number);
+  position: absolute;
+  left: 0;
+  width: calc(var(--gutter) - 22px);
+  text-indent: 0;
+  text-align: right;
+  color: var(--muted);
+  opacity: 0.7;
+}
+.diff-line:is([data-type='+'], [data-type='-'])::after {
+  position: absolute;
+  top: 0;
+  left: calc(var(--gutter) - 14px);
+  text-indent: 0;
+  color: var(--sign);
+}
+.diff-line[data-type='+'] {
+  --sign: var(--good);
+  background: color-mix(in srgb, var(--good) 13%, transparent);
+  box-shadow: inset 3px 0 var(--good);
+}
+.diff-line[data-type='+']::after {
+  content: '+';
+}
+.diff-line[data-type='-'] {
+  --sign: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+  box-shadow: inset 3px 0 var(--bad);
+}
+.diff-line[data-type='-']::after {
+  content: '−';
+}
+.diff-line mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--sign) 38%, transparent);
+  color: inherit;
+}
+.diff-line:is([data-type='@'], [data-type='\\']) {
+  color: var(--muted);
+}
+.diff-line[data-type='@'] {
+  overflow: hidden;
+  background: color-mix(in srgb, var(--info) 7%, transparent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff-line[data-type='@']::before {
+  content: '⋯';
+}
+.diff-note {
+  padding: 8px 12px;
+  color: var(--muted);
+  font-family: system-ui, sans-serif;
+}
+:root[data-mobile] .diff-file-head {
+  min-height: 44px;
+}

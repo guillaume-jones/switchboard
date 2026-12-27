@@ -42,6 +42,7 @@ import { FindBar } from 'base/lib/find'
 import { Doc } from 'docs/lib/doc'
 import { GridTiles } from 'base/lib/tiles'
 import { useRemembered } from 'base/lib/memory'
+import { Diff } from './lib/diff'
 import { ImageView, isUnsent } from './lib/image'
 import { LoginWarning } from './lib/login'
 import { quoteSelection } from './lib/quote'
@@ -1363,7 +1364,7 @@ function useTranscriptItems({
 }
 
 /**
- * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal` or `doc:<path>` (a Markdown, .txt or image file, or an unsent image), and those closed, latest
+ * Preview tabs (`sessions_previews`, and per client `sessions_preview_state`): `terminal`, `diff` or `doc:<path>` (a Markdown, .txt or image file, or an unsent image), and those closed, latest
  * last. On phones, `shown` false shows the chat.
  */
 type PreviewState = { tabs: string[]; active?: string; shown: boolean; closed: string[] }
@@ -1582,6 +1583,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   useActions({
     find,
     quote: () => quoteSelection(card.current),
+    diff: () => openTab('diff'),
     dictate: dictateHotkey,
     ...(cancelDictation && { cancel_dictation: cancelDictation }),
     reopen_tab: () => {
@@ -1738,6 +1740,12 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 onClick: () => openTerminal(),
               },
               !loading && {
+                label: 'Diff of the worktrees used here',
+                text: 'Open diff',
+                icon: <Icon name="diff" size={14} />,
+                onClick: () => openTab('diff'),
+              },
+              !loading && {
                 label: session.hidden ? 'Unarchive' : 'Archive',
                 icon: <ArchiveIcon unarchive={!!session.hidden} />,
                 onClick: () => (session.hidden ? mutate('sessions.unhide', { id }) : archive(id, true)).catch(fail),
@@ -1776,6 +1784,13 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                 label: 'Terminal',
                 icon: <TerminalIcon size={12} />,
                 content: <CardSlot component="term/Terminal" props={terminalProps} id={`${slot ?? id}/terminal`} />,
+              }
+            if (tab === 'diff')
+              return {
+                key: tab,
+                label: 'Diff',
+                icon: <Icon name="diff" />,
+                content: <Diff key={id} session={id} activity={`${last?.uuid} ${session.status}`} />,
               }
             const path = tab.slice('doc:'.length)
             const unsent = isUnsent(path)

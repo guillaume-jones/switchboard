@@ -1,0 +1,174 @@
+#!/usr/bin/env -S python3 -I
+"""diffs.refresh {session, root?, rev?, commits?, all?}: finds the git worktrees a session and its subagents worked in, and
+stores each one's branch, latest commits (at least `commits`) and default diff, plus the diff of `rev` in `root`.
+Reads `root` (default: the last one written in) first, then those used since they were last read, or every one with `all`.
+Commits' diffs are read once; uncommitted changes, untracked files included, every time."""
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+
+SWB = os.environ.get("SWB", "swb")
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+FIRST_COMMITS = 50
+MAX_FILE_LINES = 5000
+MAX_PATCH = 3_000_000
+DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "-M", "-U3", "--diff-algorithm=histogram", "--src-prefix=a/", "--dst-prefix=b/"]
+
+
+def swb(*args, payload=None):
+    done = subprocess.run([SWB, *args], input=payload, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(done.stderr or f"swb {args[0]} {args[1]} failed")
+    return done.stdout
+
+
+def git(root, *args, index=None, stdin=None, check=True):
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    if index:
+        env["GIT_INDEX_FILE"] = index
+    # Files over bigFileThreshold count as binary, so a stray data dump can't stall the diff.
+    done = subprocess.run(["git", "-C", root, "-c", "core.quotepath=off", "-c", "core.bigFileThreshold=1m", *args],
+                          input=stdin, capture_output=True, env=env, timeout=30)
+    if check and done.returncode:
+        raise RuntimeError(done.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
+    return done.stdout.decode(errors="replace")
+
+
+def toplevel(folder, known={}):
+    if folder not in known:
+        parent = os.path.dirname(folder)
+        known[folder] = folder if os.path.exists(os.path.join(folder, ".git")) else toplevel(parent) if parent != folder else None
+    return known[folder]
+
+
+def find_worktrees(session):
+    found = {}
+    for row in json.loads(swb("query", "sessions.work_folders", f"session={session}")):
+        folder = os.path.dirname(row["path"]) if row["wrote"] else row["path"]
+        root = os.path.isdir(folder) and toplevel(os.path.realpath(folder))
+        if not root:
+            continue
+        tree = found.setdefault(root, {"root": root, "first_at": row["first_at"], "last_at": row["last_at"], "wrote_at": None})
+        tree["first_at"] = min(filter(None, (tree["first_at"], row["first_at"])), default=None)
+        tree["last_at"] = max(filter(None, (tree["last_at"], row["last_at"])), default=None)
+        if row["wrote"]:
+            tree["wrote_at"] = max(tree["wrote_at"] or "", row["last_at"])
+    return list(found.values())
+
+
+def describe(root, count):
+    lines = git(root, "status", "--porcelain=v2", "--branch", "--untracked-files=all").splitlines()
+    head = dict(line[2:].split(" ", 1) for line in lines if line.startswith("# branch."))
+    changed = [line for line in lines if not line.startswith("#")]
+    born = head["branch.oid"] != "(initial)"
+    commits = []
+    if born:
+        log = git(root, "log", "--first-parent", f"-{count}", "--format=%H%x00%ct%x00%an%x00%s")
+        commits = [dict(zip(("sha", "at", "author", "subject"), line.split("\0"))) for line in log.split("\n") if line]
+    base = next(filter(None, (git(root, "merge-base", "HEAD", ref, check=False).strip()
+                              for ref in ("origin/HEAD", "origin/main", "origin/master", "main", "master"))), None) if born else None
+    return {
+        "branch": None if head["branch.head"] == "(detached)" else head["branch.head"],
+        "changes": len(changed),
+        "base": base,
+        "rev": "work" if changed else commits[0]["sha"] if commits else None,
+        "commits": json.dumps(commits, ensure_ascii=False),
+    }
+
+
+def diff_work(root):
+    born = git(root, "rev-parse", "--verify", "-q", "HEAD", check=False).strip()
+    untracked = [f for f in git(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if f and not f.endswith("/")]
+    with tempfile.TemporaryDirectory() as scratch:
+        index = None
+        if untracked:
+            index = os.path.join(scratch, "index")
+            real = os.path.join(root, git(root, "rev-parse", "--git-path", "index").strip())
+            if os.path.exists(real):
+                shutil.copyfile(real, index)
+            git(root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul",
+                index=index, stdin="\0".join(untracked).encode())
+        return git(root, "diff", *DIFF, born or EMPTY_TREE, "--", index=index)
+
+
+def diff_commit(root, sha):
+    return git(root, "show", "--format=", "--diff-merges=first-parent", *DIFF, sha, "--")
+
+
+def parse(patch):
+    files, size = [], 0
+    for section in re.split(r"^(?=diff --git )", patch, flags=re.M)[1:]:
+        at = re.search(r"^@@ ", section, re.M)
+        head, hunks = (section[:at.start()], section[at.start():].rstrip("\n")) if at else (section, "")
+
+        def field(pattern):
+            match = re.search(pattern, head, re.M)
+            return match and match[1].rstrip("\t").strip('"')
+
+        old, new = field(r'^--- "?a/(.*)'), field(r'^\+\+\+ "?b/(.*)')
+        renamed = field(r"^rename from (.*)")
+        path = field(r"^rename to (.*)") or new or old or field(r'^diff --git .* "?b/(.*)')
+        lines = hunks.split("\n") if hunks else []
+        cut = max(0, len(lines) - MAX_FILE_LINES)
+        if cut:
+            hunks = "\n".join(lines[:MAX_FILE_LINES])
+        if size + len(hunks) > MAX_PATCH:
+            hunks, cut = "", len(lines)
+        size += len(hunks)
+        files.append({
+            "path": path,
+            "old": renamed,
+            "status": "added" if "\nnew file mode" in head else "deleted" if "\ndeleted file mode" in head else "renamed" if renamed else "modified",
+            "binary": bool(re.search(r"^Binary files ", head, re.M)),
+            "adds": sum(line.startswith("+") for line in lines),
+            "dels": sum(line.startswith("-") for line in lines),
+            "hunks": hunks,
+            "cut": cut,
+        })
+    return files
+
+
+def main():
+    arg = lambda name: os.environ.get(f"SWB_ARG_{name}", "")
+    session, picked_root, picked_rev = arg("SESSION"), arg("ROOT"), arg("REV")
+    if picked_rev and not re.fullmatch(r"work|[0-9a-f]{40,64}", picked_rev):
+        sys.exit(f"not a commit: {picked_rev}")
+    trees = find_worktrees(session)
+    stored = {row["root"]: row for row in json.loads(swb("query", "diffs_worktrees", f"session={session}"))}
+    roots = json.dumps([tree["root"] for tree in trees])
+    loaded = {(row["root"], row["rev"]): row["hash"] for row in json.loads(swb("query", "diffs.loaded", f"roots={json.dumps(roots)}"))}
+
+    def read(tree):
+        root = tree["root"]
+        count = max(FIRST_COMMITS, len(json.loads(stored[root]["commits"])) if root in stored else 0, int(arg("COMMITS") or 0) if root == picked_root else 0)
+        patches, used = [], []
+        try:
+            tree.update(describe(root, count))
+            for rev in {tree["rev"], picked_rev if root == picked_root else None} - {None, ""}:
+                used.append({"root": root, "rev": rev})
+                if rev != "work" and (root, rev) in loaded:
+                    continue
+                files = json.dumps(parse(diff_work(root) if rev == "work" else diff_commit(root, rev)), ensure_ascii=False)
+                digest = hashlib.sha1(files.encode()).hexdigest()
+                if loaded.get((root, rev)) != digest:
+                    patches.append({"root": root, "rev": rev, "hash": digest, "files": files})
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            tree["error"] = str(error)[:500]
+        return {"changes": 0, "commits": "[]", **tree}, patches, used
+
+    trees.sort(key=lambda tree: (tree["root"] == picked_root, tree["wrote_at"] or "", tree["last_at"] or ""), reverse=True)
+    due = [tree for tree in trees[1:] if arg("ALL") or tree["last_at"] != stored.get(tree["root"], {}).get("last_at")]
+    with ThreadPoolExecutor(8) as pool:
+        for batch in filter(None, (trees[:1], due)):
+            results = list(pool.map(read, batch))
+            swb("write", "diffs.refreshed", payload=json.dumps({
+                "session": session,
+                "roots": [tree["root"] for tree in trees],
+                "worktrees": [tree for tree, _, _ in results],
+                "patches": [patch for _, patches, _ in results for patch in patches],
+                "used": [use for _, _, used in results for use in used],
+            }, ensure_ascii=False))
+    if not trees:
+        swb("write", "diffs.refreshed", payload=json.dumps({"session": session, "roots": [], "worktrees": [], "patches": [], "used": []}))
+
+
+main()

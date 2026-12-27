@@ -26,7 +26,15 @@ CREATE TABLE patches (
   rev TEXT NOT NULL,
   hash TEXT NOT NULL,
   loaded_at INTEGER NOT NULL,
-  files TEXT NOT NULL, -- JSON array of {path, old, status, binary, adds, dels, hunks, cut}
+  files TEXT NOT NULL, -- JSON array of {path, old, status, binary, adds, dels, hunks, cut, image}
   PRIMARY KEY (root, rev)
 );
 CREATE INDEX patches_loaded ON patches (loaded_at);
+
+-- Versions of changed images, by git blob id, as last read by diffs.image.
+CREATE TABLE images (
+  id TEXT PRIMARY KEY NOT NULL,
+  loaded_at INTEGER NOT NULL,
+  data TEXT NOT NULL -- base64
+);
+CREATE INDEX images_loaded ON images (loaded_at);

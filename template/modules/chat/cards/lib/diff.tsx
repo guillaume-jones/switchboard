@@ -7,11 +7,11 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { run, useQuery } from 'switchboard'
 import { Icon } from 'base/lib/icons'
+import { IMAGE } from 'base/lib/markdown'
 import { short, Spinner } from './sessions'
 
 const REFRESH_EVERY = 2500
@@ -20,8 +20,9 @@ const CHUNK = 60
 const LINE = 19
 const SHORT_LINE = 30
 const MAX_HANG = 24
+const MAX_LINE = 2000
+const COLUMN = 7.25
 const DRAW_AHEAD = '1200px 0px'
-const COLLAPSE_OVER = 1500
 
 type Commit = { sha: string; at: string; author: string; subject: string }
 type Worktree = {
@@ -45,6 +46,8 @@ type FileDiff = {
   dels: number
   hunks: string
   cut: number
+  /** For an image, the blob ids of its two versions. */
+  image?: { before: string | null; after: string | null }
 }
 type Line = { type: string; number?: number; text: string; mark?: [number, number] }
 
@@ -66,11 +69,11 @@ const age = (seconds: number) => {
   return size ? `${Math.floor(past / size)}${unit}` : 'now'
 }
 
-/** Wrapped lines continue two columns right of their own indentation. Short lines, which never wrap, skip it. */
+/** Columns by which a wrapped line's continuation is indented: two more than the line itself. */
 const hang = (text: string) => {
-  if (text.length < SHORT_LINE) return
-  const columns = [.../^\s*/.exec(text)![0]].reduce((sum, c) => sum + (c === '\t' ? 4 : 1), 2)
-  return { '--hang': `${Math.min(columns, MAX_HANG)}ch` } as CSSProperties
+  let columns = 2
+  for (let i = 0; columns < MAX_HANG && (text[i] === ' ' || text[i] === '\t'); i++) columns += text[i] === '\t' ? 4 : 1
+  return Math.min(columns, MAX_HANG)
 }
 
 const WORD = /[\w\ud800-\udfff]/
@@ -96,7 +99,10 @@ function parseLines(hunks: string) {
   let after = 0
   for (const raw of hunks.split('\n')) {
     const type = raw[0]
-    const text = raw.slice(1).replace(/\r$/, '')
+    const text =
+      raw.length > MAX_LINE
+        ? `${raw.slice(1, MAX_LINE)}… ${(raw.length - MAX_LINE).toLocaleString()} more characters`
+        : raw.slice(1, raw.endsWith('\r') ? -1 : undefined)
     if (type === '@') {
       const [, from, to, context] = /^@@ -(\d+)\S* \+(\d+)\S* @@ ?(.*)/.exec(raw) ?? []
       before = Number(from)
@@ -121,73 +127,201 @@ function parseLines(hunks: string) {
   return lines
 }
 
-type Watch = (element: Element, onNear: (near: boolean) => void) => () => void
-const Near = createContext<Watch>(() => () => {})
+type Box = { lines: Line[]; drawn: boolean }
+type Drawing = { show: (body: HTMLElement, hunks: string) => void; clear: (body: HTMLElement) => void }
 
-function useNear(): Watch {
-  const [watch] = useState((): Watch => {
-    const watched = new Map<Element, (near: boolean) => void>()
-    let observer: IntersectionObserver | undefined
-    return (element, onNear) => {
-      observer ??= new IntersectionObserver(
-        seen => seen.forEach(entry => watched.get(entry.target)?.(entry.isIntersecting)),
-        { root: element.closest('.diff-files'), rootMargin: DRAW_AHEAD },
-      )
-      watched.set(element, onNear)
-      observer.observe(element)
-      return () => {
-        watched.delete(element)
-        observer?.unobserve(element)
-        if (watched.size) return
-        observer?.disconnect()
-        observer = undefined
-      }
-    }
-  })
-  return watch
+const drawLine = ({ type, number, text, mark }: Line) => {
+  const line = document.createElement('div')
+  line.className = 'diff-line'
+  line.dataset.type = type
+  if (number) line.dataset.number = String(number)
+  if (text.length > SHORT_LINE) line.style.setProperty('--hang', `${hang(text)}ch`)
+  if (mark) {
+    const changed = document.createElement('mark')
+    changed.textContent = text.slice(...mark)
+    line.append(text.slice(0, mark[0]), changed, text.slice(mark[1]))
+  } else line.textContent = text
+  return line
 }
 
-/** Lines drawn only while near the viewport, else an empty box of their last or estimated height. */
-const Chunk = memo(function Chunk({ lines }: { lines: Line[] }) {
-  const watch = useContext(Near)
-  const box = useRef<HTMLDivElement>(null)
-  const [near, setNear] = useState(false)
-  const height = useRef(lines.length * LINE)
-  useEffect(
-    () =>
-      watch(box.current!, next => {
-        if (!next && box.current?.childElementCount) height.current = box.current.offsetHeight
-        setNear(next)
-      }),
-    [watch],
-  )
+/**
+ * Draws lines straight into the page, not through React: a file is parsed once near the viewport, into boxes of `CHUNK`
+ * lines filled only while near it. Until then its height is estimated, and its title doesn't stick.
+ * Each batch of boxes is written first and measured once after, and boxes that grew above the viewport scroll it along.
+ */
+function createDrawing(): Drawing {
+  const boxes = new Map<Element, Box>()
+  const files = new Map<Element, { hunks: string; parsed: boolean }>()
+  let observer: IntersectionObserver | undefined
+  let scroller: HTMLElement | null = null
+  let columns = 80
+
+  const fill = (element: Element, box: Box) => {
+    const drawn = document.createDocumentFragment()
+    for (const line of box.lines) drawn.append(drawLine(line))
+    element.replaceChildren(drawn)
+    ;(element as HTMLElement).style.height = ''
+    box.drawn = true
+  }
+  const estimate = (lines: Line[]) =>
+    lines.reduce((rows, { type, text }) => {
+      if (type === '@' || text.length <= columns) return rows + 1
+      return rows + 1 + Math.ceil((text.length - columns) / Math.max(10, columns - hang(text)))
+    }, 0) * LINE
+
+  const drop = (element: Element) => {
+    boxes.delete(element)
+    observer?.unobserve(element)
+  }
+  const split = (body: HTMLElement, hunks: string) => {
+    const lines = parseLines(hunks)
+    const last = lines.findLast(line => line.number)?.number ?? 0
+    body.style.setProperty('--digits', String(String(last).length))
+    body.style.height = ''
+    const count = Math.ceil(lines.length / CHUNK)
+    while (body.childElementCount > count) {
+      drop(body.lastElementChild!)
+      body.lastElementChild!.remove()
+    }
+    for (let i = 0; i < count; i++) {
+      const part = lines.slice(i * CHUNK, (i + 1) * CHUNK)
+      const existing = body.children[i] as HTMLElement | undefined
+      const box = existing && boxes.get(existing)
+      if (box?.drawn) {
+        box.lines = part
+        fill(existing!, box)
+        continue
+      }
+      const element = existing ?? document.createElement('div')
+      element.style.height = `${estimate(part)}px`
+      boxes.set(element, { lines: part, drawn: false })
+      if (existing) continue
+      element.className = 'diff-box'
+      body.append(element)
+      observer?.observe(element)
+    }
+  }
+
+  const onSeen = (entries: IntersectionObserverEntry[]) => {
+    const top = scroller?.getBoundingClientRect().top ?? 0
+    const resized: { element: Element; before: number; above: boolean }[] = []
+    for (const { target, isIntersecting, boundingClientRect } of entries) {
+      const file = files.get(target)
+      const box = boxes.get(target)
+      const change = { element: target, before: boundingClientRect.height, above: boundingClientRect.top < top }
+      if (file) {
+        target.parentElement?.toggleAttribute('data-near', isIntersecting)
+        if (!isIntersecting || file.parsed) continue
+        split(target as HTMLElement, file.hunks)
+        file.parsed = true
+        resized.push(change)
+      } else if (box && box.drawn !== isIntersecting) {
+        if (isIntersecting) {
+          fill(target, box)
+          resized.push(change)
+        } else {
+          box.drawn = false
+          target.replaceChildren()
+          ;(target as HTMLElement).style.height = `${boundingClientRect.height}px`
+        }
+      }
+    }
+    let grown = 0
+    for (const { element, before, above } of resized)
+      if (above) grown += element.getBoundingClientRect().height - before
+    if (scroller && Math.abs(grown) >= 1) scroller.scrollTop += grown
+  }
+
+  return {
+    show(body, hunks) {
+      if (!observer) {
+        scroller = body.closest<HTMLElement>('.diff-files')
+        observer = new IntersectionObserver(onSeen, { root: scroller, rootMargin: DRAW_AHEAD })
+        columns = Math.max(20, Math.floor(((scroller?.clientWidth ?? 600) - 70) / COLUMN))
+      }
+      const file = files.get(body)
+      if (file?.parsed) return split(body, hunks)
+      let rows = 0
+      for (let at = 0; at >= 0; at = hunks.indexOf('\n', at + 1)) rows++
+      body.style.height = `${rows * LINE}px`
+      files.set(body, { hunks, parsed: false })
+      if (!file) observer.observe(body)
+    },
+    clear(body) {
+      for (const element of body.children) drop(element)
+      body.replaceChildren()
+      files.delete(body)
+      observer?.unobserve(body)
+      if (files.size) return
+      observer?.disconnect()
+      observer = undefined
+    },
+  }
+}
+
+const Drawer = createContext<Drawing>(createDrawing())
+
+/** A file's lines; when `hunks` changes, only the boxes on screen are redrawn. */
+const Lines = memo(function Lines({ hunks }: { hunks: string }) {
+  const drawing = useContext(Drawer)
+  const body = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => drawing.show(body.current!, hunks), [drawing, hunks])
   useLayoutEffect(() => {
-    const element = box.current
-    const scroller = element?.closest('.diff-files')
-    if (!near || !element || !scroller) return
-    const grown = element.offsetHeight - height.current
-    height.current = element.offsetHeight
-    if (grown && element.getBoundingClientRect().top < scroller.getBoundingClientRect().top) scroller.scrollTop += grown
-  }, [near])
-  return (
-    <div ref={box} style={near ? undefined : { height: height.current }}>
-      {near &&
-        lines.map(({ type, number, text, mark }, i) => (
-          <div key={i} className="diff-line" data-type={type} data-number={number} style={hang(text)}>
-            {mark ? (
-              <>
-                {text.slice(0, mark[0])}
-                <mark>{text.slice(...mark)}</mark>
-                {text.slice(mark[1])}
-              </>
-            ) : (
-              text
-            )}
-          </div>
-        ))}
-    </div>
-  )
+    const element = body.current!
+    return () => drawing.clear(element)
+  }, [drawing])
+  return <div ref={body} className="diff-lines" />
 })
+
+/** One version of a changed image, read by `diffs.image` once near the viewport, in a box of fixed height. */
+function ImageVersion({ root, path, id, label }: { root: string; path: string; id: string; label: string }) {
+  const box = useRef<HTMLElement>(null)
+  const [near, setNear] = useState(false)
+  const [runId, setRunId] = useState('')
+  const [error, setError] = useState('')
+  const [size, setSize] = useState('')
+  const rows = useQuery<{ data: string }>('diffs.blob', { id: near ? id : '' })
+  const failed = useQuery<{ state: string }>('core_runs', { id: runId })?.[0]?.state === 'failure'
+  const missing = near && rows?.length === 0
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      seen => {
+        if (!seen.some(entry => entry.isIntersecting)) return
+        setNear(true)
+        observer.disconnect()
+      },
+      { root: box.current!.closest('.diff-files'), rootMargin: DRAW_AHEAD },
+    )
+    observer.observe(box.current!)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (missing) run('diffs.image', { root, path, id }).then(setRunId, (e: Error) => setError(e.message))
+  }, [missing, root, path, id])
+  const type = IMAGE.exec(path)?.[1].toLowerCase().replace('jpg', 'jpeg').replace('svg', 'svg+xml')
+  const data = near && rows?.[0]?.data
+  return (
+    <figure ref={box} data-label={label}>
+      <figcaption>
+        {label}
+        <span className="diff-dim">{size}</span>
+      </figcaption>
+      <div>
+        {data ? (
+          <img
+            src={`data:image/${type};base64,${data}`}
+            alt={`${label}: ${name(path)}`}
+            onLoad={e => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
+          />
+        ) : error || failed ? (
+          error || 'Could not load the image'
+        ) : (
+          <Spinner />
+        )}
+      </div>
+    </figure>
+  )
+}
 
 const FileSection = memo(function FileSection({
   path,
@@ -198,27 +332,30 @@ const FileSection = memo(function FileSection({
   dels,
   hunks,
   cut,
+  root,
+  before,
+  after,
   open,
   onToggle,
-}: FileDiff & { open: boolean; onToggle: (path: string, open: boolean) => void }) {
+}: Omit<FileDiff, 'image'> & {
+  root: string
+  before?: string | null
+  after?: string | null
+  open: boolean
+  onToggle: (path: string, open: boolean) => void
+}) {
   const section = useRef<HTMLElement>(null)
-  const { chunks, digits } = useMemo(() => {
-    const lines = open ? parseLines(hunks) : []
-    return {
-      chunks: Array.from({ length: Math.ceil(lines.length / CHUNK) }, (_, i) =>
-        lines.slice(i * CHUNK, (i + 1) * CHUNK),
-      ),
-      digits: String(lines.reduce((most, line) => Math.max(most, line.number ?? 0), 0)).length,
-    }
-  }, [hunks, open])
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
-  const note = binary
-    ? 'Binary or over 1 MB'
-    : cut
-      ? `${cut.toLocaleString()} more lines not shown`
-      : !hunks && (status === 'renamed' ? 'Renamed without changes' : 'No text changes')
+  const image = !!(before || after)
+  const note = image
+    ? ''
+    : binary
+      ? 'Binary or over 1 MB'
+      : cut
+        ? `${cut.toLocaleString()} more lines not shown`
+        : !hunks && (status === 'renamed' ? 'Renamed without changes' : 'No text changes')
   return (
-    <section ref={section} className="diff-file" style={{ '--digits': digits } as CSSProperties}>
+    <section ref={section} className="diff-file">
       <button
         className="diff-file-head"
         aria-expanded={open}
@@ -240,9 +377,15 @@ const FileSection = memo(function FileSection({
       </button>
       {open && (
         <>
-          {chunks.map((lines, i) => (
-            <Chunk key={i} lines={lines} />
-          ))}
+          {hunks && <Lines hunks={hunks} />}
+          {image && (
+            <div className="diff-images">
+              {before && (
+                <ImageVersion root={root} path={old ?? path} id={before} label={after ? 'Before' : 'Deleted'} />
+              )}
+              {after && <ImageVersion root={root} path={path} id={after} label={before ? 'After' : 'Added'} />}
+            </div>
+          )}
           {note && <div className="diff-note">{note}</div>}
         </>
       )}
@@ -257,13 +400,23 @@ const Counts = ({ adds, dels }: { adds: number; dels: number }) => (
   </span>
 )
 
-/** A diff's files stacked in one scroller. Files of over 1500 changed lines start collapsed. */
-function Files({ files, title, onRefresh }: { files: FileDiff[]; title: string; onRefresh: () => void }) {
+/** A diff's files stacked in one scroller. */
+function Files({
+  root,
+  files,
+  title,
+  onRefresh,
+}: {
+  root: string
+  files: FileDiff[]
+  title: string
+  onRefresh: () => void
+}) {
   const [every, setEvery] = useState<boolean>()
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const [toggle] = useState(() => (path: string, open: boolean) => setToggled(all => ({ ...all, [path]: open })))
-  const watch = useNear()
-  const isOpen = (file: FileDiff) => toggled[file.path] ?? every ?? file.adds + file.dels <= COLLAPSE_OVER
+  const [drawing] = useState(createDrawing)
+  const isOpen = (file: { path: string }) => toggled[file.path] ?? every ?? true
   const anyOpen = files.some(isOpen)
   return (
     <>
@@ -288,14 +441,22 @@ function Files({ files, title, onRefresh }: { files: FileDiff[]; title: string; 
           <Icon name="sync" size={14} />
         </button>
       </div>
-      <Near.Provider value={watch}>
+      <Drawer.Provider value={drawing}>
         <div className="diff-files">
-          {files.map(file => (
-            <FileSection key={file.path} {...file} open={isOpen(file)} onToggle={toggle} />
+          {files.map(({ image, ...file }) => (
+            <FileSection
+              key={file.path}
+              {...file}
+              root={root}
+              before={image?.before}
+              after={image?.after}
+              open={isOpen(file)}
+              onToggle={toggle}
+            />
           ))}
           {!files.length && <div className="empty">No changes</div>}
         </div>
-      </Near.Provider>
+      </Drawer.Provider>
     </>
   )
 }
@@ -431,24 +592,26 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
   const shown = commits.find(c => c.sha === rev)
   return (
     <div className="diff-view">
-      <Strip label="Worktrees" selected={root}>
-        {worktrees.map(w => (
-          <button
-            key={w.root}
-            className="diff-root ghost"
-            aria-pressed={w === current}
-            title={`${short(w.root)}\n${w.branch ?? 'detached'}`}
-            onClick={() => pick(w.root)}
-          >
-            <Icon name="git-branch" />
-            <span className="ellipsis">
-              {name(w.root)}
-              {repeated(w) && <span className="diff-dim"> in {name(enclosing(w))}</span>}
-            </span>
-            {w.changes > 0 && <span className="diff-badge">{w.changes}</span>}
-          </button>
-        ))}
-      </Strip>
+      {worktrees.length > 1 && (
+        <Strip label="Worktrees" selected={root}>
+          {worktrees.map(w => (
+            <button
+              key={w.root}
+              className="diff-root ghost"
+              aria-pressed={w === current}
+              title={`${short(w.root)}\n${w.branch ?? 'detached'}`}
+              onClick={() => pick(w.root)}
+            >
+              <Icon name="git-branch" />
+              <span className="ellipsis">
+                {name(w.root)}
+                {repeated(w) && <span className="diff-dim"> in {name(enclosing(w))}</span>}
+              </span>
+              {w.changes > 0 && <span className="diff-badge">{w.changes}</span>}
+            </button>
+          ))}
+        </Strip>
+      )}
       <Strip label="Changes" selected={`${root} ${rev}`}>
         {current.changes > 0 && (
           <button className="diff-commit ghost" aria-pressed={rev === 'work'} onClick={() => pick(root, 'work')}>
@@ -481,6 +644,7 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
       {files ? (
         <Files
           key={`${root} ${rev}`}
+          root={root}
           files={files}
           title={shown?.subject ?? current.branch ?? 'Uncommitted'}
           onRefresh={() => refresh({ all: true })}

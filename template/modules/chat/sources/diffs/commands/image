@@ -1,0 +1,28 @@
+#!/usr/bin/env -S python3 -I
+"""diffs.image {root, path, id}: stores one version of an image, by git blob id, for the Diff tab. An uncommitted version
+is not in git yet, so it is read from the worktree if the file still matches the id."""
+import base64, json, os, re, subprocess, sys
+
+MAX_BYTES = 10_000_000
+root, path, id_ = (os.environ[f"SWB_ARG_{name}"] for name in ("ROOT", "PATH", "ID"))
+if not re.fullmatch(r"[0-9a-f]{40,64}", id_):
+    sys.exit(f"not a blob: {id_}")
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", root, *args], capture_output=True)
+
+
+blob = git("cat-file", "--filters", f"--path={path}", id_)
+data = blob.stdout
+if blob.returncode:
+    file = os.path.realpath(os.path.join(root, path))
+    if not file.startswith(os.path.realpath(root) + os.sep) or git("hash-object", "--", file).stdout.decode().strip() != id_:
+        sys.exit(f"{path} has changed since the diff was read")
+    with open(file, "rb") as image:
+        data = image.read()
+if len(data) > MAX_BYTES:
+    sys.exit(f"{path} is over 10 MB")
+done = subprocess.run([os.environ.get("SWB", "swb"), "write", "diffs.image_add"],
+                      input=json.dumps({"id": id_, "data": base64.b64encode(data).decode()}), capture_output=True, text=True)
+sys.exit(done.stderr if done.returncode else 0)

@@ -657,33 +657,35 @@
   overflow-y: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
+  isolation: isolate;
 }
 .diff-file {
-  --gutter: calc(var(--digits) * 1ch + 32px);
-  padding-bottom: 14px;
-  font:
-    12px/19px ui-monospace,
-    monospace;
+  contain: layout paint style;
+  padding-bottom: 6px;
 }
-:root .diff-file-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+:root .diff-files .diff-file-head {
   width: 100%;
-  min-height: 32px;
+  min-height: 24px;
   justify-content: flex-start;
-  gap: 8px;
-  padding: 0 12px 0 10px;
+  gap: 6px;
+  padding: 0 10px 0 8px;
   border: none;
   border-radius: 0;
   background: var(--raised);
-  font:
-    13px/1.45 system-ui,
-    -apple-system,
-    sans-serif;
+  font-size: 12px;
+  line-height: 18px;
+  transition: none;
 }
-:root .diff-file-head:active {
+.diff-file[data-near] > .diff-file-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+:root .diff-files .diff-file-head:active {
   transform: none;
+}
+:root[data-mobile] .diff-files .diff-file-head {
+  min-height: 30px;
 }
 .diff-file-name {
   flex: 0 1 auto;
@@ -696,11 +698,22 @@
   direction: rtl;
   text-align: left;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
 }
 .diff-status {
   color: var(--muted);
   font-size: 11px;
+}
+.diff-lines {
+  --gutter: calc(var(--digits) * 1ch + 30px);
+  --added: color-mix(in srgb, var(--good) 13%, transparent);
+  --removed: color-mix(in srgb, var(--bad) 14%, transparent);
+  font:
+    12px/19px ui-monospace,
+    monospace;
+}
+.diff-box {
+  contain: layout paint style;
 }
 .diff-line {
   position: relative;
@@ -708,41 +721,40 @@
   padding: 0 12px 0 calc(var(--gutter) + var(--hang, 0ch));
   text-indent: calc(-1 * var(--hang, 0ch));
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   tab-size: 4;
 }
 .diff-line::before {
-  content: attr(data-number);
-  position: absolute;
-  left: 0;
-  width: calc(var(--gutter) - 22px);
-  text-indent: 0;
-  text-align: right;
-  color: var(--muted);
-  opacity: 0.7;
-}
-.diff-line:is([data-type='+'], [data-type='-'])::after {
+  content: attr(data-number) '  ';
   position: absolute;
   top: 0;
-  left: calc(var(--gutter) - 14px);
+  left: 0;
+  box-sizing: border-box;
+  width: calc(var(--gutter) - 4px);
+  height: 100%;
+  border-left: 3px solid transparent;
+  text-align: right;
   text-indent: 0;
-  color: var(--sign);
+  white-space: pre;
+  color: color-mix(in srgb, var(--muted) 75%, transparent);
 }
 .diff-line[data-type='+'] {
   --sign: var(--good);
-  background: color-mix(in srgb, var(--good) 13%, transparent);
-  box-shadow: inset 3px 0 var(--good);
+  background: var(--added);
 }
-.diff-line[data-type='+']::after {
-  content: '+';
+.diff-line[data-type='+']::before {
+  content: attr(data-number) ' +';
+  border-color: var(--good);
+  color: var(--good);
 }
 .diff-line[data-type='-'] {
   --sign: var(--bad);
-  background: color-mix(in srgb, var(--bad) 14%, transparent);
-  box-shadow: inset 3px 0 var(--bad);
+  background: var(--removed);
 }
-.diff-line[data-type='-']::after {
-  content: '−';
+.diff-line[data-type='-']::before {
+  content: attr(data-number) ' −';
+  border-color: var(--bad);
+  color: color-mix(in srgb, var(--bad) 80%, #fff);
 }
 .diff-line mark {
   border-radius: 3px;
@@ -759,13 +771,42 @@
   white-space: nowrap;
 }
 .diff-line[data-type='@']::before {
-  content: '⋯';
+  content: '⋯  ';
 }
 .diff-note {
   padding: 8px 12px;
   color: var(--muted);
   font-family: system-ui, sans-serif;
 }
-:root[data-mobile] .diff-file-head {
-  min-height: 44px;
+.diff-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+}
+.diff-images figure {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+}
+.diff-images figcaption {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 4px;
+  font-size: 11px;
+}
+.diff-images figure > div {
+  display: grid;
+  place-items: center;
+  height: 240px;
+  border-top: 2px solid var(--good);
+  background: repeating-conic-gradient(#6b6f78 0 25%, #858992 0 50%) 0 0 / 16px 16px;
+}
+.diff-images figure:is([data-label='Before'], [data-label='Deleted']) > div {
+  border-color: var(--bad);
+}
+.diff-images img {
+  max-width: 100%;
+  max-height: 238px;
+  object-fit: contain;
 }

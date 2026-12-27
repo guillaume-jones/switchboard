@@ -369,23 +369,31 @@ function presence() {
   }).catch(() => {})
 }
 
+/** Subscribes this device and tells the desktop, replacing a subscription made for a key the desktop no longer has. */
+async function subscribePush() {
+  const { key } = await post('push_key', {})
+  const applicationServerKey = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+  const { pushManager } = await navigator.serviceWorker.ready
+  const existing = await pushManager.getSubscription()
+  const existingKey = existing?.options.applicationServerKey
+  if (existingKey && String(new Uint8Array(existingKey)) !== String(applicationServerKey)) await existing.unsubscribe()
+  const subscription = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+  await post('push_subscribe', subscription.toJSON())
+}
+
 /** Sends this device's push subscription again, so the desktop's list survives it being reset. */
 async function syncPush() {
   if (!pushAvailable() || Notification.permission === 'denied') return setStatus({ push: 'unavailable' })
-  const subscription = await (await navigator.serviceWorker.ready).pushManager.getSubscription()
-  if (!subscription || Notification.permission !== 'granted') return setStatus({ push: 'off' })
-  await post('push_subscribe', subscription.toJSON()).catch(() => {})
-  setStatus({ push: 'on' })
+  const { pushManager } = await navigator.serviceWorker.ready
+  const subscribed = async () => Notification.permission === 'granted' && (await pushManager.getSubscription()) !== null
+  if (await subscribed()) await subscribePush().catch(() => {})
+  setStatus({ push: (await subscribed()) ? 'on' : 'off' })
 }
 
 /** Must run from a tap: iOS only asks for permission in response to one. */
 export async function enableNotifications() {
   if ((await Notification.requestPermission()) !== 'granted') return setStatus({ push: 'unavailable' })
-  const { key } = await post('push_key', {})
-  const applicationServerKey = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-  const registration = await navigator.serviceWorker.ready
-  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
-  await post('push_subscribe', subscription.toJSON())
+  await subscribePush()
   setStatus({ push: 'on' })
 }
 

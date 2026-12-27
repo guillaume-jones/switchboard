@@ -74,7 +74,8 @@ impl Push {
         reqwest::Request::try_from(request.map(reqwest::Body::from)).ok()
     }
 
-    /// Sends to every device but those `watching`, forgetting those whose push service says the subscription is gone.
+    /// Sends to every device but those `watching`, forgetting those whose push service says the
+    /// subscription is gone or was made for another key.
     pub(crate) async fn send(&self, payload: Value, watching: HashSet<String>) -> Vec<String> {
         let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap_or_default();
         let subscriptions: Vec<Value> = self
@@ -93,11 +94,16 @@ impl Push {
             };
             match client.execute(request).await {
                 Ok(r) if r.status().is_success() => {}
-                Ok(r) if matches!(r.status().as_u16(), 404 | 410) => {
-                    self.subscriptions.lock().unwrap().retain(|s| s["endpoint"] != subscription["endpoint"]);
-                    errors.extend(self.save().err());
+                Ok(r) => {
+                    let status = r.status();
+                    let body = r.text().await.unwrap_or_default();
+                    if matches!(status.as_u16(), 404 | 410) || body.contains("VapidPkHashMismatch") {
+                        self.subscriptions.lock().unwrap().retain(|s| s["endpoint"] != subscription["endpoint"]);
+                        errors.extend(self.save().err());
+                    } else {
+                        errors.push(format!("{status}: {body}"));
+                    }
                 }
-                Ok(r) => errors.push(format!("{}: {}", r.status(), r.text().await.unwrap_or_default())),
                 Err(e) => errors.push(e.to_string()),
             }
         }

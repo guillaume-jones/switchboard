@@ -2,9 +2,19 @@ import { useState } from 'react'
 import { mutate, useActions, useQuery } from 'switchboard'
 
 type Entry = { key: string; value: string }
-type Field = { key: string; label: string; section: string; hint: string; kind: 'text' | 'multiline'; position: number }
+type Field = {
+  key: string
+  label: string
+  section: string
+  hint: string
+  kind: 'text' | 'multiline'
+  default_value: string | null
+  position: number
+}
 
-/** Every module's settings (`core_settings`), kept in config_entries, by section, with unsaved edits saved or reverted together. */
+const isSwitch = (field: Field) => field.default_value === 'on' || field.default_value === 'off'
+
+/** Every module's settings (`core_settings`), with a switch for those that are `on` or `off` by default, kept in config_entries, by section, with unsaved edits saved or reverted together. */
 export default function Settings() {
   const entries = Object.fromEntries((useQuery<Entry>('config_entries') ?? []).map(e => [e.key, e]))
   const fields = [...(useQuery<Field>('core_settings') ?? [])].sort((a, b) => a.position - b.position)
@@ -59,9 +69,18 @@ export default function Settings() {
           <div key={f.key} className="setting">
             <div className="setting-head">
               <label htmlFor={f.key}>{f.label}</label>
+              {isSwitch(f) && (
+                <input
+                  id={f.key}
+                  type="checkbox"
+                  role="switch"
+                  checked={value(f.key) === 'on'}
+                  onChange={e => setDraft({ ...draft, [f.key]: e.target.checked ? 'on' : 'off' })}
+                />
+              )}
             </div>
             <div className="hint">{f.hint}</div>
-            {f.kind === 'text' ? (
+            {isSwitch(f) ? null : f.kind === 'text' ? (
               <input id={f.key} value={value(f.key)} onChange={e => setDraft({ ...draft, [f.key]: e.target.value })} />
             ) : (
               <textarea

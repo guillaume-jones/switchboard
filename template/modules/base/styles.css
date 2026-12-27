@@ -650,6 +650,35 @@ button.option[aria-pressed='true'] {
   font-size: 14px;
   font-weight: 600;
 }
+.setting-head > input[role='switch'] {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  min-height: 0;
+  margin: 0 0 0 auto;
+  padding: 2px;
+  border: none;
+  border-radius: 10px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.setting-head > input[role='switch']::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s;
+}
+.setting-head > input[role='switch']:checked {
+  background: var(--accent);
+}
+.setting-head > input[role='switch']:checked::before {
+  transform: translateX(14px);
+}
 .setting > .hint {
   margin-bottom: 6px;
   font-size: 12px;

@@ -4,7 +4,8 @@ stores each one's branch, latest commits (at least `commits`) and default diff: 
 included, else the last commit. Reads `root` (default: the last one written in) first, then those used since they were
 last read, or every one with `all`. The diffs of `root`'s latest commits follow, so that picking
 one is instant: all those listed when run with `all` or without `root`.
-Without either it reads ahead of the Diff tab opening, so at low priority and one worktree at a time."""
+Without either it reads ahead of the Diff tab opening, so at low priority, and only the
+`READ_AHEAD` worktrees written in last, one at a time."""
 import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.environ["SOURCE_DIR"], "files"))
@@ -12,6 +13,7 @@ from patches import DIFF, EMPTY_TREE, FORMAT, diff_commits, finish, git, start, 
 
 FIRST_COMMITS = 50
 PRELOAD = 12
+READ_AHEAD = 3
 PRELOAD_MORE = 100
 
 
@@ -135,7 +137,7 @@ def main():
         }, ensure_ascii=False))
 
     trees.sort(key=lambda tree: (tree["root"] == picked, tree["wrote_at"] or "", tree["last_at"] or ""), reverse=True)
-    due = [tree for tree in trees[1:] if arg("ALL") or tree["last_at"] != before.get(tree["root"], {}).get("last_at")]
+    due = [tree for tree in (trees[1:READ_AHEAD] if ahead else trees[1:]) if arg("ALL") or tree["last_at"] != before.get(tree["root"], {}).get("last_at")]
     if not trees:
         return save([], [])
     first = update(trees[0])

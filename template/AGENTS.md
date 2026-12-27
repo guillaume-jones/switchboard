@@ -2,6 +2,8 @@
 
 The Switchboard app loads this folder on every save, but waits while a session working in it is mid-turn, so nothing you add exists in the running app until your turn ends. Errors from a failed load go to `core_events` and are sent back to you once.
 
+Reinstalling, quitting or restarting the app never interrupts sessions, including your own: each is held by its own `swb-hold` process, and the app picks them up when it reopens.
+
 When you finish:
 
 1. Run `swb check`. It is the same loader the app and the pre-commit hook run; passing it is enough verification, so don't try changes in the app.

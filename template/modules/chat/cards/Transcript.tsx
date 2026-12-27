@@ -1075,6 +1075,8 @@ const FOLLOW_WITHIN = 48
 /** Where each chat left off, by the message at the bottom of the view, so reopening it scrolls back there. */
 const scrolls = new Map<string, { uuid: string; top: number; limit: number }>()
 const DRAW_BATCH = 20
+/** How long a chat is open, or done with a turn, before its diffs are read ahead of the Diff tab opening. */
+const READ_DIFF_AFTER = 500
 const DRAW_PAUSE = 150
 
 /**
@@ -1434,6 +1436,12 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     requestAnimationFrame(() => card.current?.querySelector<HTMLInputElement>('.find-bar input')?.select())
   }
   const working = busy(session)
+  const diffOpen = previewOpen && preview.active === 'diff'
+  useEffect(() => {
+    if (loading || working || diffOpen) return
+    const timer = setTimeout(() => run('diffs.refresh', { session: id }).catch(console.error), READ_DIFF_AFTER)
+    return () => clearTimeout(timer)
+  }, [id, loading, working, diffOpen])
   useExpose({ session: id, stoppable: canStop(session) ? id : undefined })
   const hasMessages = messages.length > 0
   useEffect(() => {

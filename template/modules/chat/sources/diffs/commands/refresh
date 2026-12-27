@@ -2,16 +2,16 @@
 """diffs.refresh {session, root?, commits?, all?}: finds the git worktrees a session and its subagents worked in, and
 stores each one's branch, latest commits (at least `commits`) and default diff: uncommitted changes, untracked files
 included, else the last commit. Reads `root` (default: the last one written in) first, then those used since they were
-last read, or every one with `all`, then the diffs of `root`'s latest commits, so that picking one is instant."""
-import json, os, re, shutil, subprocess, sys, tempfile
-from concurrent.futures import ThreadPoolExecutor
+last read, or every one with `all`. The diffs of `root`'s latest commits follow, so that picking
+one is instant: all those listed when run with `all` or without `root`."""
+import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.environ["SOURCE_DIR"], "files"))
-from patches import DIFF, EMPTY_TREE, FORMAT, diff_commits, git, stored, swb
+from patches import DIFF, EMPTY_TREE, FORMAT, diff_commits, finish, git, start, stored, swb
 
 FIRST_COMMITS = 50
 PRELOAD = 12
-calls = ThreadPoolExecutor(12)
+PRELOAD_MORE = 100
 
 
 def toplevel(folder, known={}):
@@ -36,32 +36,35 @@ def find_worktrees(session):
     return list(found.values())
 
 
-def branch_point(root):
-    for ref in ("origin/HEAD", "origin/main", "origin/master", "main", "master"):
-        if base := git(root, "merge-base", "HEAD", ref, check=False).strip():
-            return base
-
-
 def diff_untracked(root, head, untracked):
     """Uncommitted changes with untracked files, by adding those to a copy of the index."""
+    import shutil, tempfile
+
+    folder = os.path.join(root, ".git")
+    if os.path.isfile(folder):
+        with open(folder) as pointer:
+            folder = os.path.join(root, pointer.read().removeprefix("gitdir:").strip())
     with tempfile.TemporaryDirectory() as scratch:
         index = os.path.join(scratch, "index")
-        real = os.path.join(root, git(root, "rev-parse", "--git-path", "index").strip())
-        if os.path.exists(real):
-            shutil.copyfile(real, index)
+        if os.path.exists(os.path.join(folder, "index")):
+            shutil.copyfile(os.path.join(folder, "index"), index)
         git(root, "--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul",
-            index=index, stdin="\0".join(untracked).encode())
+            index=index, input="\0".join(untracked).encode())
         return git(root, "diff", *DIFF, head, "--", index=index)
 
 
-def read(root, count):
-    """The worktree's state, and its uncommitted patch if any. The git calls don't depend on each other, so they run at once."""
-    status = calls.submit(git, root, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")
-    log = calls.submit(git, root, "log", "--first-parent", f"-{count}", "--format=%H%x00%ct%x00%an%x00%s", check=False)
-    base = calls.submit(branch_point, root)
-    tracked = calls.submit(git, root, "diff", *DIFF, "HEAD", "--", check=False)
+def start_reading(root, count):
+    return (start(root, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"),
+            start(root, "log", "--first-parent", f"-{count}", "--format=%H%x00%ct%x00%an%x00%s"),
+            start(root, "merge-base", "HEAD", "origin/HEAD"),
+            start(root, "diff", *DIFF, "HEAD", "--"))
+
+
+def read(root, calls):
+    """The worktree's state, and its uncommitted patch if any, from the calls of `start_reading`."""
+    status, log, base, tracked = calls
     head, changes, untracked = {}, 0, []
-    records = iter(status.result().split("\0"))
+    records = iter(finish(status).split("\0"))
     for record in filter(None, records):
         if record.startswith("# "):
             key, _, value = record[2:].partition(" ")
@@ -72,23 +75,27 @@ def read(root, count):
             next(records)  # a rename's old path
         elif record.startswith("? ") and not record.endswith("/"):
             untracked.append(record[2:])
-    commits = [dict(zip(("sha", "at", "author", "subject"), line.split("\0"))) for line in log.result().split("\n") if line]
-    patch = None
-    if changes:
-        born = head["branch.oid"] != "(initial)"
-        patch = diff_untracked(root, "HEAD" if born else EMPTY_TREE, untracked) if untracked or not born else tracked.result()
+    born = head["branch.oid"] != "(initial)"
+    commits = [dict(zip(("sha", "at", "author", "subject"), line.split("\0"))) for line in finish(log, check=born).split("\n") if line]
+    patch = finish(tracked, check=born)
+    if untracked or (changes and not born):
+        patch = diff_untracked(root, "HEAD" if born else EMPTY_TREE, untracked)
+    base = finish(base, check=False).strip()
+    for ref in ("origin/main", "origin/master", "main", "master") if born else ():
+        base = base or git(root, "merge-base", "HEAD", ref, check=False).strip()
     return {
         "branch": None if head["branch.head"] == "(detached)" else head["branch.head"],
         "changes": changes,
-        "base": base.result(),
+        "base": base or None,
         "rev": "work" if changes else commits[0]["sha"] if commits else None,
         "commits": json.dumps(commits, ensure_ascii=False),
-    }, patch
+    }, patch if changes else None
 
 
 def main():
     arg = lambda name: os.environ.get(f"SWB_ARG_{name}", "")
     session, picked = arg("SESSION"), arg("ROOT")
+    early = {picked: start_reading(picked, max(FIRST_COMMITS, int(arg("COMMITS") or 0)))} if os.path.isdir(picked) else {}
     trees = find_worktrees(session)
     before = {row["root"]: row for row in json.loads(swb("query", "diffs_worktrees", f"session={session}"))}
     roots = json.dumps([tree["root"] for tree in trees])
@@ -100,7 +107,7 @@ def main():
         count = max(FIRST_COMMITS, len(json.loads(before[root]["commits"])) if root in before else 0, int(arg("COMMITS") or 0) if root == picked else 0)
         patch = None
         try:
-            state, work = read(root, count)
+            state, work = read(root, early.pop(root, None) or start_reading(root, count))
             tree.update(state)
             rev = state["rev"]
             if work is not None:
@@ -131,13 +138,21 @@ def main():
     save([first[0]], [first[1]])
 
     root = trees[0]["root"]
-    missing = [commit["sha"] for commit in json.loads(first[0]["commits"])[:PRELOAD] if not current(root, commit["sha"])]
-    if missing:
-        save([], [stored(root, sha, patch) for sha, patch in diff_commits(root, missing).items()])
+    shas = [commit["sha"] for commit in json.loads(first[0]["commits"])]
+
+    def preload(shas):
+        if missing := [sha for sha in shas if not current(root, sha)]:
+            save([], [stored(root, sha, patch) for sha, patch in diff_commits(root, missing).items()])
+
+    preload(shas[:PRELOAD])
     if due:
+        from concurrent.futures import ThreadPoolExecutor
+
         with ThreadPoolExecutor(4) as pool:
             results = list(pool.map(update, due))
         save([tree for tree, _ in results], [patch for _, patch in results])
+    if arg("ALL") or not picked:
+        preload(shas[PRELOAD:PRELOAD_MORE])
 
 
 main()

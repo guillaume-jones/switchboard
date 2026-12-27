@@ -19,16 +19,29 @@ def swb(*args, payload=None):
     return done.stdout
 
 
-def git(root, *args, index=None, stdin=None, check=True):
+def start(root, *args, index=None, stdin=None):
+    """Starts a git call to `finish` later, so that several can run at once."""
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
     if index:
         env["GIT_INDEX_FILE"] = index
     # Files over bigFileThreshold count as binary, so a stray data dump can't stall the diff.
-    done = subprocess.run([GIT, "-C", root, "-c", "core.quotepath=off", "-c", "core.bigFileThreshold=1m", *args],
-                          input=stdin, capture_output=True, env=env, timeout=30)
-    if check and done.returncode:
-        raise RuntimeError(done.stderr.decode(errors="replace").strip() or f"git {args[0]} failed")
-    return done.stdout.decode(errors="replace")
+    return subprocess.Popen([GIT, "-C", root, "-c", "core.quotepath=off", "-c", "core.bigFileThreshold=1m", *args],
+                            stdin=stdin or subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+
+
+def finish(call, input=None, check=True):
+    try:
+        out, error = call.communicate(input, timeout=30)
+    except subprocess.TimeoutExpired:
+        call.kill()
+        raise
+    if check and call.returncode:
+        raise RuntimeError(error.decode(errors="replace").strip() or "git failed")
+    return out.decode(errors="replace")
+
+
+def git(root, *args, input=None, index=None, check=True):
+    return finish(start(root, *args, index=index, stdin=subprocess.PIPE if input else None), input, check)
 
 
 def diff_commits(root, shas):

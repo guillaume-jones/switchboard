@@ -546,15 +546,15 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
   const unread = useLoad('diffs.show', { root, rev }, patches?.length === 0 && rev !== '' && rev !== 'work')
   const files = useMemo<FileDiff[] | undefined>(() => patch && JSON.parse(patch.files), [patch?.hash, root, rev])
 
-  const target = useRef(root)
-  target.current = root
+  const target = useRef({ root, commits: commits.length })
+  target.current = { root, commits: commits.length }
   const refreshedAt = useRef(0)
   const refresh = (args: { all?: boolean; commits?: number } = {}) => {
     refreshedAt.current = Date.now()
     run('diffs.refresh', {
       session,
-      ...(target.current && { root: target.current }),
-      ...(args.commits && { commits: args.commits }),
+      ...(target.current.root && { root: target.current.root }),
+      commits: args.commits ?? target.current.commits,
       ...(args.all && { all: 1 }),
     }).then(
       () => setError(''),

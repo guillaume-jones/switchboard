@@ -1,9 +1,11 @@
 #!/usr/bin/env -S python3 -I
 """diffs.image {root, path, id}: stores one version of an image, by git blob id, for the Diff tab. An uncommitted version
-is not in git yet, so it is read from the worktree if the file still matches the id."""
-import base64, json, os, re, subprocess, sys
+is not in git yet, so it is read from the worktree if the file still matches the id. Images over 10 MB are stored as a
+JPEG of at most 2000 pixels a side."""
+import base64, json, os, re, subprocess, sys, tempfile
 
 MAX_BYTES = 10_000_000
+MAX_SIDE = 2000
 root, path, id_ = (os.environ[f"SWB_ARG_{name}"] for name in ("ROOT", "PATH", "ID"))
 if not re.fullmatch(r"[0-9a-f]{40,64}", id_):
     sys.exit(f"not a blob: {id_}")
@@ -21,8 +23,21 @@ if blob.returncode:
         sys.exit(f"{path} has changed since the diff was read")
     with open(file, "rb") as image:
         data = image.read()
+smaller = {}
 if len(data) > MAX_BYTES:
-    sys.exit(f"{path} is over 10 MB")
+    with tempfile.TemporaryDirectory() as scratch:
+        full, small = os.path.join(scratch, "full" + os.path.splitext(path)[1].lower()), os.path.join(scratch, "small.jpg")
+        with open(full, "wb") as file:
+            file.write(data)
+        size = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", full], capture_output=True, text=True).stdout
+        width, height = (round(float(n)) for n in re.findall(r"pixel(?:Width|Height): ([\d.]+)", size)) if size.count("pixel") == 2 else (0, 0)
+        subprocess.run(["sips", "-Z", str(min(MAX_SIDE, max(width, height) or MAX_SIDE)), "-s", "format", "jpeg", "-s", "formatOptions", "80",
+                        full, "--out", small], capture_output=True)
+        if not os.path.exists(small):
+            sys.exit(f"{path} is over 10 MB and could not be shrunk")
+        smaller = {"type": "jpeg", "bytes": len(data), "width": width, "height": height}
+        with open(small, "rb") as file:
+            data = file.read()
 done = subprocess.run([os.environ.get("SWB", "swb"), "write", "diffs.image_add"],
-                      input=json.dumps({"id": id_, "data": base64.b64encode(data).decode()}), capture_output=True, text=True)
+                      input=json.dumps({"id": id_, "data": base64.b64encode(data).decode(), **smaller}), capture_output=True, text=True)
 sys.exit(done.stderr if done.returncode else 0)

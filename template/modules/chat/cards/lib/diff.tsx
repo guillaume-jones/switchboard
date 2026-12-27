@@ -49,6 +49,13 @@ type FileDiff = {
   /** For an image, the blob ids of its two versions. */
   image?: { before: string | null; after: string | null }
 }
+type Blob = {
+  data: string
+  type: string | null
+  bytes: number | null
+  width: number | null
+  height: number | null
+}
 type Line = { type: string; number?: number; text: string; mark?: [number, number] }
 
 /** What the user picked per chat, kept while its Diff tab is unmounted. */
@@ -273,16 +280,27 @@ const Lines = memo(function Lines({ hunks }: { hunks: string }) {
   return <div ref={body} className="diff-lines" />
 })
 
+/** Starts a command while what it stores is `missing`, and returns its error if it fails. */
+function useLoad(command: string, args: Record<string, string>, missing: boolean) {
+  const [runId, setRunId] = useState('')
+  const [error, setError] = useState('')
+  const failed = useQuery<{ state: string; summary: string | null }>('core_runs', { id: runId })?.[0]
+  const key = JSON.stringify(args)
+  useEffect(() => {
+    setRunId('')
+    setError('')
+    if (missing) run(command, JSON.parse(key)).then(setRunId, (e: Error) => setError(e.message))
+  }, [command, key, missing])
+  return error || (failed?.state === 'failure' ? failed.summary || 'Could not load this' : '')
+}
+
 /** One version of a changed image, read by `diffs.image` once near the viewport, in a box of fixed height. */
 function ImageVersion({ root, path, id, label }: { root: string; path: string; id: string; label: string }) {
   const box = useRef<HTMLElement>(null)
   const [near, setNear] = useState(false)
-  const [runId, setRunId] = useState('')
-  const [error, setError] = useState('')
   const [size, setSize] = useState('')
-  const rows = useQuery<{ data: string }>('diffs.blob', { id: near ? id : '' })
-  const failed = useQuery<{ state: string }>('core_runs', { id: runId })?.[0]?.state === 'failure'
-  const missing = near && rows?.length === 0
+  const rows = useQuery<Blob>('diffs.blob', { id: near ? id : '' })
+  const error = useLoad('diffs.image', { root, path, id }, near && rows?.length === 0)
   useEffect(() => {
     const observer = new IntersectionObserver(
       seen => {
@@ -295,28 +313,25 @@ function ImageVersion({ root, path, id, label }: { root: string; path: string; i
     observer.observe(box.current!)
     return () => observer.disconnect()
   }, [])
-  useEffect(() => {
-    if (missing) run('diffs.image', { root, path, id }).then(setRunId, (e: Error) => setError(e.message))
-  }, [missing, root, path, id])
-  const type = IMAGE.exec(path)?.[1].toLowerCase().replace('jpg', 'jpeg').replace('svg', 'svg+xml')
-  const data = near && rows?.[0]?.data
+  const blob = near ? rows?.[0] : undefined
+  const type = blob?.type ?? IMAGE.exec(path)?.[1].toLowerCase().replace('jpg', 'jpeg').replace('svg', 'svg+xml')
   return (
     <figure ref={box} data-label={label}>
       <figcaption>
         {label}
-        <span className="diff-dim">{size}</span>
+        <span className="diff-dim">
+          {blob?.bytes ? `${blob.width} × ${blob.height}, ${Math.round(blob.bytes / 1e6)} MB, shown compressed` : size}
+        </span>
       </figcaption>
       <div>
-        {data ? (
+        {blob ? (
           <img
-            src={`data:image/${type};base64,${data}`}
+            src={`data:image/${type};base64,${blob.data}`}
             alt={`${label}: ${name(path)}`}
             onLoad={e => setSize(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
           />
-        ) : error || failed ? (
-          error || 'Could not load the image'
         ) : (
-          <Spinner />
+          error || <Spinner />
         )}
       </div>
     </figure>
@@ -526,19 +541,19 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
   const rev = (known ? wanted : current?.rev) ?? ''
   const base = current?.base ? commits.findIndex(c => c.sha === current.base) : -1
 
-  const patch = useQuery<{ hash: string; files: string }>('diffs.patch', { root, rev })?.[0]
+  const patches = useQuery<{ hash: string; files: string }>('diffs.patch', { root, rev })
+  const patch = patches?.[0]
+  const unread = useLoad('diffs.show', { root, rev }, patches?.length === 0 && rev !== '' && rev !== 'work')
   const files = useMemo<FileDiff[] | undefined>(() => patch && JSON.parse(patch.files), [patch?.hash, root, rev])
 
-  const target = useRef({ root, rev: known ? wanted : '' })
-  target.current = { root, rev: known ? wanted : '' }
+  const target = useRef(root)
+  target.current = root
   const refreshedAt = useRef(0)
   const refresh = (args: { all?: boolean; commits?: number } = {}) => {
     refreshedAt.current = Date.now()
-    const { root, rev } = target.current
     run('diffs.refresh', {
       session,
-      ...(root && { root }),
-      ...(rev && { rev }),
+      ...(target.current && { root: target.current }),
       ...(args.commits && { commits: args.commits }),
       ...(args.all && { all: 1 }),
     }).then(
@@ -553,10 +568,11 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [session])
-  const opened = useRef(picked)
+  const opened = useRef(picked.root)
   useEffect(() => {
-    if (picked !== opened.current) refresh()
-  }, [picked])
+    if (picked.root !== opened.current) refresh()
+    opened.current = picked.root
+  }, [picked.root])
   const stamp = `${activity} ${subagents?.reduce((last, s) => (s.updated_at && s.updated_at > last ? s.updated_at : last), '')}`
   const seen = useRef(stamp)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -650,7 +666,7 @@ export const Diff = memo(function Diff({ session, activity }: { session: string;
           onRefresh={() => refresh({ all: true })}
         />
       ) : (
-        <div className="empty">{rev ? <Spinner /> : 'No commits yet'}</div>
+        <div className="empty">{unread || (rev ? <Spinner /> : 'No commits yet')}</div>
       )}
     </div>
   )

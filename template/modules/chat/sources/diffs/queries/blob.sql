@@ -1,1 +1,1 @@
-SELECT data FROM diffs.images WHERE id = :id
+SELECT data, type, bytes, width, height FROM diffs.images WHERE id = :id

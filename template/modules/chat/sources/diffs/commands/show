@@ -1,0 +1,11 @@
+#!/usr/bin/env -S python3 -I
+"""diffs.show {root, rev}: stores the diff of one commit, when it isn't stored yet."""
+import json, os, re, sys
+
+sys.path.insert(0, os.path.join(os.environ["SOURCE_DIR"], "files"))
+from patches import diff_commits, stored, swb
+
+root, rev = os.environ["SWB_ARG_ROOT"], os.environ["SWB_ARG_REV"]
+if not re.fullmatch(r"[0-9a-f]{40,64}", rev):
+    sys.exit(f"not a commit: {rev}")
+swb("write", "diffs.patch_add", payload=json.dumps(stored(root, rev, diff_commits(root, [rev])[rev]), ensure_ascii=False))

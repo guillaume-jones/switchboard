@@ -1,1 +1,1 @@
-{ "timeouts": { "refresh": 60, "image": 30 }, "queue_expiry": { "refresh": 0, "image": 0 } }
+{ "timeouts": { "refresh": 60, "show": 30, "image": 30 }, "queue_expiry": { "refresh": 0, "show": 0, "image": 0 } }

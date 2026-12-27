@@ -35,6 +35,11 @@ CREATE INDEX patches_loaded ON patches (loaded_at);
 CREATE TABLE images (
   id TEXT PRIMARY KEY NOT NULL,
   loaded_at INTEGER NOT NULL,
-  data TEXT NOT NULL -- base64
+  data TEXT NOT NULL, -- base64
+  -- For an image stored smaller than it is: the type stored, and the original's size.
+  type TEXT,
+  bytes INTEGER,
+  width INTEGER,
+  height INTEGER
 );
 CREATE INDEX images_loaded ON images (loaded_at);

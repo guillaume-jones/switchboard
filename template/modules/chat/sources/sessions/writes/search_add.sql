@@ -6,7 +6,18 @@ FROM (
   SELECT m.value ->> '$.uuid' AS uuid, m.value ->> '$.sessionId' AS session, m.value ->> '$.timestamp' AS at,
     m.value ->> '$.type' AS role,
     CASE json_type(m.value, '$.message.content')
-      WHEN 'text' THEN iif(m.value ->> '$.message.content' GLOB '*<system-reminder>Sent at [0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>', rtrim(substr(m.value ->> '$.message.content', 1, length(m.value ->> '$.message.content') - 51), char(10)), m.value ->> '$.message.content')
+      WHEN 'text' THEN iif(m.value ->> '$.type' = 'user', (
+        WITH RECURSIVE sent(head, rest, at) AS (
+          SELECT '', m.value ->> '$.message.content', instr(m.value ->> '$.message.content', char(10, 10) || '<system-reminder>Sent at ')
+          UNION ALL
+          SELECT head || substr(rest, 1, at - 1 + iif(skip.value = 53, 0, 27)), substr(rest, at + skip.value),
+            instr(substr(rest, at + skip.value), char(10, 10) || '<system-reminder>Sent at ')
+          FROM sent, json_each(json_array(iif(substr(rest, at + 27, 26) GLOB '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>'
+            AND substr(rest, at + 53, 1) IN ('', char(10)), 53, 27))) AS skip
+          WHERE at > 0
+        )
+        SELECT head || rest FROM sent WHERE at = 0
+      ), m.value ->> '$.message.content')
       WHEN 'array' THEN (
         SELECT group_concat(c.value ->> '$.text', char(10) || char(10)) FROM json_each(m.value, '$.message.content') AS c
         WHERE c.value ->> '$.type' = 'text' AND c.value ->> '$.text' NOT LIKE '<system-reminder>%'

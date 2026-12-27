@@ -49,10 +49,32 @@ FROM (
       WHEN m.origin ->> '$.kind' = 'peer' AND m.origin ->> '$.from' IS NOT 'switchboard' THEN
         coalesce(m.origin ->> '$.handbackReportText', m.origin ->> '$.body')
       WHEN m.value ->> '$.type' = 'system' THEN m.value ->> '$.content'
-      WHEN json_type(m.content) = 'text' THEN iif(m.content ->> '$' GLOB '*<system-reminder>Sent at [0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>', rtrim(substr(m.content ->> '$', 1, length(m.content ->> '$') - 51), char(10)), m.content ->> '$')
+      WHEN json_type(m.content) = 'text' THEN iif(m.value ->> '$.type' <> 'assistant', (
+        WITH RECURSIVE sent(head, rest, at) AS (
+          SELECT '', m.content ->> '$', instr(m.content ->> '$', char(10, 10) || '<system-reminder>Sent at ')
+          UNION ALL
+          SELECT head || substr(rest, 1, at - 1 + iif(skip.value = 53, 0, 27)), substr(rest, at + skip.value),
+            instr(substr(rest, at + skip.value), char(10, 10) || '<system-reminder>Sent at ')
+          FROM sent, json_each(json_array(iif(substr(rest, at + 27, 26) GLOB '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>'
+            AND substr(rest, at + 53, 1) IN ('', char(10)), 53, 27))) AS skip
+          WHERE at > 0
+        )
+        SELECT head || rest FROM sent WHERE at = 0
+      ), m.content ->> '$')
       ELSE (
         SELECT group_concat(CASE c.value ->> '$.type'
-          WHEN 'text' THEN iif(c.value ->> '$.text' LIKE '<system-reminder>%', NULL, iif(c.value ->> '$.text' GLOB '*<system-reminder>Sent at [0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>', rtrim(substr(c.value ->> '$.text', 1, length(c.value ->> '$.text') - 51), char(10)), c.value ->> '$.text'))
+          WHEN 'text' THEN iif(c.value ->> '$.text' LIKE '<system-reminder>%', NULL, iif(m.value ->> '$.type' <> 'assistant', (
+        WITH RECURSIVE sent(head, rest, at) AS (
+          SELECT '', c.value ->> '$.text', instr(c.value ->> '$.text', char(10, 10) || '<system-reminder>Sent at ')
+          UNION ALL
+          SELECT head || substr(rest, 1, at - 1 + iif(skip.value = 53, 0, 27)), substr(rest, at + skip.value),
+            instr(substr(rest, at + skip.value), char(10, 10) || '<system-reminder>Sent at ')
+          FROM sent, json_each(json_array(iif(substr(rest, at + 27, 26) GLOB '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>'
+            AND substr(rest, at + 53, 1) IN ('', char(10)), 53, 27))) AS skip
+          WHERE at > 0
+        )
+        SELECT head || rest FROM sent WHERE at = 0
+      ), c.value ->> '$.text'))
           WHEN 'tool_use' THEN '→ ' || (c.value ->> '$.name') || ' ' || substr(c.value ->> '$.input', 1,
             iif(c.value ->> '$.name' IN ('Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit'), 200000, 600))
           WHEN 'thinking' THEN coalesce(m.value ->> '$.message.usage.output_tokens_details.thinking_tokens', '0')

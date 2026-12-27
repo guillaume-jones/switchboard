@@ -2,7 +2,18 @@ INSERT INTO sessions.items (id, agent, title, status, cwd, run_id, raw, created_
 SELECT
   :payload ->> '$.session_id',
   'claude',
-  coalesce(:payload ->> '$.title', iif(:host IS 'switchboard', NULL, substr(iif(:payload ->> '$.prompt' GLOB '*<system-reminder>Sent at [0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>', rtrim(substr(:payload ->> '$.prompt', 1, length(:payload ->> '$.prompt') - 51), char(10)), :payload ->> '$.prompt'), 1, 200))),
+  coalesce(:payload ->> '$.title', iif(:host IS 'switchboard', NULL, substr((
+        WITH RECURSIVE sent(head, rest, at) AS (
+          SELECT '', :payload ->> '$.prompt', instr(:payload ->> '$.prompt', char(10, 10) || '<system-reminder>Sent at ')
+          UNION ALL
+          SELECT head || substr(rest, 1, at - 1 + iif(skip.value = 53, 0, 27)), substr(rest, at + skip.value),
+            instr(substr(rest, at + skip.value), char(10, 10) || '<system-reminder>Sent at ')
+          FROM sent, json_each(json_array(iif(substr(rest, at + 27, 26) GLOB '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>'
+            AND substr(rest, at + 53, 1) IN ('', char(10)), 53, 27))) AS skip
+          WHERE at > 0
+        )
+        SELECT head || rest FROM sent WHERE at = 0
+      ), 1, 200))),
   'ready',
   :payload ->> '$.cwd',
   :run_id,
@@ -12,7 +23,18 @@ SELECT
   nullif(:host, ''),
   nullif(:entrypoint, ''),
   iif(:payload ->> '$.hook_event_name' = 'Stop', :payload ->> '$.last_assistant_message', NULL),
-  iif(:payload ->> '$.hook_event_name' = 'UserPromptSubmit', iif(:payload ->> '$.prompt' GLOB '*<system-reminder>Sent at [0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>', rtrim(substr(:payload ->> '$.prompt', 1, length(:payload ->> '$.prompt') - 51), char(10)), :payload ->> '$.prompt'), NULL),
+  iif(:payload ->> '$.hook_event_name' = 'UserPromptSubmit', (
+        WITH RECURSIVE sent(head, rest, at) AS (
+          SELECT '', :payload ->> '$.prompt', instr(:payload ->> '$.prompt', char(10, 10) || '<system-reminder>Sent at ')
+          UNION ALL
+          SELECT head || substr(rest, 1, at - 1 + iif(skip.value = 53, 0, 27)), substr(rest, at + skip.value),
+            instr(substr(rest, at + skip.value), char(10, 10) || '<system-reminder>Sent at ')
+          FROM sent, json_each(json_array(iif(substr(rest, at + 27, 26) GLOB '[0-9][0-9]:[0-9][0-9]:[0-9][0-9]</system-reminder>'
+            AND substr(rest, at + 53, 1) IN ('', char(10)), 53, 27))) AS skip
+          WHERE at > 0
+        )
+        SELECT head || rest FROM sent WHERE at = 0
+      ), NULL),
   iif(:payload ->> '$.hook_event_name' = 'PermissionRequest', json_object(
     'tool_name', :payload ->> '$.tool_name',
     'tool_input', json(:payload -> '$.tool_input'),

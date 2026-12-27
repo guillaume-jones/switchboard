@@ -1,6 +1,7 @@
 import AppKit
 
-/// A bubble at the foot of the window with what was said and not sent yet, and each mark's number where it was drawn.
+/// A bubble at the foot of the window with what was said and not sent yet, and each mark's number where it was drawn. The
+/// agent's is at the top, without icons to click, and only there while it has something to say.
 ///
 /// Once sent it slides off to the right with its words, and a drop rises in its place and opens. It is of glass, where macOS
 /// has that, and moves like a liquid: it keeps its speed when it has to go elsewhere, and thins as it stretches. The dot at
@@ -10,15 +11,15 @@ import AppKit
   private static let font = NSFont.systemFont(ofSize: 13)
   private static let maxLines = 3
   private static let maxWidth: CGFloat = 720
-  /// How far it is above the window's bottom edge.
+  /// How far it is from the window's edge.
   private static let margin: CGFloat = 18
   /// The room for the icon at each end.
   private static let icon: CGFloat = 21
 
   var onClose: () -> Void = {}
   var onMute: () -> Void = {}
-  var level = NSWindow.Level.floating { didSet { [stage, hits].forEach { $0.level = level } } }
-  var collectionBehavior = Panel.everywhere { didSet { [stage, hits].forEach { $0.collectionBehavior = collectionBehavior } } }
+  var level = NSWindow.Level.floating { didSet { panels.forEach { $0.level = level } } }
+  var collectionBehavior = Panel.everywhere { didSet { panels.forEach { $0.collectionBehavior = collectionBehavior } } }
   var listening = false { didSet { bubble.show(listening: listening, muted: muted) } }
   /// Puts a line through the dot.
   var muted = false { didSet { bubble.show(listening: listening, muted: muted) } }
@@ -27,9 +28,11 @@ import AppKit
   private let stage = Panel(frame: .zero)
   /// Takes the clicks on the bubble's icons.
   private let hits = Panel(frame: .zero)
+  private var panels: [Panel] { speaker == .user ? [stage, hits] : [stage] }
   private var targets: [(area: CGRect, action: () -> Void)] = []
 
-  private var bubble = Bubble()
+  private let speaker: Speaker
+  private var bubble: Bubble
   private var leaving: [Bubble] = []
   /// Shown until there are words, or on top of them if something is wrong.
   private var note: (text: String, isBad: Bool)?
@@ -40,7 +43,8 @@ import AppKit
   private var link: CADisplayLink?
   private var ticked: CFTimeInterval = 0
 
-  override init() {
+  init(of speaker: Speaker) {
+    (self.speaker, bubble) = (speaker, Bubble(of: speaker))
     super.init()
     stage.ignoresMouseEvents = true
     stage.contentView!.layer!.masksToBounds = true
@@ -52,7 +56,7 @@ import AppKit
       targets.first { $0.area.contains(event.locationInWindow) }?.action()
       return true
     }
-    add(bubble)
+    if speaker == .user { add(bubble) }
   }
 
   func place(over window: CGRect) {
@@ -70,7 +74,7 @@ import AppKit
 
   func show(_ show: Bool) {
     visible = show
-    for panel in [stage, hits] { if show { panel.orderFrontRegardless() } else { panel.orderOut(nil) } }
+    for panel in panels { if show { panel.orderFrontRegardless() } else { panel.orderOut(nil) } }
     layout()
   }
 
@@ -117,10 +121,27 @@ import AppKit
   func whisk() {
     bubble.send()
     leaving.append(bubble)
-    bubble = .drop(calm: calm)
+    bubble = .drop(of: speaker, calm: calm)
     add(bubble)
     note = nil
     layout()
+  }
+
+  /// Shows the agent's words in a new bubble, in place of any before.
+  func say(_ text: String) {
+    clear()
+    bubble = .drop(of: speaker, calm: calm)
+    add(bubble)
+    write(text)
+  }
+
+  /// Fades the agent's bubble out.
+  func clear() {
+    guard bubble.layer.superlayer != nil else { return }
+    bubble.send()
+    leaving.append(bubble)
+    bubble = Bubble(of: speaker)
+    wake()
   }
 
   // MARK: Motion
@@ -149,7 +170,8 @@ import AppKit
   }
 
   private func arrange(_ bubble: Bubble, at now: CFTimeInterval) {
-    bubble.arrange(at: now, home: CGPoint(x: window.width / 2, y: Self.margin), in: window.width, calm: calm)
+    let bottom = speaker == .user ? Self.margin : window.height - Self.margin - bubble.currentHeight
+    bubble.arrange(at: now, home: CGPoint(x: window.width / 2, y: bottom), in: window.width, calm: calm || speaker == .agent)
   }
 
   private func add(_ bubble: Bubble) {
@@ -192,11 +214,11 @@ import AppKit
   // MARK: Layout
 
   private func layout() {
-    guard visible, window.width > 0 else { return }
+    guard visible, window.width > 0, bubble.layer.superlayer != nil else { return }
     updateNote()
     let items = (bubble.note.map { [$0.layer] } ?? []) + bubble.words.map(\.layer)
-    let left = Self.icon + (items.isEmpty ? 5 : 9)
-    let right = Self.icon + (items.isEmpty ? 5 : 8)
+    let left = speaker == .agent ? 14 : Self.icon + (items.isEmpty ? 5 : 9)
+    let right = speaker == .agent ? 14 : Self.icon + (items.isEmpty ? 5 : 8)
     let rows = wrap(items, to: min(Self.maxWidth, window.width - 60) - left - right)
     let shown = rows.suffix(Self.maxLines)
     let size = CGSize(
@@ -208,7 +230,7 @@ import AppKit
     for (index, row) in shown.enumerated() {
       place(row.layers, from: CGPoint(x: left, y: -Bubble.minHeight / 2 - Bubble.lineHeight * CGFloat(index)))
     }
-    placeIcons(in: size)
+    if speaker == .user { placeIcons(in: size) }
   }
 
   /// Keeps the note's layer as long as its text is the same, so that it moves with the bubble.

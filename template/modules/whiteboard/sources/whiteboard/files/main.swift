@@ -1,5 +1,6 @@
-// whiteboard <Whisper model> <voice detection model> <words to expect, one per line> <manual|auto> <folder for screenshots>
-// <delivery command>...: draw and talk over a window or screen. Messages are sent on ⌃↩ or "whiteboard send", or by
+// whiteboard say <text>: speaks to the user during a session, for the agent (files/say).
+// whiteboard <Whisper model> <voice detection model> <voice folder> <words to expect, one per line> <manual|auto>
+// <folder for screenshots> <delivery command>...: draw and talk over a window or screen. Messages are sent on ⌃↩ or "whiteboard send", or by
 // themselves after a pause; ⌃↩ with nothing to send switches between the two. Each is given to the delivery command on
 // its input. Prints how it ended as {"outcome", "summary"}.
 import AppKit
@@ -13,7 +14,12 @@ func end(_ outcome: String, _ summary: String) -> Never {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count > 6 else { end("failure", "usage: whiteboard <model> <detector> <words> <manual|auto> <folder> <delivery command>...") }
+if arguments.count > 1, arguments[1] == "say" {
+  guard let problem = Say.send(arguments.dropFirst(2).joined(separator: " ")) else { exit(0) }
+  FileHandle.standardError.write(Data("\(problem)\n".utf8))
+  exit(1)
+}
+guard arguments.count > 7 else { end("failure", "usage: whiteboard <model> <detector> <voice> <words> <manual|auto> <folder> <delivery command>...") }
 signal(SIGPIPE, SIG_IGN)
 NSApplication.shared.setActivationPolicy(.accessory)
 
@@ -44,15 +50,18 @@ terminated.resume()
 // Loads while the window is picked.
 let speech = Speech(
   model: arguments[1], detector: arguments[2],
-  vocabulary: arguments[3].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
-  automatic: arguments[4] == "auto")
+  vocabulary: arguments[4].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty },
+  automatic: arguments[5] == "auto")
 
 var picker: Picker?
 MainActor.assumeIsolated {
   picker = Picker { target in
     guard let target else { end("success", "Cancelled") }
-    let outbox = Outbox(folder: URL(fileURLWithPath: arguments[5]), command: Array(arguments.dropFirst(6)))
-    whiteboard = Whiteboard(target: target, speech: speech, outbox: outbox) { close($0, $1) }
+    let agent = Settings.agentSpeaks ? Agent(voice: arguments[3], detector: arguments[2]) : nil
+    let outbox = Outbox(
+      folder: URL(fileURLWithPath: arguments[6]), command: Array(arguments.dropFirst(7)),
+      introduction: agent == nil ? nil : Say.introduction)
+    whiteboard = Whiteboard(target: target, speech: speech, agent: agent, outbox: outbox) { close($0, $1) }
     whiteboard?.openMicrophone()
   }
 }

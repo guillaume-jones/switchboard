@@ -1,0 +1,6 @@
+#!/bin/zsh
+# say <text>: speaks to the user while they draw for a chat, for the agent. Prints what went wrong if it could not.
+data=${0:A:h:h:h:h:h:h}/data/whiteboard
+helpers=($data/whiteboard-*(Nom))
+[[ -n $helpers ]] || { print -u2 "Not said: nobody is drawing for a chat"; exit 1 }
+WHITEBOARD_TEXT_TO_SPEECH=$("${SWB:-swb}" query config_entries key=whiteboard.text_to_speech | jq -r '.[0].value') exec $helpers[1] say "$*"

@@ -4,12 +4,15 @@ import AppKit
   private var target: Target
   private let elements: Elements
   private let speech: Speech
+  private let agent: Agent?
   private var microphone: Microphone?
+  private var zoom: Zoom?
 
   private let overlay: Panel
   private var clicks: Clicks!
   private var takesMouse = false { didSet { takeMouse() } }
-  private let caption = Caption()
+  private let caption = Caption(of: .user)
+  private var captions: [Caption] { [caption, agent?.caption].compactMap { $0 } }
 
   private var page: Page
   /// Since when the title differs from the page's.
@@ -39,6 +42,8 @@ import AppKit
   /// Whether a pause sends the message.
   private var automatic: Bool { didSet { speech.setAutomatic(automatic) } }
   private var held = false
+  /// Whether the user muted the microphone. It also shows as muted while the agent speaks.
+  private var isMuted = false
   private var hearing = false
   /// Words not sent: being said, or that could not be delivered.
   private var words = ""
@@ -68,8 +73,8 @@ import AppKit
   /// Set while it closes.
   private var onClosed: (@MainActor (_ problem: String?) -> Void)?
 
-  init(target: Target, speech: Speech, outbox: Outbox, onFinish: @escaping @MainActor (String, String) -> Void) {
-    (self.target, self.speech, self.outbox, self.onFinish) = (target, speech, outbox, onFinish)
+  init(target: Target, speech: Speech, agent: Agent?, outbox: Outbox, onFinish: @escaping @MainActor (String, String) -> Void) {
+    (self.target, self.speech, self.agent, self.outbox, self.onFinish) = (target, speech, agent, outbox, onFinish)
     automatic = speech.automatic
     elements = Elements(pid: target.display == nil ? target.pid : nil)
     page = Page(target)
@@ -82,7 +87,7 @@ import AppKit
       overlay.level = .statusBar
     }
     // A click brings the overlay to the front of its level.
-    caption.level = NSWindow.Level(overlay.level.rawValue + 1)
+    captions.forEach { $0.level = NSWindow.Level(overlay.level.rawValue + 1) }
     overlay.onEvent = { [unowned self] in draw($0, at: $0.locationInWindow) }
     clicks = Clicks(over: overlay) { [unowned self] in
       let place = $0.locationInWindow
@@ -92,6 +97,7 @@ import AppKit
     caption.onMute = { [unowned self] in mute() }
     caption.onClose = { onFinish("success", "Stopped") }
     speech.start { [weak self] in self?.heard($0) }
+    agent?.start(onSpeaking: { [weak self] in self?.hold() }, onProblem: { [weak self] in self?.caption.warn($0) })
 
     hotKeys = HotKeys { [unowned self] in pressed($0) }
     hotKeys.take(.quit, when: true)
@@ -136,6 +142,8 @@ import AppKit
     clicks.close()
     monitors.compactMap { $0 }.forEach(NSEvent.removeMonitor)
     microphone = nil
+    zoom?.close()
+    agent?.close()
     drawing = nil
     show(false)
     if sending == 0 { return closed() }
@@ -151,6 +159,7 @@ import AppKit
 
   private func follow() {
     guard onClosed == nil else { return }
+    agent?.tick(isVisible: visible)
     let found = target.current
     let seen = anchor?.seen
     // The Space slides, and the panels with it.
@@ -177,7 +186,7 @@ import AppKit
     if let anchor, anchor.screen != overlay.screen { settle(anchor: anchor) }
     // Above the Dock.
     let screen = now.display.flatMap { display in NSScreen.screens.first { $0.displayID == display } }
-    caption.place(over: screen?.visibleFrame ?? flipped(now.frame))
+    captions.forEach { $0.place(over: screen?.visibleFrame ?? flipped(now.frame)) }
     if changed { turnPage() } else if let retitled, Date().timeIntervalSince(retitled) > 1 { checkPage() }
     if changed && now.display != nil { elements.prepare(screen: now.frame) }
     show(now.display != nil || isInFront(now))
@@ -207,7 +216,8 @@ import AppKit
   /// Keeps the panels in the window's Space, with an invisible one in the middle of it that shows when that slides.
   private func settle(anchor: Panel) {
     self.anchor = anchor
-    (overlay.collectionBehavior, caption.collectionBehavior, anchor.collectionBehavior) = (Panel.inSpace, Panel.inSpace, Panel.inSpace)
+    (overlay.collectionBehavior, anchor.collectionBehavior) = (Panel.inSpace, Panel.inSpace)
+    captions.forEach { $0.collectionBehavior = Panel.inSpace }
     anchor.ignoresMouseEvents = true
     anchor.orderOut(nil)
     anchor.setFrame(CGRect(x: overlay.frame.midX.rounded(), y: overlay.frame.midY.rounded(), width: 1, height: 1), display: false)
@@ -224,7 +234,8 @@ import AppKit
     if hasBeenMoved {
       anchor?.orderOut(nil)
       anchor = nil
-      (overlay.collectionBehavior, caption.collectionBehavior) = (Panel.everywhere, Panel.everywhere)
+      overlay.collectionBehavior = Panel.everywhere
+      captions.forEach { $0.collectionBehavior = Panel.everywhere }
     } else {
       settle(anchor: anchor!)
       (hasBeenMoved, strayed) = (true, nil)
@@ -237,7 +248,7 @@ import AppKit
     if place != isPlaced {
       isPlaced = place
       if place { overlay.orderFrontRegardless() } else { overlay.orderOut(nil) }
-      caption.show(place)
+      captions.forEach { $0.show(place) }
     }
     guard show != visible else { return }
     visible = show
@@ -511,8 +522,8 @@ import AppKit
     case .autodraw: toggleDrawing()
     case .undo: undo()
     case .reset: reset()
-    case .mute: if !caption.muted { mute() }
-    case .unmute: if caption.muted { mute() }
+    case .mute: if !isMuted { mute() }
+    case .unmute: if isMuted { mute() }
     case .quit: onFinish("success", "Stopped")
     }
   }
@@ -526,13 +537,15 @@ import AppKit
 
   /// Nothing is sent by itself while drawing or muted.
   private func hold() {
-    let hold = drawing != nil || caption.muted
+    let muted = isMuted || agent?.isSpeaking == true
+    if muted != caption.muted { caption.muted = muted }
+    let hold = drawing != nil || muted
     if hold != held { speech.hold(hold) }
     held = hold
   }
 
   private func mute() {
-    caption.muted.toggle()
+    isMuted.toggle()
     hold()
     update()
   }
@@ -540,17 +553,23 @@ import AppKit
   // MARK: Speech
 
   func openMicrophone() {
-    microphone = Microphone(onSound: { [weak self] in self?.hear($0) }, onChange: { [weak self] in self?.caption.warn($0) })
+    if Settings.hearsZoom { zoom = Zoom(onChange: { [weak self] in self?.caption.warn($0) }) }
+    microphone = Microphone(
+      onSound: { [weak self] samples, start in
+        guard let self else { return }
+        let heard = zoom?.mix(into: samples) ?? samples
+        hear(agent?.hush(heard, from: start) ?? heard)
+      }, onChange: { [weak self] in self?.caption.warn($0) })
   }
 
   /// Muted, nothing more is heard but commands; while the window is hidden, only a sentence already begun is, if a pause ends
   /// it. The rest counts as silence, so what was said before still ends.
   private func hear(_ samples: [Float]) {
+    agent?.hear(samples)
     let deaf = caption.muted || !visible && !(hearing && automatic)
-    let power = samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1))
-    caption.hear(deaf ? 0 : min(1, max(0, (10 * log10(power + 1e-9) + 50) / 42)))
+    caption.hear(deaf ? 0 : samples.withUnsafeBufferPointer(loudness))
     speech.hear(deaf ? [Float](repeating: 0, count: samples.count) : samples)
-    if caption.muted && visible { speech.overhear(samples) }
+    if isMuted && visible { speech.overhear(samples) }
   }
 
   private func heard(_ event: Speech.Event) {
@@ -599,6 +618,7 @@ import AppKit
       if page.url == nil && target.display == nil { identifyPage(page) }
     }
     sending += 1
+    agent?.prepare()
     work.notify(queue: .main) { [self, page] in
       MainActor.assumeIsolated { outbox.deliver(text, marks, page) { [self] in delivered(text, marks, $0) } }
     }

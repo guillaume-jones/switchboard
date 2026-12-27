@@ -1,4 +1,38 @@
 {
   "description": "Draw and talk over a window to tell a chat what to change",
-  "requires": { "base": "", "chat": "" }
+  "requires": { "base": "", "chat": "" },
+  "settings": [
+    {
+      "key": "whiteboard.voice_commands",
+      "label": "Voice commands",
+      "section": "Whiteboard",
+      "kind": "text",
+      "hint": "Like “whiteboard send”. Applies the next time you draw, like the others here.",
+      "default": "on"
+    },
+    {
+      "key": "whiteboard.text_to_speech",
+      "label": "Text to speech",
+      "section": "Whiteboard",
+      "kind": "text",
+      "hint": "Lets the agent speak for up to 100 chars per turn. Its voice (330 MB) is downloaded the first time you draw.",
+      "default": "on"
+    },
+    {
+      "key": "whiteboard.zoom",
+      "label": "Listen to Zoom",
+      "section": "Whiteboard",
+      "kind": "text",
+      "hint": "Others in a meeting can dictate and use voice commands too.",
+      "default": "off"
+    },
+    {
+      "key": "whiteboard.screenshot_days",
+      "label": "Days to keep screenshots",
+      "section": "Whiteboard",
+      "kind": "text",
+      "hint": "Older ones are deleted every night.",
+      "default": "30"
+    }
+  ]
 }

@@ -24,6 +24,8 @@ final class Speech: @unchecked Sendable {
     case failed(String)
   }
 
+  private let hasCommands = Settings.hasVoiceCommands
+
   // All in samples.
 
   /// The silence that ends a phrase, or one whose sentence has no end yet.
@@ -221,7 +223,7 @@ final class Speech: @unchecked Sendable {
   /// Takes out a command that was just said, without waiting for a transcription of all its audio. Returns whether there was
   /// one.
   private func obeyCommand() -> Bool {
-    guard take.hasSpeech, take.earlier != nil, take.hasPlacedMarks,
+    guard hasCommands, take.hasSpeech, take.earlier != nil, take.hasPlacedMarks,
       take.quiet >= Self.commandPause, take.untranscribedSpeech < Self.commandTail,
       let found = Command.last(in: take.text), Transcript.withoutMarks(found.after).isEmpty
     else { return false }
@@ -312,6 +314,7 @@ final class Speech: @unchecked Sendable {
 
   /// Looks for commands in what is said while muted.
   func overhear(_ samples: [Float]) {
+    guard hasCommands else { return }
     perform { [self] in
       aside.pcm += samples
       guard aside.pcm.count - aside.searchedTo >= Self.searchInterval else { return }

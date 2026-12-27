@@ -4,6 +4,9 @@ import AppKit
 @MainActor final class Outbox {
   private let folder: URL
   private let command: [String]
+  /// What to tell the agent with the first message, until that is delivered.
+  private let introduction: String?
+  private var isIntroduced = false
   private let queue = DispatchQueue(label: "deliveries")
   /// How many screenshots there are in the folder.
   private var images = 0
@@ -13,7 +16,9 @@ import AppKit
   private var lastURL: String?
 
   /// `command` is given each message on its input, and prints what went wrong if it fails.
-  init(folder: URL, command: [String]) { (self.folder, self.command) = (folder, command) }
+  init(folder: URL, command: [String], introduction: String?) {
+    (self.folder, self.command, self.introduction) = (folder, command, introduction)
+  }
 
   /// Calls `done` once the message is delivered, with what went wrong if it was not.
   func deliver(_ text: String, _ marks: [Mark], _ current: Page, done: @escaping @MainActor (_ error: String?) -> Void) {
@@ -22,7 +27,7 @@ import AppKit
       let error = Self.save(screenshots) ?? Self.run(command, message)
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
-          if error != nil { (self.shown, self.lastURL) = (nil, nil) }
+          if error != nil { (self.shown, self.lastURL, self.isIntroduced) = (nil, nil, false) }
           done(error)
         }
       }
@@ -58,6 +63,8 @@ import AppKit
       screenshots.append((url, crop(drawn.isEmpty ? image : annotate(image, drawn), of: page, with: drawn)))
     }
     if isShown { lines.append("Screenshot: same as previous.") }
+    if let introduction, !isIntroduced { lines += ["", introduction] }
+    isIntroduced = true
     return (lines.joined(separator: "\n"), screenshots)
   }
 

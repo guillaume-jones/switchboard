@@ -1,0 +1,6 @@
+#!/bin/zsh
+# whiteboard.prune-screenshots: deletes the screenshots of drawings older than the whiteboard.screenshot_days setting.
+days=$("$SWB" query config_entries key=whiteboard.screenshot_days | jq -r '.[0].value')
+[[ $days == <1-> ]] || { print -r -- '{"outcome": "failure", "summary": "The days to keep screenshots must be a number from 1"}'; exit 1 }
+screenshots=$SWITCHBOARD_HOME/data/whiteboard/screenshots
+[[ ! -d $screenshots ]] || find $screenshots -mindepth 1 -maxdepth 1 -type d -mtime +$days -exec rm -rf {} +

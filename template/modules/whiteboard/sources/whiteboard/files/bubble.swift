@@ -1,5 +1,8 @@
 import AppKit
 
+/// Whose words a bubble shows. The user's has a dot for the microphone, and the agent's glows orange, more so as it speaks.
+enum Speaker { case user, agent }
+
 /// The caption's bubble: its glass, dot and ring, and how it moves. What is written on it is up to the caption.
 ///
 /// The origin of each layer is the middle of its bottom edge, so it grows from there.
@@ -14,9 +17,11 @@ import AppKit
   static let bad = NSColor(hex: 0xe5484d)
   private static let background = NSColor(hex: 0x1f2228, alpha: 0.8)
   private static let border = NSColor(hex: 0x343840)
+  private static let glowing = NSColor(hex: 0xff8a2b)
 
   /// What it is made of: glass, or a plain shape before macOS 26. A view of its own, below `layer`.
   let body: NSView
+  private let isGlass: Bool
   let layer = CALayer()
   /// Holds the words and icons, cut off at the bubble's edge.
   private let content = CALayer()
@@ -25,6 +30,12 @@ import AppKit
   let bottomLeft = CALayer()
   private let bottomRight = CALayer()
 
+  private let speaker: Speaker
+  /// The light around it, cut out where the bubble is.
+  private let glow = CALayer()
+  private let outside = CAShapeLayer()
+  /// Where the light is brightest, right at the edge.
+  private let rim = CAShapeLayer()
   private let dot = CALayer()
   private let slash = CAShapeLayer()
   private let ring = CAShapeLayer()
@@ -35,20 +46,24 @@ import AppKit
 
   private var width = Spring()
   private var height = Spring()
+  var currentHeight: CGFloat { height.value }
   /// How far it is above its place.
   private var rise = Spring()
   /// When it starts to rise, and when it was sent.
   private var born: CFTimeInterval = 0
   private var sent: CFTimeInterval?
 
-  init() {
-    if #available(macOS 26, *) {
-      let glass = NSGlassEffectView()
+  init(of speaker: Speaker) {
+    self.speaker = speaker
+    // By name, so that it also builds with tools older than macOS 26.
+    if let glass = (NSClassFromString("NSGlassEffectView") as? NSObject.Type)?.init() as? NSView {
+      isGlass = true
       glass.appearance = NSAppearance(named: .darkAqua)
       body = glass
       // Glass over a white page is too light for white words.
       content.backgroundColor = Self.background.withAlphaComponent(0.4).cgColor
     } else {
+      isGlass = false
       body = NSView()
       body.wantsLayer = true
       body.layer!.backgroundColor = Self.background.cgColor
@@ -59,21 +74,32 @@ import AppKit
     content.masksToBounds = true
     content.anchorPoint = CGPoint(x: 0.5, y: 0)
     layer.addSublayer(content)
+    if speaker == .agent {
+      (glow.shadowColor, glow.shadowOffset) = (Self.glowing.cgColor, .zero)
+      glow.anchorPoint = content.anchorPoint
+      outside.fillRule = .evenOdd
+      glow.mask = outside
+      // Only its outer half shows.
+      (rim.strokeColor, rim.lineWidth, rim.fillColor) = (NSColor(hex: 0xffb272).cgColor, 2, nil)
+      glow.addSublayer(rim)
+      layer.addSublayer(glow)
+      shine(0)
+    }
     // Above the glass.
     layer.zPosition = 1
     for corner in [topLeft, bottomLeft, bottomRight] { content.addSublayer(corner) }
-    for part in [ring, dot, slash] {
+    for part in speaker == .user ? [ring, dot, slash] : [] {
       part.position = CGPoint(x: -Self.minHeight / 2, y: Self.minHeight / 2)
       bottomRight.addSublayer(part)
     }
   }
 
-  /// One that comes up as a drop, a little after the one before it was sent.
-  static func drop(calm: Bool) -> Bubble {
-    let bubble = Bubble()
-    bubble.born = CACurrentMediaTime() + 0.34
+  /// One that comes in as a drop: the user's from below, a little after the one before it was sent, and the agent's from above.
+  static func drop(of speaker: Speaker, calm: Bool) -> Bubble {
+    let bubble = Bubble(of: speaker)
+    bubble.born = CACurrentMediaTime() + (speaker == .user ? 0.34 : 0)
     (bubble.width.value, bubble.height.value) = (minHeight, minHeight)
-    if !calm { bubble.rise.value = -56 }
+    if !calm { bubble.rise.value = speaker == .user ? -56 : 56 }
     return bubble
   }
 
@@ -109,11 +135,18 @@ import AppKit
     slash.opacity = muted ? 1 : 0
   }
 
-  /// Swells the dot with how loud the voice is, from 0 to 1.
+  /// Swells the dot or the glow with how loud the voice is, from 0 to 1.
   func swell(_ loudness: CGFloat) {
+    if speaker == .agent { return animated(for: 0.2, CAMediaTimingFunction(name: .easeOut)) { shine(loudness) } }
     let size = 1 + loudness * 1.1
     guard dot.transform.m11 != size else { return }
     animated(for: 0.2, CAMediaTimingFunction(name: .easeOut)) { dot.transform = CATransform3DMakeScale(size, size, 1) }
+  }
+
+  private func shine(_ loudness: CGFloat) {
+    glow.shadowOpacity = Float(0.6 + 0.4 * loudness)
+    glow.shadowRadius = 4 + 10 * loudness
+    rim.opacity = Float(0.4 + 0.4 * loudness)
   }
 
   /// Empties the ring over `seconds`, from wherever it was, or hides it. Slightly early, so it is empty as the bubble starts
@@ -180,14 +213,22 @@ import AppKit
     content.bounds = CGRect(x: -size.width / 2, y: bottom, width: size.width, height: size.height)
     content.position = CGPoint(x: 0, y: bottom)
     content.cornerRadius = corner
+    if speaker == .agent {
+      (glow.bounds, glow.position) = (content.bounds, content.position)
+      let edge = CGPath(roundedRect: glow.bounds, cornerWidth: corner, cornerHeight: corner, transform: nil)
+      (glow.shadowPath, rim.path) = (edge, edge)
+      let around = CGMutablePath(rect: glow.bounds.insetBy(dx: -60, dy: -60), transform: nil)
+      around.addPath(edge)
+      outside.path = around
+    }
     topLeft.position = CGPoint(x: -width / 2, y: height)
     bottomLeft.position = CGPoint(x: -size.width / 2, y: 0)
     bottomRight.position = CGPoint(x: size.width / 2, y: 0)
 
     body.frame = CGRect(x: place.x - size.width / 2, y: place.y + bottom, width: size.width, height: size.height)
     body.alphaValue = opacity
-    if #available(macOS 26, *), let glass = body as? NSGlassEffectView {
-      glass.cornerRadius = corner
+    if isGlass {
+      body.setValue(corner, forKey: "cornerRadius")
     } else {
       body.layer!.cornerRadius = corner
     }

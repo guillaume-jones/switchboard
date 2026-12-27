@@ -1,0 +1,1 @@
+{ "id": "whiteboard-prune-screenshots", "when": { "schedule": "10 4 * * *" }, "run": "whiteboard.prune-screenshots" }

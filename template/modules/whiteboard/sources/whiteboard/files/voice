@@ -1,0 +1,27 @@
+#!/bin/zsh
+# voice library|model: downloads the library the agent's voice needs (9 MB), or its model (330 MB), into data/whiteboard if it is
+# missing. Prints what is wrong if it fails.
+source ${0:A:h}/voice-release.sh
+fail() {
+  print -r -- "$1"
+  exit 1
+}
+case $1 in
+  library) name=$voice_lib url=$voice_lib_url sha=$voice_lib_sha parts=($voice_lib) ;;
+  # Without what only Chinese needs.
+  model) name=$voice_model url=$voice_model_url sha=$voice_model_sha parts=($voice_model/{model.onnx,voices.bin,tokens.txt,espeak-ng-data,LICENSE}) ;;
+  *) fail "usage: voice library|model" ;;
+esac
+mkdir -p $SWITCHBOARD_HOME/data/whiteboard && cd $SWITCHBOARD_HOME/data/whiteboard || fail "Could not create data/whiteboard"
+zmodload zsh/system
+: >> .$1.lock
+zsystem flock -t 1500 .$1.lock || fail "The agent's voice is already being downloaded"
+[[ -d $name ]] && exit 0
+# Left by a download that was killed.
+rm -rf .$1.??????(N/)
+staging=$(mktemp -d .$1.XXXXXX) || fail "Could not create a folder to download into"
+trap 'rm -rf $staging' EXIT
+trap 'exit 1' HUP INT TERM
+/usr/bin/curl -fsSL --retry 3 --connect-timeout 20 -o $staging/archive $url || fail "Could not download the agent's voice. Check the connection and the free space"
+print -r -- "$sha  $staging/archive" | /usr/bin/shasum -a 256 -c - >/dev/null 2>&1 || fail "The agent's voice did not match its checksum, so it was not installed"
+/usr/bin/tar -xjf $staging/archive -C $staging $parts && mv $staging/$name . || fail "Could not unpack the agent's voice"

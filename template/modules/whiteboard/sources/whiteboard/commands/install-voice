@@ -1,0 +1,5 @@
+#!/bin/zsh
+# whiteboard.install-voice: downloads the agent's voice (330 MB) if it is missing.
+problem=$("$SOURCE_DIR/files/voice" model) && outcome=success problem= || outcome=failure
+jq -nc --arg o $outcome --arg s "$problem" '{outcome: $o, summary: $s}'
+[[ $outcome == success ]]

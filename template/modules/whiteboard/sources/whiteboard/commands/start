@@ -1,7 +1,7 @@
 #!/bin/zsh
 # whiteboard.start {session} [send=manual|auto]: lets you pick a window or screen, then draw and talk over it, and sends what you say
 # to the session on ⌃↩ or after each pause, with a screenshot of the marks (files/main.swift). Ends any other one first.
-# Screenshots go with the chat's attachments, which sessions.prune-attachments deletes after a while.
+# Screenshots go to data/whiteboard/screenshots, which whiteboard.prune-screenshots cleans up.
 finish() { jq -nc --arg o $1 --arg s $2 '{outcome: $o, summary: $s}'; [[ $1 == success ]]; exit }
 [[ $OSTYPE == darwin* ]] || finish failure "Drawing needs a Mac"
 helper=$("$SOURCE_DIR/files/build" check)
@@ -18,7 +18,13 @@ fi
 for run in $("$SWB" query whiteboard_active | jq -r --arg run $RUN_ID '.[] | select(.run_id != $run) | .run_id'); do
   "$SWB" run stop $run >/dev/null
 done
-shots=$SWITCHBOARD_HOME/data/attachments/$RUN_ID
+shots=$SWITCHBOARD_HOME/data/whiteboard/screenshots/$RUN_ID
 mkdir -p $shots
-vocabulary=$("$SWB" query config_entries key=voice.vocabulary | jq -r '.[0].value // empty')
+setting() { "$SWB" query config_entries key=$1 | jq -r '.[0].value // empty' }
+export WHITEBOARD_VOICE_COMMANDS=$(setting whiteboard.voice_commands) WHITEBOARD_ZOOM=$(setting whiteboard.zoom)
+export WHITEBOARD_TEXT_TO_SPEECH=$(setting whiteboard.text_to_speech) WHITEBOARD_SAY=${${:-$SOURCE_DIR/files/say}/#$HOME/\~}
+if [[ $WHITEBOARD_TEXT_TO_SPEECH != off && ! -d ${${(f)helper}[4]} ]]; then
+  [[ $("$SWB" query core_runs command=whiteboard.install-voice state=running | jq length) != 0 ]] || "$SWB" run start whiteboard.install-voice >/dev/null
+fi
+vocabulary=$(setting voice.vocabulary)
 exec ${(f)helper} "$vocabulary" ${SWB_ARG_SEND:-manual} $shots $SOURCE_DIR/files/deliver $SWB_ARG_SESSION

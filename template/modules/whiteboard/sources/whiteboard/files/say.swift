@@ -6,8 +6,8 @@ enum Say {
   static let port = "dev.switchboard.whiteboard.say" as CFString
 
   static let introduction = """
-    Only when relevant, at most once per turn, to directly alert the user to a specific answer they've asked for or a question \
-    that blocks you, use `\(Settings.say) "..."`. It is read aloud, and can have at most \(longest) characters.
+    To directly alert the user aloud, only when relevant (ex. specific answer they've asked for, an urgent blocking question), \
+    use \(Settings.say) "..." (max \(longest) characters).
     """
 
   /// Returns what went wrong, if anything.

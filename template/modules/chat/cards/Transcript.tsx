@@ -773,6 +773,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const [backendName, setBackend] = useDraft('NewChat.backend')
   const backends = useBackends()
   const backend = backends.find(b => b.name === backendName)
+  const updating = useQuery<{ version: string }>('claude_updating')?.[0]
   const [linksDraft, setLinks] = useDraft(`${scope}links`)
   const links: ChatContext[] = linksDraft ? JSON.parse(linksDraft) : []
   const contexts = useRef<string[]>([])
@@ -905,6 +906,12 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
       )}
       <div className="composer-footer">
         {!backend && <LoginWarning />}
+        {updating && (
+          <div className="update-notice" role="status">
+            <Spinner />
+            <span>Claude is updating to {updating.version}. You can still start a chat.</span>
+          </div>
+        )}
         <GridTiles grid="new-chat" props={{ scope }} id="new-chat" />
         {links.length > 0 && (
           <div className="todo-chips" style={{ marginBottom: 6 }}>

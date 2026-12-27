@@ -1,0 +1,6 @@
+{
+  "id": "claude-update",
+  "when": { "schedule": "23 * * * *" },
+  "run": "claude.update",
+  "log": false
+}

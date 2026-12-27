@@ -9,3 +9,9 @@ CREATE TABLE login (
   logged_in INTEGER NOT NULL,
   checked_at INTEGER NOT NULL
 );
+
+CREATE TABLE updates (
+  run_id TEXT PRIMARY KEY NOT NULL,
+  version TEXT NOT NULL,
+  started_at INTEGER NOT NULL
+);

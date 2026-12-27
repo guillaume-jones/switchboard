@@ -3,7 +3,8 @@
 stores each one's branch, latest commits (at least `commits`) and default diff: uncommitted changes, untracked files
 included, else the last commit. Reads `root` (default: the last one written in) first, then those used since they were
 last read, or every one with `all`. The diffs of `root`'s latest commits follow, so that picking
-one is instant: all those listed when run with `all` or without `root`."""
+one is instant: all those listed when run with `all` or without `root`.
+Without either it reads ahead of the Diff tab opening, so at low priority and one worktree at a time."""
 import json, os, subprocess, sys
 
 sys.path.insert(0, os.path.join(os.environ["SOURCE_DIR"], "files"))
@@ -95,6 +96,9 @@ def read(root, calls):
 def main():
     arg = lambda name: os.environ.get(f"SWB_ARG_{name}", "")
     session, picked = arg("SESSION"), arg("ROOT")
+    ahead = not picked and not arg("ALL")
+    if ahead:
+        os.nice(10)
     early = {picked: start_reading(picked, max(FIRST_COMMITS, int(arg("COMMITS") or 0)))} if os.path.isdir(picked) else {}
     trees = find_worktrees(session)
     before = {row["root"]: row for row in json.loads(swb("query", "diffs_worktrees", f"session={session}"))}
@@ -148,10 +152,10 @@ def main():
     if due:
         from concurrent.futures import ThreadPoolExecutor
 
-        with ThreadPoolExecutor(4) as pool:
+        with ThreadPoolExecutor(1 if ahead else 4) as pool:
             results = list(pool.map(update, due))
         save([tree for tree, _ in results], [patch for _, patch in results])
-    if arg("ALL") or not picked:
+    if arg("ALL") or ahead:
         preload(shas[PRELOAD:PRELOAD_MORE])
 
 

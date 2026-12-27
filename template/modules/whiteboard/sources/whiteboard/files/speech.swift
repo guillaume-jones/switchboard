@@ -328,7 +328,7 @@ final class Speech: @unchecked Sendable {
     }
   }
 
-  /// Obeys the last command in what was said while muted. If that includes starting to record, what follows it is part of the
+  /// Obeys the last command in what was said while muted. If that includes unmuting, what follows it is part of the
   /// message.
   private func obeyCommand(in pcm: [Float], followedBy next: Take) {
     transcribing.async { [self] in
@@ -336,15 +336,15 @@ final class Speech: @unchecked Sendable {
       perform { [self] in
         let text = try result.get()
         guard let last = Command.last(in: text) else { return }
-        guard last.command != .start else {
+        guard last.command != .unmute else {
           startMessage(with: last.after, followedBy: next)
-          return emit(.command(.start))
+          return emit(.command(.unmute))
         }
-        if let start = Command.last(in: last.before), start.command == .start {
+        if let unmute = Command.last(in: last.before), unmute.command == .unmute {
           // With more said after it, the last command is no command but part of the message.
           let rest = last.after.isEmpty ? "" : text.dropFirst(last.before.count).trimmingCharacters(in: .whitespaces)
-          startMessage(with: [start.after, rest].spaced, followedBy: next)
-          emit(.command(.start))
+          startMessage(with: [unmute.after, rest].spaced, followedBy: next)
+          emit(.command(.unmute))
         }
         if last.after.isEmpty { emit(.command(last.command)) }
       }

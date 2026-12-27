@@ -511,8 +511,8 @@ import AppKit
     case .autodraw: toggleDrawing()
     case .undo: undo()
     case .reset: reset()
-    case .stop: if !caption.muted { mute() }
-    case .start: if caption.muted { mute() }
+    case .mute: if !caption.muted { mute() }
+    case .unmute: if caption.muted { mute() }
     case .quit: onFinish("success", "Stopped")
     }
   }

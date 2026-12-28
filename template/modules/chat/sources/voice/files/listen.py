@@ -98,7 +98,8 @@ def listen(lines, library_path, model_path, vad_path, vocabulary_path):
     pcm = array("f")
     while (line := lines.get()) != b"q":
         if line == b".":
-            transcribe(pcm)
+            if pcm:
+                transcribe(pcm)
             emit(done=True)
             pcm = array("f")
         elif line:

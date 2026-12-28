@@ -371,6 +371,7 @@ export function DictateButton({
   }, [phase === 'idle'])
   const start = () => {
     setOffered(false)
+    onError('')
     try {
       session.current = dictate(
         insert,

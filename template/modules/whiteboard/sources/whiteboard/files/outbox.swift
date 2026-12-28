@@ -94,10 +94,23 @@ import AppKit
     return context.makeImage()!
   }
 
+  /// At most 1000 pixels on its shortest side.
+  nonisolated private static func downscale(_ image: CGImage) -> CGImage {
+    let scale = 1000 / CGFloat(min(image.width, image.height))
+    guard scale < 1 else { return image }
+    let (width, height) = (Int((CGFloat(image.width) * scale).rounded()), Int((CGFloat(image.height) * scale).rounded()))
+    let context = CGContext(
+      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.interpolationQuality = .high
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage()!
+  }
+
   /// Returns what went wrong, if anything.
   nonisolated private static func save(_ screenshots: [(URL, CGImage)]) -> String? {
     for (url, image) in screenshots {
-      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return "could not make a screenshot" }
+      guard let data = NSBitmapImageRep(cgImage: downscale(image)).representation(using: .png, properties: [:]) else { return "could not make a screenshot" }
       do { try data.write(to: url) } catch { return "could not save a screenshot: \(error.localizedDescription)" }
     }
     return nil

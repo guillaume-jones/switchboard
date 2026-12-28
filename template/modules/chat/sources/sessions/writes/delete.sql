@@ -18,4 +18,5 @@ DELETE FROM sessions.unmatched WHERE session = :id;
 DELETE FROM sessions.rewinds WHERE session = :id;
 DELETE FROM sessions.previews WHERE session = :id;
 DELETE FROM sessions.preview_state WHERE session = :id;
-DELETE FROM sessions.forks WHERE session = :id
+DELETE FROM sessions.forks WHERE session = :id;
+DELETE FROM sessions.panels WHERE session = :id

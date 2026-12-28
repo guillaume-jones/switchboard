@@ -1,0 +1,9 @@
+{
+  "id": "sessions-panel",
+  "when": { "files": "~/.switchboard/data/panels/*" },
+  "run": "sessions.panel",
+  "into": "sessions.panel_set",
+  "args": { "path": "{path}" },
+  "max_per_hour": 10000,
+  "log": false
+}

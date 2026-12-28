@@ -1,0 +1,5 @@
+#!/bin/zsh
+# sessions.panel {path}: prints the panel files (<session>.html and .json) next to `path`, for sessions.panel_set. A blank page is ''.
+file=${SWB_ARG_PATH:h}/${${SWB_ARG_PATH:t}%%.*}
+jq -nc --arg session ${file:t} --rawfile html <(cat $file.html 2>/dev/null) --rawfile data <(cat $file.json 2>/dev/null) \
+  '{$session, html: (if $html | test("\\S") then $html else "" end), $data}'

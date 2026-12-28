@@ -324,3 +324,10 @@ CREATE TABLE disallowed (
   session TEXT PRIMARY KEY NOT NULL,
   tools TEXT NOT NULL
 );
+
+-- What a chat's agent shows under its header, read from data/panels/<session>.html and .json by sessions.panel.
+CREATE TABLE panels (
+  session TEXT PRIMARY KEY NOT NULL,
+  html TEXT NOT NULL,
+  data TEXT NOT NULL -- the .json file as written, empty without one
+);

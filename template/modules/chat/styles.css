@@ -820,3 +820,12 @@
   max-height: 238px;
   object-fit: contain;
 }
+.agent-panel {
+  display: block;
+  box-sizing: content-box;
+  flex: none;
+  width: 100%;
+  max-height: min(35dvh, 320px);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}

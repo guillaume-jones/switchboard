@@ -45,6 +45,7 @@ import { useRemembered } from 'base/lib/memory'
 import { Diff } from './lib/diff'
 import { ImageView, isUnsent } from './lib/image'
 import { LoginWarning } from './lib/login'
+import { Panel } from './lib/panel'
 import { quoteSelection } from './lib/quote'
 import { parseReactions, Reactions, takeReactions, useReactions } from './lib/reactions'
 import { ChatArchived, dictateHotkey, useCancelDictation } from './lib/dictate'
@@ -1635,6 +1636,8 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     timer = setTimeout(drawBatch, DRAW_PAUSE)
     return () => clearTimeout(timer)
   }, [items])
+  const panel = useQuery<{ html: string; data: string }>('sessions_panels', { session: id })?.[0]
+  const [panelOpen, setPanelOpen] = useRemembered(`panel:${id}`, true)
   const chips = <GridTiles grid="chat" props={{ session: id }} id="chat" />
   return (
     <Reactions.Provider value={reactions}>
@@ -1748,6 +1751,12 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
                   pressed: previewOpen,
                   onClick: () => showPreview(!previewOpen),
                 },
+              panel && {
+                label: panelOpen ? 'Hide panel' : 'Show panel',
+                icon: <Icon name={panelOpen ? 'fold' : 'unfold'} size={14} />,
+                pressed: panelOpen,
+                onClick: () => setPanelOpen(!panelOpen),
+              },
               !loading && {
                 label: 'Terminal in this folder',
                 text: 'Open terminal',
@@ -1785,6 +1794,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             ]}
           />
         </div>
+        {panel && panelOpen && <Panel key={id} {...panel} />}
         <Preview
           id={id}
           open={previewRows && previewStates ? preview.shown : undefined}

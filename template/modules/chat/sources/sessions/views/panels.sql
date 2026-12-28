@@ -1,1 +1,1 @@
-SELECT session, html, data FROM sessions.panels
+SELECT session, html, data, error FROM sessions.panels

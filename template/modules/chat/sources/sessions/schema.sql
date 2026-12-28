@@ -329,5 +329,6 @@ CREATE TABLE disallowed (
 CREATE TABLE panels (
   session TEXT PRIMARY KEY NOT NULL,
   html TEXT NOT NULL,
-  data TEXT NOT NULL -- the .json file as written, empty without one
+  data TEXT NOT NULL, -- the .json file as written, empty without one
+  error TEXT NOT NULL DEFAULT '' -- the page's latest error in an open chat
 );

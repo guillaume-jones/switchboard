@@ -1636,7 +1636,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     timer = setTimeout(drawBatch, DRAW_PAUSE)
     return () => clearTimeout(timer)
   }, [items])
-  const panel = useQuery<{ html: string; data: string }>('sessions_panels', { session: id })?.[0]
+  const panel = useQuery<{ html: string; data: string; error: string }>('sessions_panels', { session: id })?.[0]
   const [panelOpen, setPanelOpen] = useRemembered(`panel:${id}`, true)
   const chips = <GridTiles grid="chat" props={{ session: id }} id="chat" />
   return (
@@ -1794,7 +1794,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
             ]}
           />
         </div>
-        {panel && panelOpen && <Panel key={id} {...panel} />}
+        {panel && panelOpen && <Panel key={id} session={id} {...panel} />}
         <Preview
           id={id}
           open={previewRows && previewStates ? preview.shown : undefined}

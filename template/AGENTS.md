@@ -38,7 +38,7 @@ Source names are global across modules. A source's `files/` holds whatever its c
 { "id": "ci-attention", "when": { "view": "prs_ci_failed" }, "key": "{id}@{head_sha}", "into": "attention.raise", "args": { "ref": "pr:{url}", "reason": "CI failed", "level": 2 } }
 ```
 
-- `when.view` fires once per new rendered `key`, ever. Other triggers: `schedule`, `files` (glob, optional `line_contains`), `system` (`sleep`, `wake`, `lock`, `unlock`, `online`, `offline`, `idle`, `active`).
+- `when.view` fires once per new rendered `key`, ever. Other triggers: `schedule`, `files` (glob, also fires on deletion; optional `line_contains`), `system` (`sleep`, `wake`, `lock`, `unlock`, `online`, `offline`, `idle`, `active`).
 - With `run`, the `into` writer gets stdout as `:payload`; alone, it gets `args`, which must match its params exactly.
 - A view or files rule past `max_per_hour` is disabled until `core.rule_enable {rule}`.
 

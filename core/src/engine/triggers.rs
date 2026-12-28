@@ -1,4 +1,4 @@
-//! Turns file changes and system events into trigger occurrences for the writer thread: a changed file once it has
+//! Turns file changes and system events into trigger occurrences for the writer thread: a changed or deleted file once it has
 //! been quiet for `QUIET` (or, when only `line_contains` rules watch it, at most `MAX_WAIT` after its first change),
 //! `offline` once the network has stayed unreachable for `offline_debounce`.
 
@@ -88,7 +88,7 @@ impl Triggers {
             if event.need_rescan() {
                 let _ = input.send(Input::Rescan);
             }
-            if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
+            if matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
                 for path in event.paths.into_iter().filter(|p| patterns.iter().any(|f| f.matches(p))) {
                     let _ = input.send(Input::Changed(path));
                 }

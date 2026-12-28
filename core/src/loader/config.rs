@@ -314,7 +314,7 @@ impl Trigger {
     }
 }
 
-/// `when.files`: fires once a matching file has changed and gone quiet. With `when.line_contains`, fires once per
+/// `when.files`: fires once a matching file has changed or been deleted and gone quiet. With `when.line_contains`, fires once per
 /// line appended to it that contains the text instead.
 #[derive(Debug, Clone)]
 pub struct FileWatch {

@@ -936,6 +936,9 @@ fn file_rules_fire_on_changes_and_on_appended_matching_lines() {
     append(b" ends\n");
     let notes = until(&engine, "log_notes", json!({}), 5, |r| r.len() == 5);
     assert!(notes.iter().any(|n| n["key"] == "ERROR partial ends"), "{notes:?}");
+    fs::remove_file(&log).unwrap();
+    let notes = until(&engine, "log_notes", json!({}), 5, |r| r.len() == 6);
+    assert_eq!(notes.iter().filter(|n| n["key"] == "changed").count(), 3, "{notes:?}");
 }
 
 #[test]

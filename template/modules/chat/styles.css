@@ -508,6 +508,7 @@
 }
 .chat-options {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 6px;
 }
@@ -531,6 +532,9 @@
   position: relative;
   flex: 1;
   min-width: 0;
+}
+.chat-options > .folder-picker {
+  min-width: 140px;
 }
 .chat-options select {
   appearance: none;

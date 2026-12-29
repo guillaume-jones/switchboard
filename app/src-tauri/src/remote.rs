@@ -86,6 +86,7 @@ const NO_STREAM: &str = "no open event stream for this client";
 const LOG_LIMIT: u64 = 1 << 20;
 /// How long a `presence` call keeps an app on screen; it repeats every 10 s while visible.
 const PRESENCE_TTL: Duration = Duration::from_secs(25);
+const RETRY: Duration = Duration::from_secs(60);
 
 fn digest(value: &Value) -> String {
     switchboard_core::digest(&value.to_string())
@@ -195,14 +196,20 @@ fn tailnet(port: u16) -> Result<Tailnet, String> {
     Ok(Tailnet { host, port, login })
 }
 
-/// Serves until the app quits. Problems are recorded as `remote` errors and leave the app local-only.
+/// Serves until the app quits, retrying while it can't, since Tailscale may still be connecting after a boot.
+/// Each new problem is recorded as a `remote` error.
 pub(crate) fn start(app: AppHandle, port: u16) {
     tauri::async_runtime::spawn(async move {
-        if let Err(message) = serve(app.clone(), port).await {
-            let _ = with(&app.state::<App>(), |e| {
-                e.error("remote", "settings.json", &message);
-                Ok(Value::Null)
-            });
+        let mut reported = String::new();
+        while let Err(message) = serve(app.clone(), port).await {
+            if message != reported {
+                let _ = with(&app.state::<App>(), |e| {
+                    e.error("remote", "settings.json", &message);
+                    Ok(Value::Null)
+                });
+                reported = message;
+            }
+            tokio::time::sleep(RETRY).await;
         }
     });
 }

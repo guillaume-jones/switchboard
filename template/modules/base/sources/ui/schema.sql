@@ -66,3 +66,18 @@ CREATE TABLE ref_clicks (
   ref TEXT PRIMARY KEY,
   clicked_at INTEGER NOT NULL
 );
+
+-- The last state of each tile taken off a grid, which `ui.tile_restore` puts back.
+CREATE TABLE removed (
+  grid TEXT NOT NULL,
+  id TEXT NOT NULL,
+  component TEXT NOT NULL,
+  props TEXT NOT NULL DEFAULT '{}',
+  x INTEGER NOT NULL,
+  y INTEGER NOT NULL,
+  w INTEGER NOT NULL,
+  h INTEGER NOT NULL,
+  list_h INTEGER,
+  removed_at INTEGER NOT NULL,
+  PRIMARY KEY (grid, id)
+);

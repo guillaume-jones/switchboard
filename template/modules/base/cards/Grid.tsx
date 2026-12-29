@@ -5,10 +5,13 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { CardSlot, mutate, useCards, useQuery, type CardProps } from 'switchboard'
+import { Icon } from './lib/icons'
 import { ScrollBox } from './lib/memory'
+import { ContextMenu } from './lib/menu'
 
 const COLUMNS = 24
 const LIST_ROW_HEIGHT = 16
@@ -17,7 +20,6 @@ const MIN_ROWS = 4
 
 type Geometry = { x: number; y: number; w: number; h: number }
 type Tile = Geometry & { id: string; component: string; props: string; list_h: number | null }
-type DefaultTile = Tile & { grid: string }
 /** The tile being dragged, drawn in place of its stored geometry. `released` once the write has been sent. */
 type Drag = Geometry & { id: string; released: boolean }
 
@@ -34,7 +36,6 @@ const sameGeometry = (a: Geometry, b: Geometry) => a.x === b.x && a.y === b.y &&
 
 /** Sized by its content, up to most of the screen, so cards that scroll internally still fit. */
 const LIST_TILE: CSSProperties = { height: 'auto', maxHeight: '85dvh' }
-const TOOLBAR: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, padding: `2px ${GAP}px 6px` }
 /** A corner grip drawn inside the tile's bottom-right corner, with a larger hit area than it looks. */
 const RESIZE_HANDLE: CSSProperties = {
   position: 'absolute',
@@ -56,13 +57,15 @@ const RESIZE_HANDLE: CSSProperties = {
  */
 export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?: 'list' }>) {
   const rows = useQuery<Tile>('ui.tiles', { grid })
-  const defaults = useQuery<DefaultTile>('ui_defaults', { grid })
+  const removed = useQuery<Tile>('ui_removed', { grid })
   const tiles = useMemo(
     () => (rows ?? []).map(tile => ({ ...tile, props: JSON.parse(tile.props || '{}') as Record<string, unknown> })),
     [rows],
   )
   const cards = useCards()
   const [drag, setDrag] = useState<Drag | null>(null)
+  /** Open on the tile with id `tile`, or on the background. */
+  const [menu, setMenu] = useState<{ x: number; y: number; tile?: string }>()
   const container = useRef<HTMLDivElement>(null)
   const [cell, setCell] = useState(0)
 
@@ -117,19 +120,32 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
     handle.addEventListener('lostpointercapture', onRelease, { once: true })
   }
 
-  const missingDefaults =
-    rows !== undefined && defaults?.some(tile => !rows.some(row => row.component === tile.component))
-  const toolbar = missingDefaults && (
-    <div style={TOOLBAR}>
-      <button
-        type="button"
-        className="primary"
-        title="Replace this board's tiles with the template's default cards"
-        onClick={() => mutate('ui.reset', { grid })}
-      >
-        Restore default cards
-      </button>
-    </div>
+  const openMenu = (e: ReactMouseEvent, tile?: string) => {
+    if (!tile && (e.target as Element).closest('.tile')) return
+    e.preventDefault()
+    setMenu({ x: e.clientX, y: e.clientY, tile })
+  }
+  const openMenuBelow = (button: HTMLElement, tile?: string) => {
+    const { left, bottom } = button.getBoundingClientRect()
+    setMenu({ x: left, y: bottom + 2, tile })
+  }
+  const addable = (removed ?? []).map(tile => ({
+    label: `Add ${heading({ component: tile.component, props: JSON.parse(tile.props || '{}') })}`,
+    onClick: () => mutate('ui.tile_restore', { grid, id: tile.id }),
+  }))
+  const contextMenu = menu && (
+    <ContextMenu
+      x={menu.x}
+      y={menu.y}
+      entries={
+        menu.tile
+          ? [{ label: 'Delete card', danger: true, onClick: () => mutate('ui.tile_remove', { grid, id: menu.tile }) }]
+          : addable.length
+            ? addable
+            : [{ label: 'No cards to add', onClick: () => {} }]
+      }
+      onClose={() => setMenu(undefined)}
+    />
   )
   const header = (tile: { id: string; component: string; props: Record<string, unknown> }) =>
     cards.includes(`${tile.component}Header`) && (
@@ -152,7 +168,11 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
           gap: 10,
         }}
       >
-        {toolbar}
+        {addable.length > 0 && (
+          <button className="ghost" style={{ alignSelf: 'flex-start' }} onClick={e => openMenuBelow(e.currentTarget)}>
+            Add card
+          </button>
+        )}
         {tiles.length === 0 && <div className="empty">No cards on this board</div>}
         {tiles.map(tile => (
           <div
@@ -163,12 +183,21 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
             <div className="tile-bar" data-card={tile.component}>
               <span className="heading">{heading(tile)}</span>
               {header(tile)}
+              <button
+                className="ghost icon small"
+                title="Card actions"
+                aria-label="Card actions"
+                onClick={e => openMenuBelow(e.currentTarget, tile.id)}
+              >
+                <Icon name="kebab-horizontal" />
+              </button>
             </div>
             <ScrollBox memory={`${grid}/${tile.id}`} style={{ overflow: 'auto' }}>
               <CardSlot component={tile.component} props={tile.props} id={`${grid}/${tile.id}`} />
             </ScrollBox>
           </div>
         ))}
+        {contextMenu}
       </div>
     )
   }
@@ -176,8 +205,10 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
   const height = Math.max(MIN_ROWS, ...boxes.map(box => box.y + box.h + 1)) * cell
 
   return (
-    <div style={{ padding: 6, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      {toolbar}
+    <div
+      style={{ padding: 6, flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
+      onContextMenu={e => openMenu(e)}
+    >
       {tiles.length === 0 && rows !== undefined && <div className="empty">No cards on this board</div>}
       <div ref={container} style={{ position: 'relative', flex: 1, minHeight: height }}>
         {boxes.map(box => (
@@ -198,6 +229,7 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
               <div
                 data-drag
                 onPointerDown={e => startDrag(e, box, 'move')}
+                onContextMenu={e => openMenu(e, box.id)}
                 className="tile-bar"
                 data-card={box.component}
               >
@@ -212,6 +244,7 @@ export default function Grid({ grid, layout }: CardProps<{ grid: string; layout?
           </div>
         ))}
       </div>
+      {contextMenu}
     </div>
   )
 }

@@ -1070,6 +1070,31 @@ button.round,
   width: max-content;
   max-height: 70dvh;
 }
+.context-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+}
+.folder-list.context-menu {
+  position: fixed;
+  right: auto;
+  min-width: 180px;
+}
+.context-menu hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 4px 6px;
+}
+.context-menu kbd {
+  margin-left: auto;
+  padding-left: 20px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+}
+.context-menu button[data-danger] {
+  color: var(--bad);
+}
 .folder-list button[aria-selected='true'] {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }

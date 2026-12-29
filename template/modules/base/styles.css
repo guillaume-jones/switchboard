@@ -857,6 +857,7 @@ button.round,
 :root button.badge {
   min-height: 0;
   padding: 1px 8px;
+  border: none;
   border-radius: 999px;
 }
 [data-tone='accent'] {

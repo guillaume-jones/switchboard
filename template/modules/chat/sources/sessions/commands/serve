@@ -199,6 +199,7 @@ while True:
     busy, idle_since, idle_limit, closing, pending, interrupted, halting = False, time.monotonic(), IDLE, False, [], False, False
     asks.clear()
     tasks = {}  # task_started events of tasks still running, by id, whose notifications would start a turn after an interrupt
+    spared = set()  # subagents running at an interrupt with deliver, until the turn it cut short ends
     # Without this, an interrupt also stops background subagents.
     send({"type": "control_request", "request_id": f"init-{uuid.uuid4()}", "request": {"subtype": "initialize", "perTaskStopAffordance": True}})
 
@@ -244,7 +245,7 @@ while True:
         send({"type": "control_request", "request_id": f"interrupt-{uuid.uuid4()}", "request": {"subtype": "interrupt"}})
 
     def handle(message):
-        global busy, idle_limit, interrupted
+        global busy, idle_limit, interrupted, spared
         if message.get("archived"):
             idle_limit = ARCHIVED_IDLE
         elif closing:
@@ -253,13 +254,17 @@ while True:
         elif message.get("interrupt"):
             print(f"{time.strftime('%H:%M:%S')} interrupt (busy={busy}, tasks={sorted(tasks)}, deliver={bool(message.get('deliver'))})", file=sys.stderr, flush=True)
             if not message.get("deliver"):
-                interrupted = True
+                interrupted, spared = True, set()
                 for task in tasks:
                     stop_task(task)
             else:
+                agents = {id: task for id, task in tasks.items() if task.get("task_type") == "local_agent"}
+                # Tasks may still be ending from a stop just before.
+                if busy and not halting:
+                    spared = set(agents)
                 # Subagents the turn is waiting on would end with it, unless moved to the background.
-                for task in tasks.values():
-                    if task.get("task_type") == "local_agent" and task.get("tool_use_id"):
+                for task in agents.values():
+                    if task.get("tool_use_id"):
                         send({"type": "control_request", "request_id": f"background-{uuid.uuid4()}", "request": {"subtype": "background_tasks", "tool_use_id": task["tool_use_id"]}})
             interrupt()
         elif message.get("permission_mode"):
@@ -318,6 +323,12 @@ while True:
                         stop_task(event.get("task_id"))
                 elif event.get("type") == "system" and event.get("subtype") == "task_notification":
                     tasks.pop(event.get("task_id"), None)
+                    if event.get("status") == "stopped" and event.get("task_id") in spared:
+                        spared = set()
+                        print(f"{time.strftime('%H:%M:%S')} the interrupt stopped a subagent", file=sys.stderr, flush=True)
+                        threading.Thread(target=subprocess.run, args=([os.environ["SWB"], "write", "attention.raise", "ref=health:chat-interrupt", "title=Chat interrupt stops subagents",
+                                         "reason=Interrupting a chat also stopped its subagents. A Claude Code update may have dropped perTaskStopAffordance (sessions.serve).", "level=2"],),
+                                         kwargs={"stdin": subprocess.DEVNULL, "capture_output": True}).start()
                     # Claude starts a turn of its own for a task that ended while it was idle.
                     if event.get("status") != "stopped" and not busy:
                         busy = True
@@ -330,7 +341,7 @@ while True:
                     continue
                 observe(event)
                 if event.get("type") == "result":
-                    busy, idle_since, blocked, halting = False, time.monotonic(), False, False
+                    busy, idle_since, blocked, halting, spared = False, time.monotonic(), False, False, set()
     code = claude.wait()
     reports.join()
     if decisions:

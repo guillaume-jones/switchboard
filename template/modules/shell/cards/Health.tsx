@@ -44,6 +44,9 @@ export default function Health() {
   const [open, setOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [usageTipOpen, setUsageTipOpen] = useState(false)
+  const [usageRunId, setUsageRunId] = useState('')
+  const usageRun = useQuery<{ state: string }>('core_runs', { id: usageRunId })?.[0]
+  const refreshingUsage = !!usageRunId && (!usageRun || ['queued', 'running'].includes(usageRun.state))
   const connection = useConnection()
   const online = connection.state === 'online'
   const connectionLabel =
@@ -143,8 +146,9 @@ export default function Health() {
           className="usage"
           tabIndex={0}
           data-open={usageTipOpen || undefined}
+          data-refreshing={refreshingUsage || undefined}
           onClick={() => setUsageTipOpen(isOpen => !isOpen)}
-          onDoubleClick={() => run('claude.usage').catch(console.error)}
+          onDoubleClick={() => !refreshingUsage && run('claude.usage').then(setUsageRunId, console.error)}
           onBlur={() => setUsageTipOpen(false)}
         >
           <span className="usage-tip">

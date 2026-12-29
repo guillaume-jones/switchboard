@@ -395,6 +395,12 @@ button.health .dot {
 .usage[data-open] .usage-tip {
   display: block;
 }
+.usage > :not(.usage-tip) {
+  transition: opacity 0.15s;
+}
+.usage[data-refreshing] > :not(.usage-tip) {
+  opacity: 0.45;
+}
 .usage-bar {
   position: relative;
   flex: 1;

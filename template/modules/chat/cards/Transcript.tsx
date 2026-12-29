@@ -771,7 +771,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
   const [cwdRun, setCwdRun] = useDraft(`${scope}cwd_run`)
   const [model, setModel] = useDraft('NewChat.model')
   const [effort, setEffort] = useDraft('NewChat.effort')
-  const [permissionMode, setPermissionMode] = useDraft('NewChat.permission_mode')
+  const [bypass, setBypass] = useDraft('NewChat.bypass')
   const [backendName, setBackend] = useDraft('NewChat.backend')
   const backends = useBackends()
   const backend = backends.find(b => b.name === backendName)
@@ -854,7 +854,7 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
       model: model || 'opus',
       ...(effort && { effort }),
       ...(backend && { backend: backend.name }),
-      ...(permissionMode && { permission_mode: permissionMode }),
+      ...(bypass && { permission_mode: 'bypassPermissions' }),
       origin: 'me',
     }).then(setRunId, (e: Error) => setError(e.message))
   }
@@ -978,20 +978,10 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
           )}
           <ModelSelect value={model || 'opus'} onChange={setModel} excluded={backend?.excluded} />
           <EffortSelect model={model || 'opus'} value={effort} onChange={setEffort} />
-          <select
-            className="effort-select"
-            aria-label="Permission mode"
-            title={`Permission mode: ${PERMISSION_MODES[permissionMode] ?? 'Auto'}`}
-            style={{ color: permissionMode && 'var(--warn)' }}
-            value={permissionMode}
-            onChange={e => setPermissionMode(e.target.value)}
-          >
-            <option value="">Auto</option>
-            <option value="default">Ask</option>
-            <option value="acceptEdits">Edits</option>
-            <option value="plan">Plan</option>
-            <option value="bypassPermissions">Bypass</option>
-          </select>
+          <label className="bypass-toggle" data-checked={bypass || undefined}>
+            <input type="checkbox" checked={!!bypass} onChange={e => setBypass(e.target.checked ? '1' : '')} />
+            Bypass permissions
+          </label>
           <FolderPicker
             value={cwd}
             onChange={next => setPinned(next || ' ')}

@@ -12,11 +12,11 @@ import { mutate, run, useActions, useExpose, useQuery, type CardProps } from 'sw
 import { useDocWatch } from 'docs/lib/doc-path'
 import { Icon, type IconName } from 'base/lib/icons'
 import { DOC, IMAGE, sendOpenDoc } from 'base/lib/markdown'
+import { ContextMenu, type MenuEntry } from 'base/lib/menu'
 import { draftKey, openChat } from 'chat/lib/sessions'
 import { useMobile } from 'base/lib/theme'
 
 type Node = { name: string; path: string; children?: Node[] }
-type MenuItem = { label: string; onClick: () => void; shortcut?: string; danger?: boolean } | false | undefined
 
 const FILE_ICONS: [RegExp, IconName, string?][] = [
   [/\.(md|markdown)$/i, 'markdown', '#65c1ff'],
@@ -445,7 +445,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
 
   const menuNode = menu?.node
   const menuFolder = folderFor(menuNode)
-  const menuItems: (MenuItem | '-' | false | '' | null | undefined)[] = menu
+  const menuItems: MenuEntry[] = menu
     ? [
         { label: 'New file…', onClick: () => startCreate(menuFolder, 'file') },
         { label: 'New folder…', onClick: () => startCreate(menuFolder, 'folder') },
@@ -484,9 +484,6 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
         menuNode && { label: 'Move to Trash', shortcut: '⌘⌫', danger: true, onClick: () => trash(menuNode) },
       ]
     : []
-  const shownItems = menuItems
-    .filter((entry): entry is MenuItem | '-' => !!entry)
-    .filter((entry, at, all) => entry !== '-' || (at > 0 && at < all.length - 1 && all[at - 1] !== '-'))
 
   return (
     <div
@@ -531,69 +528,7 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
           {dragging.slice(dragging.lastIndexOf('/') + 1)}
         </div>
       )}
-      {menu && (
-        <>
-          <div
-            className="file-menu-backdrop"
-            onClick={() => setMenu(undefined)}
-            onContextMenu={e => {
-              e.preventDefault()
-              e.stopPropagation()
-              setMenu(undefined)
-            }}
-          />
-          <div
-            className="folder-list menu file-menu"
-            role="menu"
-            style={{ left: menu.x, top: menu.y }}
-            ref={element => {
-              if (!element) return
-              const box = element.getBoundingClientRect()
-              if (box.right > window.innerWidth - 4)
-                element.style.left = `${Math.max(4, window.innerWidth - box.width - 4)}px`
-              if (box.bottom > window.innerHeight - 4)
-                element.style.top = `${Math.max(4, window.innerHeight - box.height - 4)}px`
-              if (!element.contains(document.activeElement))
-                element.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
-            }}
-            onKeyDown={e => {
-              e.stopPropagation()
-              if (e.key === 'Escape') setMenu(undefined)
-              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-              e.preventDefault()
-              const buttons = [...e.currentTarget.querySelectorAll('button')]
-              const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
-              buttons[(at + (e.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length].focus()
-            }}
-            onClick={e => {
-              e.stopPropagation()
-              setMenu(undefined)
-            }}
-            onContextMenu={e => {
-              e.preventDefault()
-              e.stopPropagation()
-            }}
-          >
-            {shownItems.map((entry, at) =>
-              entry === '-' ? (
-                <hr key={at} />
-              ) : (
-                entry && (
-                  <button
-                    key={entry.label}
-                    role="menuitem"
-                    data-danger={entry.danger ? '' : undefined}
-                    onClick={entry.onClick}
-                  >
-                    {entry.label}
-                    {!mobile && entry.shortcut && <kbd>{entry.shortcut}</kbd>}
-                  </button>
-                )
-              ),
-            )}
-          </div>
-        </>
-      )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} entries={menuItems} onClose={() => setMenu(undefined)} />}
     </div>
   )
 }

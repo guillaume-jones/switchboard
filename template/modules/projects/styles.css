@@ -94,31 +94,6 @@
   margin-right: 4px;
   font-weight: 700;
 }
-.file-menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 4;
-}
-.folder-list.file-menu {
-  position: fixed;
-  right: auto;
-  min-width: 180px;
-}
-.file-menu hr {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 4px 6px;
-}
-.file-menu kbd {
-  margin-left: auto;
-  padding-left: 20px;
-  font: inherit;
-  font-size: 11px;
-  color: var(--muted);
-}
-.file-menu button[data-danger] {
-  color: var(--bad);
-}
 .preview-room {
   flex: 1 0 auto;
   display: flex;

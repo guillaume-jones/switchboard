@@ -978,9 +978,13 @@ function NewChat({ scope: chatScope = '' }: { scope?: string }) {
           )}
           <ModelSelect value={model || 'opus'} onChange={setModel} excluded={backend?.excluded} />
           <EffortSelect model={model || 'opus'} value={effort} onChange={setEffort} />
-          <label className="bypass-toggle" data-checked={bypass || undefined}>
-            <input type="checkbox" checked={!!bypass} onChange={e => setBypass(e.target.checked ? '1' : '')} />
-            Bypass permissions
+          <label className="bypass-toggle" title="Bypass permissions">
+            <input
+              type="checkbox"
+              aria-label="Bypass permissions"
+              checked={!!bypass}
+              onChange={e => setBypass(e.target.checked ? '1' : '')}
+            />
           </label>
           <FolderPicker
             value={cwd}

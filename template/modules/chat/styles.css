@@ -521,20 +521,14 @@
 .bypass-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: var(--shadow);
-  background: var(--raised);
-  font-size: 13px;
-  white-space: nowrap;
+  padding-inline: 4px;
   cursor: pointer;
 }
-.bypass-toggle[data-checked] {
-  color: var(--warn);
+:root[data-mobile] .bypass-toggle {
+  padding-inline: 12px;
 }
 :root .bypass-toggle > input {
+  cursor: inherit;
   min-height: 0;
   margin: 0;
   accent-color: var(--warn);
@@ -585,7 +579,7 @@
 :root[data-mobile] .folder-picker input {
   font-size: 16px;
 }
-:root[data-mobile] :is(.chat-options > button, .chat-options select, .bypass-toggle, .folder-picker input) {
+:root[data-mobile] :is(.chat-options > button, .chat-options select, .folder-picker input) {
   border-radius: 21px;
 }
 .folder-picker input[aria-invalid='true'] {

@@ -3,7 +3,7 @@
 `claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
 the turn, its background tasks and every turn starting before the next message; with "deliver" it only ends the turn, so
-Claude takes the message it was sent; {"permission_mode": "auto"} changes the permission mode; {"archived": true} shortens the idle wait to ARCHIVED_IDLE seconds until the next message. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
+Claude takes the message it was sent while its subagents work on; {"permission_mode": "auto"} changes the permission mode; {"archived": true} shortens the idle wait to ARCHIVED_IDLE seconds until the next message. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
 Exits once Claude has been idle, with no background task running, for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
 Reports the session to sessions.claude_hook as its hooks would, which stop for held sessions (files/hook): only the
 events that change its status, in order, from Claude's output, where a message shows up once Claude takes it.
@@ -198,7 +198,9 @@ while True:
     send = lambda message: (claude.stdin.write((json.dumps(message) + "\n").encode()), claude.stdin.flush())
     busy, idle_since, idle_limit, closing, pending, interrupted, halting = False, time.monotonic(), IDLE, False, [], False, False
     asks.clear()
-    tasks = set()  # background tasks still running, whose notifications would start a turn after an interrupt
+    tasks = {}  # task_started events of tasks still running, by id, whose notifications would start a turn after an interrupt
+    # Without this, an interrupt also stops background subagents.
+    send({"type": "control_request", "request_id": f"init-{uuid.uuid4()}", "request": {"subtype": "initialize", "perTaskStopAffordance": True}})
 
     def ask(request_id, request):
         global decisions
@@ -254,6 +256,11 @@ while True:
                 interrupted = True
                 for task in tasks:
                     stop_task(task)
+            else:
+                # Subagents the turn is waiting on would end with it, unless moved to the background.
+                for task in tasks.values():
+                    if task.get("task_type") == "local_agent" and task.get("tool_use_id"):
+                        send({"type": "control_request", "request_id": f"background-{uuid.uuid4()}", "request": {"subtype": "background_tasks", "tool_use_id": task["tool_use_id"]}})
             interrupt()
         elif message.get("permission_mode"):
             send({"type": "control_request", "request_id": f"mode-{uuid.uuid4()}", "request": {"subtype": "set_permission_mode", "mode": message["permission_mode"]}})
@@ -295,7 +302,7 @@ while True:
                     asks.pop(event.get("request_id"), None)
                     if shown:
                         show_next()
-                elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-", "mode-")):
+                elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-", "mode-", "background-")):
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):
                     busy = True
@@ -305,12 +312,12 @@ while True:
                     print(f"{time.strftime('%H:%M:%S')} interrupting a turn started after a stop", file=sys.stderr, flush=True)
                     interrupt()
                 elif event.get("type") == "system" and event.get("subtype") == "task_started":
-                    tasks.add(event.get("task_id"))
+                    tasks[event.get("task_id")] = event
                     # A tool call already under way when the interrupt arrived can still start its task.
                     if interrupted:
                         stop_task(event.get("task_id"))
                 elif event.get("type") == "system" and event.get("subtype") == "task_notification":
-                    tasks.discard(event.get("task_id"))
+                    tasks.pop(event.get("task_id"), None)
                     # Claude starts a turn of its own for a task that ended while it was idle.
                     if event.get("status") != "stopped" and not busy:
                         busy = True

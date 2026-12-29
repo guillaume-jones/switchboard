@@ -744,7 +744,7 @@ export function Sending({
               type="button"
               className="ghost"
               style={QUEUE_BUTTON}
-              title="Stop Claude's turn so it reads this now (⌘↩ with an empty message box)"
+              title="Stop Claude's turn, but not its subagents, so it reads this now (⌘↩ with an empty message box)"
               onClick={() =>
                 run('sessions.stop', { session: session.id, deliver: '1' }).catch((e: Error) => onError(e.message))
               }

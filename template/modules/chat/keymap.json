@@ -1,11 +1,8 @@
 [
   {
     "key": "ctrl-c",
-    "context": "card:Transcript && stoppable",
-    "command": "sessions.stop",
-    "args": {
-      "session": "{stoppable}"
-    }
+    "context": "card:Transcript",
+    "action": "stop"
   },
   {
     "key": "ctrl-c",

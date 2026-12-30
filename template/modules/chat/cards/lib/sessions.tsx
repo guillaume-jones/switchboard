@@ -856,6 +856,8 @@ export function QueuedMessage({ session, onError }: { session: Session; onError:
 
 type Command = { cwd: string; name: string; skill: number }
 
+const REPEAT_WITHIN = 1000
+
 /**
  * A rounded message box over drafts kept under `draft` and `files` (see `useDraft`). Files are attached by pasting,
  * dropping or picking them, and are placeholders in the text where they were added, drawn as chips by a layer over the
@@ -971,9 +973,20 @@ export function MessageBox({
         .finally(() => setUploading(current => current.filter(name => name !== file.name)))
   }
   const insertSpeech = speechInserter(box, setText, mobile)
-  const send = (mode: SendMode = 'send') => {
+  const empty = !text.trim() && !sendEmpty
+  const stoppable = !!onStop && empty && !dictating
+  const settledAt = useRef(Infinity)
+  useLayoutEffect(() => {
+    settledAt.current = Infinity
+    const frame = requestAnimationFrame(() => (settledAt.current = performance.now()))
+    return () => cancelAnimationFrame(frame)
+  }, [empty, stoppable])
+  // A second press of send, which a lagging app handles only once the box is empty. Its timeStamp is when it was pressed.
+  const isRepeat = (event?: { timeStamp: number }) =>
+    (event?.timeStamp ?? performance.now()) < settledAt.current + REPEAT_WITHIN
+  const send = (mode: SendMode = 'send', event?: { timeStamp: number }) => {
     collapse()
-    if (uploading.length || dictating) return
+    if (uploading.length || dictating || (empty && isRepeat(event))) return
     for (const [, used] of text.matchAll(/(?:^|\s)\/(\S+)/g))
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
     const message = text.trim()
@@ -996,7 +1009,9 @@ export function MessageBox({
   return (
     <Region
       name="composer"
-      actions={{ send: () => send(), ...Object.fromEntries((modes ?? []).map(mode => [mode, () => send(mode)])) }}
+      actions={Object.fromEntries(
+        (['send', ...(modes ?? [])] as const).map(mode => [mode, (_: unknown, event?: Event) => send(mode, event)]),
+      )}
     >
       <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {matches.length > 0 && (
@@ -1151,8 +1166,14 @@ export function MessageBox({
               <PaperclipIcon />
             </button>
             <DictateButton key={draft} insert={insertSpeech} onActive={setDictating} onError={onError} />
-            {onStop && !text.trim() && !sendEmpty && !dictating ? (
-              <button type="button" className="primary icon round send" title="Stop" aria-label="Stop" onClick={onStop}>
+            {stoppable ? (
+              <button
+                type="button"
+                className="primary icon round send stop"
+                title="Stop"
+                aria-label="Stop"
+                onClick={e => isRepeat(e) || onStop()}
+              >
                 <StopIcon />
               </button>
             ) : expanded ? (
@@ -1191,7 +1212,7 @@ export function MessageBox({
               <button
                 type="submit"
                 className="primary icon round send"
-                disabled={!(text.trim() || sendEmpty) || uploading.length > 0 || dictating}
+                disabled={empty || uploading.length > 0 || dictating}
                 title={modes?.length ? `Send (hold to ${modes.join(' or ')})` : 'Send'}
                 aria-label="Send"
                 onPointerDown={() => {
@@ -1229,10 +1250,13 @@ export function MessageBox({
 export function Composer({
   session,
   replies,
+  onStop,
   onError,
 }: {
   session: Session
   replies?: Reply[]
+  /** Stops Claude, when it can be stopped. */
+  onStop?: () => void
   onError: (message: string) => void
 }) {
   const entries = useOutbox(session.id)
@@ -1352,11 +1376,7 @@ export function Composer({
           )}
         </>
       }
-      onStop={
-        session.kind === 'background' && busy(session)
-          ? () => run('sessions.stop', { session: session.id }).catch(fail)
-          : undefined
-      }
+      onStop={onStop}
     />
   )
 }

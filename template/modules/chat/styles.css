@@ -205,6 +205,14 @@
   -webkit-user-select: none;
   user-select: none;
 }
+.composer .send.stop {
+  animation: stop-ready 1s ease-in;
+}
+@keyframes stop-ready {
+  from {
+    opacity: 0.3;
+  }
+}
 .send-modes {
   display: flex;
   align-items: center;

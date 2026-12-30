@@ -151,6 +151,11 @@ const editMessage = (
 
 const canEdit = (session: Session) => !session.live || session.kind === 'background'
 const canStop = (session: Session) => busy(session) && session.kind === 'background'
+const stopChat = async (session: Session, subagents: number) => {
+  const running = subagents === 1 ? 'a running subagent' : `${subagents} running subagents`
+  if (subagents && !(await window.confirm(`Stop Claude and ${running}? Their unfinished work is lost.`))) return
+  await run('sessions.stop', { session: session.id })
+}
 
 /**
  * A fork of the chat (`sessions.forks`), shown under the reply it was forked from with its own message box: open when it
@@ -199,7 +204,7 @@ function Thread({
     if (session) mutate('sessions.seen', { session: id }).catch(console.error)
   }, [id, !session, session?.unread])
   const decision = session?.decision && WAITING.includes(session.status) ? JSON.parse(session.decision) : null
-  const { finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!session)
+  const { live, finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!session)
   const below = useMemo(() => calledBelow, [finishedByCall, session?.cwd, backend?.label])
   const { items } = useTranscriptItems({
     messages,
@@ -216,13 +221,13 @@ function Thread({
   const compacting = sending.find(isCompact)
   const last = messages.at(-1)
   const typing = working && !compacting && !(last?.role === 'assistant' && !isTool(last))
-  const stop = () => session && canStop(session) && run('sessions.stop', { session: id }).catch(fail)
+  const stop = session && canStop(session) ? () => stopChat(session, live.length).catch(fail) : undefined
   const openFork = () =>
     mutate('sessions.fork_open', { session: id })
       .then(() => openChat(client, id))
       .catch(fail)
   return (
-    <Region name="thread" actions={{ stop }}>
+    <Region name="thread" actions={{ stop: () => stop?.() }}>
       <Reactions.Provider value={reactions}>
         <div ref={box} className="thread">
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -269,7 +274,7 @@ function Thread({
               {running}
               {decision && session && <DecisionPanel session={session} decision={decision} onError={onError} />}
               {session && <QueuedMessage session={session} onError={onError} />}
-              {session && <Composer session={session} onError={onError} />}
+              {session && <Composer session={session} onStop={stop} onError={onError} />}
             </div>
           </div>
         </div>
@@ -432,7 +437,7 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
       fresh={a => opened.current?.has(String(a.id)) === false}
     />
   )
-  return { opened, finishedByCall, calledBelow, running, backend }
+  return { opened, live, finishedByCall, calledBelow, running, backend }
 }
 
 /** Subagents one per line, or behind a single toggle from four on. */
@@ -1416,7 +1421,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   if (rows) loaded.current = rows
   const messages = loaded.current
   const reactions = useReactions(id, messages)
-  const { opened, finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!(row && rows))
+  const { opened, live, finishedByCall, calledBelow, running, backend } = useSubagents(id, session, !!(row && rows))
   const [error, setError] = useState('')
   const [searching, setSearching] = useState(false)
   const mobile = useMobile()
@@ -1460,7 +1465,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     const timer = setTimeout(() => run('diffs.refresh', { session: id }).catch(console.error), READ_DIFF_AFTER)
     return () => clearTimeout(timer)
   }, [id, loading, working, diffOpen])
-  useExpose({ session: id, stoppable: canStop(session) ? id : undefined })
+  useExpose({ session: id })
   const hasMessages = messages.length > 0
   useEffect(() => {
     const el = scroller.current
@@ -1606,8 +1611,10 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
     mutate('sessions.preview_close', { session: id, tab }).catch(fail)
   }
   const cancelDictation = useCancelDictation()
+  const stop = canStop(session) ? () => stopChat(session, live.length).catch(fail) : undefined
   useActions({
     find,
+    ...(stop && { stop }),
     quote: () => quoteSelection(card.current),
     diff: () => openTab('diff'),
     dictate: dictateHotkey,
@@ -1933,6 +1940,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
               <Composer
                 session={session}
                 replies={messages.filter(m => m.role === 'assistant' && !isTool(m))}
+                onStop={stop}
                 onError={setError}
               />
             </ChatArchived.Provider>

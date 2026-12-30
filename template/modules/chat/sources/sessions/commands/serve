@@ -311,9 +311,10 @@ while True:
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):
                     busy = True
-                elif event.get("type") == "assistant" and interrupted and not halting:
+                elif interrupted and not halting and (event.get("type") == "assistant" or event.get("subtype") == "init"):
                     # Stopped tasks' notifications, and messages sent before the stop that Claude had not taken yet,
-                    # start a turn of their own once the interrupted one ends.
+                    # start a turn of their own once the interrupted one ends. Its init comes before Claude writes anything;
+                    # its first message may already be the whole reply.
                     print(f"{time.strftime('%H:%M:%S')} interrupting a turn started after a stop", file=sys.stderr, flush=True)
                     interrupt()
                 elif event.get("type") == "system" and event.get("subtype") == "task_started":

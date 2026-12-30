@@ -16,7 +16,9 @@ import { ContextMenu, type MenuEntry } from 'base/lib/menu'
 import { draftKey, openChat } from 'chat/lib/sessions'
 import { useMobile } from 'base/lib/theme'
 
-type Node = { name: string; path: string; children?: Node[] }
+/** `unread` folders were left out of a truncated listing, so they're watched by their own path while open. */
+type Node = { name: string; path: string; children?: Node[]; unread?: boolean }
+type Tree = { entries: string; links: string; truncated: number; error: string | null }
 
 const FILE_ICONS: [RegExp, IconName, string?][] = [
   [/\.(md|markdown)$/i, 'markdown', '#65c1ff'],
@@ -51,6 +53,17 @@ const FILE_ICONS: [RegExp, IconName, string?][] = [
 const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name)
 
+function UnreadFolder({ path, onTree }: { path: string; onTree: (tree: Tree) => void }) {
+  useDocWatch(path)
+  const tree = useQuery<Tree>('docs_trees', { path })?.[0]
+  useEffect(() => {
+    if (tree) onTree(tree)
+  }, [tree?.entries, tree?.links, tree?.truncated])
+  if (!tree) return <div className="empty">Reading…</div>
+  if (tree.error) return <div style={{ color: 'var(--bad)', padding: '0 6px' }}>{tree.error}</div>
+  return null
+}
+
 /**
  * The project's scratch folder (`<folder>/temp/<title>`) as an explorer tree, kept current by a `docs.watch` run. Files open in
  * the project's preview, or in their default app when they have none. A context menu (right click, long press,
@@ -62,9 +75,8 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
     id: project,
   })?.[0]
   const scratch = item?.scratch ?? ''
-  const tree = useQuery<{ entries: string; links: string; truncated: number; error: string | null }>('docs_trees', {
-    path: scratch,
-  })?.[0]
+  const tree = useQuery<Tree>('docs_trees', { path: scratch })?.[0]
+  const [subtrees, setSubtrees] = useState<Record<string, Tree>>({})
   const grid = `project:${project}`
   const recentChat = useQuery<{ session: string }>('sessions_last_seen', {})?.[0]?.session
   const recentTitle = useQuery<{ title: string }>('sessions_items', { id: recentChat ?? '' })?.[0]?.title
@@ -91,19 +103,29 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
   const mobile = useMobile()
   const fail = (e: Error) => setError(e.message)
   useDocWatch(scratch)
-  const { nodes, byPath } = useMemo(() => {
+  const { nodes, byPath, links } = useMemo(() => {
     const root: Node = { name: '', path: '', children: [] }
     const byPath = new Map([['', root]])
-    for (const entry of JSON.parse(tree?.entries ?? '[]') as string[]) {
-      const folder = entry.endsWith('/')
-      const path = folder ? entry.slice(0, -1) : entry
-      const node: Node = { name: path.slice(path.lastIndexOf('/') + 1), path, children: folder ? [] : undefined }
-      byPath.get(parentOf(path))?.children!.push(node)
-      byPath.set(path, node)
+    const links = new Set<string>()
+    const add = (base: string, { entries, links: linked, truncated }: Tree) => {
+      const added = (JSON.parse(entries) as string[]).map(entry => {
+        const folder = entry.endsWith('/')
+        const path = join(base, folder ? entry.slice(0, -1) : entry)
+        const node: Node = { name: path.slice(path.lastIndexOf('/') + 1), path, children: folder ? [] : undefined }
+        byPath.get(parentOf(path))?.children!.push(node)
+        byPath.set(path, node)
+        return node
+      })
+      for (const link of JSON.parse(linked) as string[]) links.add(join(base, link))
+      if (truncated) for (const node of added) node.unread = node.children?.length === 0
     }
-    return { nodes: root.children!, byPath }
-  }, [tree?.entries])
-  const links = useMemo(() => new Set(JSON.parse(tree?.links ?? '[]') as string[]), [tree?.links])
+    if (tree) add('', tree)
+    for (const key of Object.keys(subtrees).sort((a, b) => a.length - b.length)) {
+      const path = key.startsWith(`${scratch}/`) ? key.slice(scratch.length + 1) : ''
+      if (byPath.get(path)?.unread) add(path, subtrees[key])
+    }
+    return { nodes: root.children!, byPath, links }
+  }, [tree?.entries, tree?.links, tree?.truncated, subtrees, scratch])
 
   const full = (path: string) => (path ? `${scratch}/${path}` : scratch)
   const expand = (...paths: string[]) => setExpanded(current => new Set([...current, ...paths]))
@@ -436,10 +458,21 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
                 <Icon name="kebab-horizontal" />
               </button>
             </div>
-            {node.children && isOpen && <div className="file-children">{rows(node.children, node.path)}</div>}
+            {node.children && isOpen && (
+              <div className="file-children">
+                {node.unread && (
+                  <UnreadFolder
+                    path={full(node.path)}
+                    onTree={subtree => setSubtrees(current => ({ ...current, [full(node.path)]: subtree }))}
+                  />
+                )}
+                {rows(node.children, node.path)}
+              </div>
+            )}
           </div>
         )
       })}
+      {nodes.length >= 2000 && <div className="empty">Only the first 2000 entries are shown</div>}
     </>
   )
 
@@ -522,7 +555,6 @@ export default function ProjectFiles({ project }: CardProps<{ project: number }>
           </button>
         </div>
       )}
-      {!!tree?.truncated && <div className="empty">Only the first 2000 entries are shown</div>}
       {dragging && (
         <div ref={ghost} className="chip file-drag-ghost">
           {dragging.slice(dragging.lastIndexOf('/') + 1)}

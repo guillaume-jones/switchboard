@@ -11,7 +11,7 @@ enum Command {
 
   // Between its words there can be punctuation and marks.
   private static let pattern = #/
-    \b (?: whit e? | wide | why | right ) (?: ['’]? s )? [\s\-]? (?: board | bored | bord ) (?: ['’]? s )?
+    \b (?: whit e? | wide | wire | why | right ) (?: ['’]? s )? [\s\-]? (?: board | bored | bord ) (?: ['’]? s )?
     (?: [^\w\[] | \[\d+\] )*
     (?:
       (?<unmute> (?: un | on | and ) [\s\-]? (?: mute [ds]? | moot ) )

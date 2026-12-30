@@ -223,7 +223,7 @@ final class Speech: @unchecked Sendable {
   /// Takes out a command that was just said, without waiting for a transcription of all its audio. Returns whether there was
   /// one.
   private func obeyCommand() -> Bool {
-    guard hasCommands, take.hasSpeech, take.earlier != nil, take.hasPlacedMarks,
+    guard hasCommands, take.earlier != nil, take.hasPlacedMarks,
       take.quiet >= Self.commandPause, take.untranscribedSpeech < Self.commandTail,
       let found = Command.last(in: take.text), Transcript.withoutMarks(found.after).isEmpty
     else { return false }

@@ -1,7 +1,7 @@
 #!/bin/zsh
 # sessions.stop {session, deliver?}: stops the turn Claude is working on, keeping the session: an interrupt for a session
 # Switchboard holds (sessions.serve), `claude stop` for a background session. Unless deliver is set, nothing runs after it
-# either: serve also stops background tasks and any turn they or an untaken message start, and the queue is held.
+# either: serve also stops background tasks and ends Claude, which the next message resumes, and the queue is held.
 # With deliver, it only cuts the turn short so Claude takes the message waiting for it.
 fail() { print -r -- "{\"outcome\": \"failure\", \"summary\": $(print -r -- $1 | jq -Rs .)}"; exit 1 }
 [[ -n $SWB_ARG_DELIVER ]] || "$SWB" write sessions.queue_hold session=$SWB_ARG_SESSION >/dev/null

@@ -78,7 +78,6 @@ type Subagent = {
   parent: string | null
 }
 
-const STALE_SUBAGENT = 30 * 60 * 1000
 const clip = (text: string | null, max: number) =>
   text && text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text
 const modelName = (model: string | null | undefined) => {
@@ -132,28 +131,35 @@ function turnProgress(messages: Message[]) {
   return { lastVisible, spent: context - baseline }
 }
 
+const confirmStop = (subagents: number) =>
+  !subagents ||
+  window.confirm(
+    `Stop Claude and ${subagents === 1 ? 'a running subagent' : `${subagents} running subagents`}? Their unfinished work is lost.`,
+  )
+
 /** Cuts the session back to before `message` and puts its text in the message box, stopping Claude if it is working. */
-const editMessage = (
+const editMessage = async (
   session: Session,
   { uuid, text }: Message,
+  subagents: number,
   composer: () => HTMLTextAreaElement | null | undefined,
-) =>
-  mutate('sessions.rewind', { session: session.id, uuid }).then(() => {
-    text = takeReactions(session.id, text)
-    setDraft(draftKey(session.id), text)
-    requestAnimationFrame(() => {
-      const box = composer()
-      box?.focus()
-      box?.setSelectionRange(text.length, text.length)
-    })
-    if (busy(session)) return run('sessions.stop', { session: session.id })
+) => {
+  if (!(await confirmStop(subagents))) return
+  await mutate('sessions.rewind', { session: session.id, uuid })
+  const unsent = takeReactions(session.id, text)
+  setDraft(draftKey(session.id), unsent)
+  requestAnimationFrame(() => {
+    const box = composer()
+    box?.focus()
+    box?.setSelectionRange(unsent.length, unsent.length)
   })
+  if (busy(session)) await run('sessions.stop', { session: session.id })
+}
 
 const canEdit = (session: Session) => !session.live || session.kind === 'background'
 const canStop = (session: Session) => busy(session) && session.kind === 'background'
 const stopChat = async (session: Session, subagents: number) => {
-  const running = subagents === 1 ? 'a running subagent' : `${subagents} running subagents`
-  if (subagents && !(await window.confirm(`Stop Claude and ${running}? Their unfinished work is lost.`))) return
+  if (!(await confirmStop(subagents))) return
   await run('sessions.stop', { session: session.id })
 }
 
@@ -214,7 +220,7 @@ function Thread({
     below,
     onEdit:
       session && canEdit(session)
-        ? m => editMessage(session, m, () => box.current?.querySelector('textarea')).catch(fail)
+        ? m => editMessage(session, m, live.length, () => box.current?.querySelector('textarea')).catch(fail)
         : undefined,
   })
   const { lastVisible, spent } = turnProgress(messages)
@@ -405,10 +411,7 @@ function useSubagents(id: string, session: Session | undefined, ready: boolean) 
   const live = (agents ?? [])
     .filter(
       a =>
-        !a.done &&
-        a.status !== 'errored' &&
-        (a.background || asking(a) || (session && busy(session))) &&
-        Date.now() - Date.parse(a.updated_at ?? '') < STALE_SUBAGENT,
+        !a.done && a.status !== 'errored' && (asking(a) || (session && (a.background ? session.live : busy(session)))),
     )
     .map(a => (asking(a) ? a : { ...a, status: null }))
   const liveIds = new Set(live.map(a => a.id))
@@ -1594,7 +1597,7 @@ function SessionTranscript({ id, slot }: { id: string; slot?: string }) {
   const model = (session.model ?? messages.findLast(m => m.model)?.model)?.match(/opus|sonnet|haiku|fable/)?.[0]
   const archive = useArchive(client)
   const edit = (message: Message) =>
-    editMessage(session, message, () =>
+    editMessage(session, message, live.length, () =>
       card.current?.querySelector<HTMLTextAreaElement>('.composer-footer textarea'),
     ).catch(fail)
   const terminalName = `chat-${id.slice(0, 8)}`

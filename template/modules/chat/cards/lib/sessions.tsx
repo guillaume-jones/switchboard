@@ -744,7 +744,7 @@ export function Sending({
               type="button"
               className="ghost"
               style={QUEUE_BUTTON}
-              title="Stop Claude's turn, but not its subagents, so it reads this now (⌘↩ with an empty message box)"
+              title="Stop Claude's turn, but not its subagents, so it reads this now"
               onClick={() =>
                 run('sessions.stop', { session: session.id, deliver: '1' }).catch((e: Error) => onError(e.message))
               }
@@ -760,7 +760,7 @@ export function Sending({
 export const busy = (session: Session) => ['working', 'waiting'].includes(session.status)
 
 /** A message Claude has been sent but not taken yet, which `sessions.stop` with deliver hands to it at once. */
-export const interruptible = (session: Session, entry: Outbox) =>
+const interruptible = (session: Session, entry: Outbox) =>
   session.kind === 'background' && entry.state === 'sending' && !!entry.sent_at
 
 /**
@@ -856,7 +856,7 @@ export function QueuedMessage({ session, onError }: { session: Session; onError:
 
 type Command = { cwd: string; name: string; skill: number }
 
-const REPEAT_WITHIN = 1000
+const STOP_AFTER = 1000
 
 /**
  * A rounded message box over drafts kept under `draft` and `files` (see `useDraft`). Files are attached by pasting,
@@ -975,18 +975,15 @@ export function MessageBox({
   const insertSpeech = speechInserter(box, setText, mobile)
   const empty = !text.trim() && !sendEmpty
   const stoppable = !!onStop && empty && !dictating
-  const settledAt = useRef(Infinity)
+  const stopShownAt = useRef(Infinity)
   useLayoutEffect(() => {
-    settledAt.current = Infinity
-    const frame = requestAnimationFrame(() => (settledAt.current = performance.now()))
+    stopShownAt.current = Infinity
+    const frame = requestAnimationFrame(() => (stopShownAt.current = performance.now()))
     return () => cancelAnimationFrame(frame)
-  }, [empty, stoppable])
-  // A second press of send, which a lagging app handles only once the box is empty. Its timeStamp is when it was pressed.
-  const isRepeat = (event?: { timeStamp: number }) =>
-    (event?.timeStamp ?? performance.now()) < settledAt.current + REPEAT_WITHIN
-  const send = (mode: SendMode = 'send', event?: { timeStamp: number }) => {
+  }, [stoppable])
+  const send = (mode: SendMode = 'send') => {
     collapse()
-    if (uploading.length || dictating || (empty && isRepeat(event))) return
+    if (uploading.length || dictating) return
     for (const [, used] of text.matchAll(/(?:^|\s)\/(\S+)/g))
       if (commands.includes(used)) mutate('sessions.command_used', { name: used }).catch(console.error)
     const message = text.trim()
@@ -1009,9 +1006,7 @@ export function MessageBox({
   return (
     <Region
       name="composer"
-      actions={Object.fromEntries(
-        (['send', ...(modes ?? [])] as const).map(mode => [mode, (_: unknown, event?: Event) => send(mode, event)]),
-      )}
+      actions={{ send: () => send(), ...Object.fromEntries((modes ?? []).map(mode => [mode, () => send(mode)])) }}
     >
       <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {matches.length > 0 && (
@@ -1172,7 +1167,8 @@ export function MessageBox({
                 className="primary icon round send stop"
                 title="Stop"
                 aria-label="Stop"
-                onClick={e => isRepeat(e) || onStop()}
+                // A second click on send can land here, handled late when the app lags; timeStamp is when it was made.
+                onClick={e => e.timeStamp >= stopShownAt.current + STOP_AFTER && onStop()}
               >
                 <StopIcon />
               </button>
@@ -1244,8 +1240,7 @@ export function MessageBox({
  * Message box for a session. Send (⌘↩) adds a follow-up to `sessions.queue`, which the desktop sends at once, where Claude
  * takes it at its next pause; queue (⌘⇧↩) holds it until Claude is neither working nor asking for a permission, and fork
  * (⌘⌥↩) sends it to a new session forked at the latest of `replies` it quotes (`forkPoint`), which the card shows as a
- * thread there; without `replies` there is no fork. The card must show the queue with `QueuedMessage`. Sending an empty box sends the queue now, or interrupts Claude's turn so that it
- * takes the message waiting for it; Esc moves a queued message back into the box.
+ * thread there; without `replies` there is no fork. The card must show the queue with `QueuedMessage`. Sending an empty box sends the queue now; Esc moves a queued message back into the box.
  */
 export function Composer({
   session,
@@ -1280,9 +1275,7 @@ export function Composer({
   const send = (typed: string, files: Attachment[], mode: SendMode) => {
     const prompt = withReactions(reactions, typed)
     if (!prompt) {
-      if (queued) mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
-      else if (entries.some(e => interruptible(session, e)))
-        run('sessions.stop', { session: session.id, deliver: '1' }).catch(fail)
+      if (queued && mode === 'send') mutate('sessions.queue_send', { session: session.id, interject: 1 }).catch(fail)
       return
     }
     if (mode === 'fork') {

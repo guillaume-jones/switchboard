@@ -2,7 +2,7 @@
 """sessions.serve {session?, prompt?, cwd, model?, effort?, backend?, disallowed?, permission_mode?, origin?, rewind?, fork_at?}: holds a Claude Code session open for Switchboard, as
 `claude -p` (or the command of backend in config sessions.backends, without files/claude-hooks.json) reading stream-json, so each `swb run input $RUN_ID <line>` reaches it at once. Lines are JSON:
 {"text": "..."} sends a message, folded into the turn in progress if Claude is working; {"interrupt": true} stops
-the turn, its background tasks and every turn starting before the next message; with "deliver" it only ends the turn, so
+the turn and its background tasks, then exits, so nothing runs until the next message resumes the session; with "deliver" it only ends the turn, so
 Claude takes the message it was sent while its subagents work on; {"permission_mode": "auto"} changes the permission mode; {"archived": true} shortens the idle wait to ARCHIVED_IDLE seconds until the next message. Resumes session, cut back to just before its message rewind if given, or forks it into a new session ending at its message fork_at, or starts a new one with prompt, and prints {"session": "<id>"} once Claude reports it.
 Exits once Claude has been idle, with no background task running, for IDLE seconds; messages arriving meanwhile are sent to a resumed process.
 Reports the session to sessions.claude_hook as its hooks would, which stop for held sessions (files/hook): only the
@@ -13,6 +13,7 @@ import atexit, glob, json, os, queue, re, select, signal, subprocess, sys, threa
 
 IDLE = 3600
 ARCHIVED_IDLE = 60
+STOP_WITHIN = 5
 ASKS = ("AskUserQuestion", "ExitPlanMode")
 SLOW_TOOL = 2.0
 TITLE_FORMAT = " Reply with only <title>...</title>, e.g. <title>ABC-123 checkout deploy failure</title>."
@@ -198,6 +199,7 @@ while True:
     send = lambda message: (claude.stdin.write((json.dumps(message) + "\n").encode()), claude.stdin.flush())
     busy, idle_since, idle_limit, closing, pending, interrupted, halting = False, time.monotonic(), IDLE, False, [], False, False
     asks.clear()
+    stop_by = untaken = 0  # when a stop ends Claude at the latest, and the messages it was sent but has not taken
     tasks = {}  # task_started events of tasks still running, by id, whose notifications would start a turn after an interrupt
     spared = set()  # subagents running at an interrupt with deliver, until the turn it cut short ends
     # Without this, an interrupt also stops background subagents.
@@ -245,16 +247,19 @@ while True:
         send({"type": "control_request", "request_id": f"interrupt-{uuid.uuid4()}", "request": {"subtype": "interrupt"}})
 
     def handle(message):
-        global busy, idle_limit, interrupted, spared
+        global busy, idle_limit, interrupted, spared, stop_by, untaken
         if message.get("archived"):
             idle_limit = ARCHIVED_IDLE
-        elif closing:
+        elif interrupted and message.get("interrupt") and not pending:
+            return
+        elif closing or interrupted and message.get("text"):
             pending.append(message)
-            claude.terminate()
+            if closing:
+                claude.terminate()
         elif message.get("interrupt"):
             print(f"{time.strftime('%H:%M:%S')} interrupt (busy={busy}, tasks={sorted(tasks)}, deliver={bool(message.get('deliver'))})", file=sys.stderr, flush=True)
             if not message.get("deliver"):
-                interrupted, spared = True, set()
+                interrupted, spared, stop_by = True, set(), time.monotonic() + STOP_WITHIN
                 for task in tasks:
                     stop_task(task)
             else:
@@ -270,7 +275,7 @@ while True:
         elif message.get("permission_mode"):
             send({"type": "control_request", "request_id": f"mode-{uuid.uuid4()}", "request": {"subtype": "set_permission_mode", "mode": message["permission_mode"]}})
         elif message.get("text"):
-            interrupted, idle_limit = False, IDLE
+            idle_limit, untaken = IDLE, untaken + 1
             send({"type": "user", "message": {"role": "user", "content": message["text"]}})
             if session and not busy:
                 report("UserPromptSubmit", prompt=message["text"])
@@ -279,9 +284,12 @@ while True:
     for message in queued:
         handle(message)
     while not out.eof:
-        wait = None if busy or tasks or closing else max(0.0, idle_since + idle_limit - time.monotonic())
+        if closing or (busy or tasks) and not interrupted:
+            wait = None
+        else:
+            wait = max(0.0, (stop_by if interrupted else idle_since + idle_limit) - time.monotonic())
         readable, _, _ = select.select([0, out.fd] + ([decisions.fd] if decisions else []), [], [], wait)
-        if not readable:
+        if not readable and not interrupted:
             claude.stdin.close()
             closing = True
         if 0 in readable:
@@ -310,8 +318,8 @@ while True:
                 elif event.get("type") == "control_response" and str((event.get("response") or {}).get("request_id")).startswith(("interrupt-", "stop-", "mode-", "background-")):
                     print(f"{time.strftime('%H:%M:%S')} {json.dumps(event['response'])}", file=sys.stderr, flush=True)
                 elif event.get("type") == "user" and event.get("isReplay"):
-                    busy = True
-                elif interrupted and not halting and (event.get("type") == "assistant" or event.get("subtype") == "init"):
+                    busy, untaken = True, max(0, untaken - 1)
+                elif interrupted and not (halting or closing) and (event.get("type") == "assistant" or event.get("subtype") == "init"):
                     # Stopped tasks' notifications, and messages sent before the stop that Claude had not taken yet,
                     # start a turn of their own once the interrupted one ends. Its init comes before Claude writes anything;
                     # its first message may already be the whole reply.
@@ -320,7 +328,7 @@ while True:
                 elif event.get("type") == "system" and event.get("subtype") == "task_started":
                     tasks[event.get("task_id")] = event
                     # A tool call already under way when the interrupt arrived can still start its task.
-                    if interrupted:
+                    if interrupted and not closing:
                         stop_task(event.get("task_id"))
                 elif event.get("type") == "system" and event.get("subtype") == "task_notification":
                     tasks.pop(event.get("task_id"), None)
@@ -343,15 +351,24 @@ while True:
                 observe(event)
                 if event.get("type") == "result":
                     busy, idle_since, blocked, halting, spared = False, time.monotonic(), False, False, set()
+        # Until its tasks end and it takes every message it was sent, Claude has not recorded them in the transcript.
+        if interrupted and not closing and (not (halting or tasks or untaken) or time.monotonic() >= stop_by):
+            claude.terminate()
+            closing = True
     code = claude.wait()
+    if interrupted and (busy or tasks):
+        tasks.clear()
+        report("Stop", tasks=0)
     reports.join()
+    if select.select([0], [], [], 0)[0]:
+        pending += map(parse, stdin.read())
     if decisions:
         os.close(decisions.fd)
         os.remove(decisions_path())
         decisions = None
-    if pending and session:
+    if session and any(not message.get("interrupt") for message in pending):
         queued = pending
         continue
-    if code:
+    if code and not interrupted:
         finish("failure", f"claude exited with {code}")
-    finish("success", f"idle for {idle_limit // 60} min" if closing else "claude exited")
+    finish("success", "stopped" if interrupted else f"idle for {idle_limit // 60} min" if closing else "claude exited")

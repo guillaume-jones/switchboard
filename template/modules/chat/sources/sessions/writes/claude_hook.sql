@@ -121,6 +121,11 @@ UPDATE sessions.subagents SET
   status_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
 WHERE id = :payload ->> '$.agent_id' AND :payload ->> '$.hook_event_name' = 'PermissionRequest';
 
+-- Subagents that ended with their process never report it. Newer ones may have started since, as this can be written late.
+UPDATE sessions.subagents SET done = 1
+WHERE session = :payload ->> '$.session_id' AND NOT coalesce(done, 0) AND :payload ->> '$.hook_event_name' = 'Stop'
+  AND :payload ->> '$.tasks' = 0 AND updated_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute');
+
 INSERT INTO sessions.permission_modes (session, mode)
 SELECT :payload ->> '$.session_id', :payload ->> '$.permission_mode'
 WHERE :payload ->> '$.permission_mode' IS NOT NULL AND :payload ->> '$.agent_id' IS NULL

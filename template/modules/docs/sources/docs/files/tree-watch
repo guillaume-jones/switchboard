@@ -1,6 +1,7 @@
 #!/usr/bin/env -S python3 -I
 """tree-watch <path as given> <absolute path>: stages the folder's listing for docs_trees now and whenever it changes, every 3 s,
-or within 0.2 s of a docs command touching data/docs-tree-poke."""
+or within 0.2 s of a docs command touching data/docs-tree-poke. Lists shallow folders first and stops at the first one that would
+pass LIMIT, so when `truncated`, a folder without entries may be unread: watch it by its own path."""
 import json, os, subprocess, sys, time
 
 SKIP = {".git", "node_modules", ".venv", "__pycache__", ".DS_Store"}
@@ -10,23 +11,30 @@ last = None
 poke = os.path.join(os.environ["SWITCHBOARD_HOME"], "data", "docs-tree-poke")
 poked = lambda: os.path.getmtime(poke) if os.path.exists(poke) else 0
 while True:
-    entries, links = [], []
-    for folder, dirs, files in os.walk(root, followlinks=True):
+    entries, links, truncated = [], [], False
+    folders = [root]
+    for folder in folders:
+        _, dirs, files = next(os.walk(folder), (folder, [], []))
         shown = sorted(d for d in dirs if d not in SKIP)
         files = sorted(f for f in files if f not in SKIP)
         real = os.path.realpath(folder) + "/"
-        dirs[:] = [d for d in shown if not real.startswith(os.path.realpath(os.path.join(folder, d)) + "/")]
         relative = os.path.relpath(folder, root)
         prefix = "" if relative == "." else relative + "/"
-        entries += [f"{prefix}{d}/" for d in shown] + [prefix + f for f in files]
-        links += [prefix + n for n in shown + files if os.path.islink(os.path.join(folder, n))]
-        if len(entries) > LIMIT:
+        listing = [f"{prefix}{d}/" for d in shown] + [prefix + f for f in files]
+        truncated = len(entries) + len(listing) > LIMIT
+        if truncated and entries:
             break
+        entries += listing[:LIMIT]
+        links += [e.rstrip("/") for e in listing[:LIMIT] if os.path.islink(os.path.join(root, e.rstrip("/")))]
+        if truncated:
+            break
+        paths = [os.path.join(folder, d) for d in shown]
+        folders += [p for p in paths if not real.startswith(os.path.realpath(p) + "/")]
     payload = json.dumps({
         "path": given,
-        "entries": entries[:LIMIT],
+        "entries": entries,
         "links": links,
-        "truncated": len(entries) > LIMIT,
+        "truncated": truncated,
         "error": None if os.path.isdir(root) else "no such folder",
     })
     if payload != last:

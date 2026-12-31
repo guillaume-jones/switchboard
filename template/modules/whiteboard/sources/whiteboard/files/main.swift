@@ -60,7 +60,7 @@ MainActor.assumeIsolated {
     let agent = Settings.agentSpeaks ? Agent(voice: arguments[3], detector: arguments[2]) : nil
     let outbox = Outbox(
       folder: URL(fileURLWithPath: arguments[6]), command: Array(arguments.dropFirst(7)),
-      introduction: agent == nil ? nil : Say.introduction)
+      introduction: agent == nil || Settings.isIntroduced ? nil : Say.introduction)
     whiteboard = Whiteboard(target: target, speech: speech, agent: agent, outbox: outbox) { close($0, $1) }
     whiteboard?.openMicrophone()
   }

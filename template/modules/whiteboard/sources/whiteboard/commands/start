@@ -26,5 +26,6 @@ export WHITEBOARD_TEXT_TO_SPEECH=$(setting whiteboard.text_to_speech) WHITEBOARD
 if [[ $WHITEBOARD_TEXT_TO_SPEECH != off && ! -d ${${(f)helper}[4]} ]]; then
   [[ $("$SWB" query core_runs command=whiteboard.install-voice state=running | jq length) != 0 ]] || "$SWB" run start whiteboard.install-voice >/dev/null
 fi
+[[ $("$SWB" query whiteboard_introduced session=$SWB_ARG_SESSION | jq length) != <1-> ]] || export WHITEBOARD_INTRODUCED=on
 vocabulary=$(setting voice.vocabulary)
 exec ${(f)helper} "$vocabulary" ${SWB_ARG_SEND:-manual} $shots $SOURCE_DIR/files/deliver $SWB_ARG_SESSION

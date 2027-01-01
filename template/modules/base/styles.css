@@ -299,7 +299,19 @@ button.chip.file:disabled {
   display: flex;
   gap: 2px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.1s;
+}
+/* Clears the block actions over the first line, hanging below a block too short for both. */
+.message .code-block .code-actions {
+  top: max(24px, calc(100% - 26px));
+  z-index: 1;
+  border-radius: 6px;
+  background: var(--raised);
+}
+:root[data-mobile] .message .code-block .code-actions {
+  top: auto;
+  bottom: 4px;
 }
 :root .message .code-actions button {
   min-height: 0;
@@ -310,6 +322,7 @@ button.chip.file:disabled {
 .message .code-actions:focus-within,
 :root[data-mobile] .message .code-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 .message:not([data-runnable]) .run-code {
   display: none;

@@ -183,7 +183,9 @@ CREATE TABLE subagents (
   status TEXT,
   status_at INTEGER,
   -- the subagent that started this one, for subagents of subagents
-  parent TEXT
+  parent TEXT,
+  -- context size as of its latest reply
+  tokens INTEGER
 );
 CREATE INDEX subagents_session ON subagents (session);
 

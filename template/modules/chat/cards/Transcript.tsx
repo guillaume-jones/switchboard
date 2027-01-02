@@ -76,6 +76,7 @@ type Subagent = {
   cwd: string | null
   status: string | null
   parent: string | null
+  tokens: number | null
 }
 
 const clip = (text: string | null, max: number) =>
@@ -325,6 +326,7 @@ function SubagentItem({
             icon="repo-forked"
             status={agent.status ?? 'working'}
             since={agent.started_at ?? undefined}
+            tokens={agent.tokens ?? undefined}
             label={label}
           />
         ) : (

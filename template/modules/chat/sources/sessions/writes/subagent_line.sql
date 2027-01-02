@@ -1,5 +1,5 @@
-INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done, model, effort, cwd, status, status_at)
-SELECT id, session, activity, at, at, done, model, effort, cwd, status, iif(status IS NULL, NULL, unixepoch(at, 'subsec') * 1000) FROM (
+INSERT INTO sessions.subagents (id, session, activity, started_at, updated_at, done, model, effort, cwd, tokens, status, status_at)
+SELECT id, session, activity, at, at, done, model, effort, cwd, tokens, status, iif(status IS NULL, NULL, unixepoch(at, 'subsec') * 1000) FROM (
   SELECT l.value ->> '$.agentId' AS id, l.value ->> '$.sessionId' AS session, l.value ->> '$.timestamp' AS at,
     CASE l.value ->> '$.type'
       WHEN 'assistant' THEN l.value ->> '$.message.stop_reason' IS 'end_turn' OR EXISTS (
@@ -11,6 +11,8 @@ SELECT id, session, activity, at, at, done, model, effort, cwd, status, iif(stat
     END AS done,
     iif(l.value ->> '$.isApiErrorMessage', 'errored', NULL) AS status,
     nullif(l.value ->> '$.message.model', '<synthetic>') AS model, l.value ->> '$.effort' AS effort, l.value ->> '$.cwd' AS cwd,
+    nullif(l.value ->> '$.message.usage.input_tokens' + l.value ->> '$.message.usage.cache_creation_input_tokens'
+      + l.value ->> '$.message.usage.cache_read_input_tokens' + l.value ->> '$.message.usage.output_tokens', 0) AS tokens,
     (SELECT trim((c.value ->> '$.name') || ' ' || coalesce(c.value ->> '$.input.description', c.value ->> '$.input.command',
         c.value ->> '$.input.file_path', c.value ->> '$.input.pattern', c.value ->> '$.input.query', c.value ->> '$.input.url', c.value ->> '$.input.skill', ''))
       FROM json_each(l.value, '$.message.content') AS c
@@ -28,6 +30,7 @@ ON CONFLICT (id) DO UPDATE SET
   model = coalesce(excluded.model, model),
   effort = coalesce(excluded.effort, effort),
   cwd = coalesce(excluded.cwd, cwd),
+  tokens = coalesce(excluded.tokens, tokens),
   status = CASE
     WHEN excluded.status IS NOT NULL THEN excluded.status
     WHEN unixepoch(excluded.updated_at, 'subsec') * 1000 > status_at THEN NULL
